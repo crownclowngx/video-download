@@ -336,6 +336,28 @@ button.expander:hover{color:var(--lime);background:var(--track)}
 #accounts .site strong{display:block;font-weight:600;font-size:15px;margin-bottom:4px}
 .siteMark{font-size:16px;font-weight:700;letter-spacing:-.7px;min-width:42px;height:42px;border-radius:10px;display:grid;place-items:center}
 .siteMark.mooc{background:#dbf4e7;color:#106044}
+
+#accounts [hidden]{display:none!important}
+#accounts .siteList{max-height:min(390px,49vh);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+#accounts .siteList .site{padding:14px 2px}
+#accounts .siteList .site strong{margin:0}
+#accounts .siteTools{margin:18px 0 14px;gap:12px}
+#accounts .siteTools input{font-size:13px}
+#accounts .siteState{min-width:96px;font-size:13px}
+#accounts .noLogin{width:82px;text-align:center}
+#accounts .siteMark.youtube{background:#ffdfdc;color:#ae2423}
+#accounts .siteMark.vimeo{background:#d6f1fe;color:#135f93}
+#accounts .siteMark.slmath{background:#dff8ef;color:#125646}
+#accounts .freeFiles{margin:8px 0;padding:14px 16px;border-radius:8px;background:var(--bg)}
+#accounts .freeFiles p{margin-top:4px}
+#batchExample{padding:13px 8px;gap:16px;border-top:1px solid var(--border);width:100%;text-align:left}
+#batchExample:hover{background:var(--hover)}
+#linkSamples{max-height:90vh}
+body[data-from="queue"]:has(#review:target) .nl{color:var(--sub)}
+body[data-from="queue"]:has(#review:target) .nl:after{background:transparent}
+body[data-from="queue"]:has(#review:target) .nq{color:var(--lime)}
+body[data-from="queue"]:has(#review:target) .nq:after{background:var(--lime)}
+
 .siteMark.bili{background:#ffe2ed;color:#a32959}
 #accounts .demoNote{border-top:1px solid var(--border);padding-top:16px;margin-top:8px;gap:12px;justify-content:space-between}
 #accounts .dialogActions{justify-content:flex-end;gap:12px;margin-top:20px}
@@ -559,7 +581,7 @@ button.expander:hover{color:var(--lime);background:var(--track)}
 <dialog id="accounts" aria-labelledby="accountTitle"></dialog>
 <dialog id="trial"><div class="row"><h2>队列预览</h2><form method="dialog" class="end"><button class="icon" aria-label="关闭">✕</button></form></div>
 <div id="trialBody"></div><div class="row"><span class="sub">仅展示任务分组，不会下载文件。</span><button class="btn primary end" id="backToList">返回列表</button></div></dialog>
-</main><footer><div class="wrap row"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg> D:\学习 <span class="sep"></span><svg class="i disk" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-disk"/></svg> 可用 186.4 GB <span class="end"></span><svg class="i gauge" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-gauge"/></svg> 不限速 </div></footer><section id="info0" popover><div class="row pophead"><h2>数据结构与算法设计</h2><button popovertarget="info0" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">中国大学 MOOC　·　24 / 36 节　·　5.44 / 8.00 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">68%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 图的广度优先搜索<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 第六章 图论.pdf<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 图的遍历示例.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\数据结构与算法设计</span><button class="btn end primary" popovertarget="info0" popovertargetaction="hide">返回队列</button></div></section><section id="info1" popover><div class="row pophead"><h2>用镜头讲故事 · 旅行摄影实战</h2><button popovertarget="info1" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">哔哩哔哩　·　3 / 10 集　·　1.20 / 3.75 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">32%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 日落时分的光线<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>字幕 · 日落时分.srt<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 调色预设.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\用镜头讲故事 · 旅行摄影实战</span><button class="btn end primary" popovertarget="info1" popovertargetaction="hide">返回队列</button></div></section><section id="info2" popover><div class="row pophead"><h2>机器学习论文精读合集</h2><button popovertarget="info2" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">论文精选　·　9 / 16 篇　·　290 / 500 MB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">58%</span></div><br><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>论文 · 深度残差学习.pdf<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附录 · 实验结果.pdf<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 训练示例.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\机器学习论文精读合集</span><button class="btn end primary" popovertarget="info2" popovertargetaction="hide">返回队列</button></div></section><section id="info3" popover><div class="row pophead"><h2>线性代数的本质</h2><button popovertarget="info3" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">哔哩哔哩　·　0 / 16 集　·　0 / 2.10 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">0%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 向量是什么<span class="end sub">未完成</span></div><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 线性组合<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>字幕 · 向量是什么.srt<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\线性代数的本质</span><button class="btn end primary" popovertarget="info3" popovertargetaction="hide">优先下载</button></div></section><section id="info4" popover><div class="row pophead"><h2>建筑与城市空间</h2><button popovertarget="info4" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">中国大学 MOOC　·　12 / 12 节　·　1.96 / 2.00 GB</p><br><div class="row"><strong>未完成的课件</strong><span class="end sub">98%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 城市街区的尺度<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 城市空间.pdf<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 街区案例.pdf<span class="end bad">网络超时</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\建筑与城市空间</span><button class="btn end primary" popovertarget="info4" popovertargetaction="hide">只补下 1 份课件</button></div></section><section id="prefs" popover><div class="row pophead"><h2>设置</h2><button popovertarget="prefs" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><div class="row">默认保存位置 <input aria-label="默认保存位置" value="D:\学习" class="field end"></div><label class="row">同时下载任务数<select><option>2</option><option>3</option><option>5</option></select></label><label class="row"><input type="checkbox" checked>自动勾选可下载的课件和附件</label><label class="row"><input type="checkbox">使用上次设置直接下载单个文件</label><div class="row"><button class="btn" id="manageSites">站点账号</button><button class="btn end" popovertarget="source">管理资源订阅</button></div></section><section id="source" popover><div class="row pophead"><h2>资源订阅</h2><button popovertarget="source" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><label class="row">订阅名称<input class="field grow" placeholder="学术资料精选"></label><label class="row">目录地址<input class="field grow" placeholder="粘贴 Gitee 上的 JSON 文件链接"></label><div class="row"><span class="sub">更新目录后，已创建的任务保持原样。</span><button class="btn primary end" popovertarget="demo">预览目录</button></div></section><section id="find" popover><div class="row pophead"><h2>搜索任务</h2><button popovertarget="find" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><input class="field" type="search" placeholder="输入标题或来源" aria-label="搜索队列"><br><br><p class="sub">最近查看</p><br><div class="row"><button class="btn" popovertarget="info0">数据结构与算法设计 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div><div class="row"><button class="btn" popovertarget="info1">用镜头讲故事 · 旅行摄影实战 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div><div class="row"><button class="btn" popovertarget="info2">机器学习论文精读合集 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div></section><section id="batch" popover><div class="row pophead"><h2>暂停下载队列</h2><button popovertarget="batch" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>暂停正在下载的任务，同时停止自动排队。恢复队列时，手动暂停的任务将保持暂停。</p><br><div class="row"><button class="btn end" popovertarget="batch">取消</button><button class="btn primary" popovertarget="demo">全部暂停</button></div></section><section id="folder" popover><div class="row pophead"><h2>保存位置</h2><button popovertarget="folder" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>D:\学习</p><br><p class="sub">设计稿仅显示示例路径。</p></section><section id="demo" popover><div class="row pophead"><h2>已到达演示终点</h2><button popovertarget="demo" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>这是离线界面稿，所有任务都是示例，不会访问网络或写入文件。</p><br><div class="row"><button class="btn end" popovertarget="demo">返回</button></div></section>
+</main><footer><div class="wrap row"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg> D:\学习 <span class="sep"></span><svg class="i disk" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-disk"/></svg> 可用 186.4 GB <span class="end"></span><svg class="i gauge" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-gauge"/></svg> 不限速 </div></footer><section id="info0" popover><div class="row pophead"><h2>数据结构与算法设计</h2><button popovertarget="info0" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">中国大学 MOOC　·　24 / 36 节　·　5.44 / 8.00 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">68%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 图的广度优先搜索<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 第六章 图论.pdf<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 图的遍历示例.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\数据结构与算法设计</span><button class="btn end primary" popovertarget="info0" popovertargetaction="hide">返回队列</button></div></section><section id="info1" popover><div class="row pophead"><h2>用镜头讲故事 · 旅行摄影实战</h2><button popovertarget="info1" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">哔哩哔哩　·　3 / 10 集　·　1.20 / 3.75 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">32%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 日落时分的光线<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>字幕 · 日落时分.srt<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 调色预设.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\用镜头讲故事 · 旅行摄影实战</span><button class="btn end primary" popovertarget="info1" popovertargetaction="hide">返回队列</button></div></section><section id="info2" popover><div class="row pophead"><h2>机器学习论文精读合集</h2><button popovertarget="info2" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">论文精选　·　9 / 16 篇　·　290 / 500 MB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">58%</span></div><br><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>论文 · 深度残差学习.pdf<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附录 · 实验结果.pdf<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 训练示例.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\机器学习论文精读合集</span><button class="btn end primary" popovertarget="info2" popovertargetaction="hide">返回队列</button></div></section><section id="info3" popover><div class="row pophead"><h2>线性代数的本质</h2><button popovertarget="info3" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">哔哩哔哩　·　0 / 16 集　·　0 / 2.10 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">0%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 向量是什么<span class="end sub">未完成</span></div><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 线性组合<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>字幕 · 向量是什么.srt<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\线性代数的本质</span><button class="btn end primary" popovertarget="info3" popovertargetaction="hide">优先下载</button></div></section><section id="info4" popover><div class="row pophead"><h2>建筑与城市空间</h2><button popovertarget="info4" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">中国大学 MOOC　·　12 / 12 节　·　1.96 / 2.00 GB</p><br><div class="row"><strong>未完成的课件</strong><span class="end sub">98%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 城市街区的尺度<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 城市空间.pdf<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 街区案例.pdf<span class="end bad">网络超时</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\建筑与城市空间</span><button class="btn end primary" popovertarget="info4" popovertargetaction="hide">只补下 1 份课件</button></div></section><section id="prefs" popover><div class="row pophead"><h2>设置</h2><button popovertarget="prefs" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><div class="row">默认保存位置 <input aria-label="默认保存位置" value="D:\学习" class="field end"></div><label class="row">同时下载任务数<select><option>2</option><option>3</option><option>5</option></select></label><label class="row"><input type="checkbox" checked>自动勾选可下载的课件和附件</label><label class="row"><input type="checkbox">使用上次设置直接下载单个文件</label><div class="row"><button class="btn" id="manageSites">全部站点与账号</button><button class="btn end" popovertarget="source">管理资源订阅</button></div></section><section id="source" popover><div class="row pophead"><h2>资源订阅</h2><button popovertarget="source" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><label class="row">订阅名称<input class="field grow" placeholder="学术资料精选"></label><label class="row">目录地址<input class="field grow" placeholder="粘贴 Gitee 上的 JSON 文件链接"></label><div class="row"><span class="sub">更新目录后，已创建的任务保持原样。</span><button class="btn primary end" popovertarget="demo">预览目录</button></div></section><section id="find" popover><div class="row pophead"><h2>搜索任务</h2><button popovertarget="find" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><input class="field" type="search" placeholder="输入标题或来源" aria-label="搜索队列"><br><br><p class="sub">最近查看</p><br><div class="row"><button class="btn" popovertarget="info0">数据结构与算法设计 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div><div class="row"><button class="btn" popovertarget="info1">用镜头讲故事 · 旅行摄影实战 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div><div class="row"><button class="btn" popovertarget="info2">机器学习论文精读合集 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div></section><section id="batch" popover><div class="row pophead"><h2>暂停下载队列</h2><button popovertarget="batch" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>暂停正在下载的任务，同时停止自动排队。恢复队列时，手动暂停的任务将保持暂停。</p><br><div class="row"><button class="btn end" popovertarget="batch">取消</button><button class="btn primary" popovertarget="demo">全部暂停</button></div></section><section id="folder" popover><div class="row pophead"><h2>保存位置</h2><button popovertarget="folder" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>D:\学习</p><br><p class="sub">设计稿仅显示示例路径。</p></section><section id="demo" popover><div class="row pophead"><h2>已到达演示终点</h2><button popovertarget="demo" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>这是离线界面稿，所有任务都是示例，不会访问网络或写入文件。</p><br><div class="row"><button class="btn end" popovertarget="demo">返回</button></div></section>
 <script>
 (()=>{
 // 仅用于展示选择和不同页面的样例，不保存、不请求地址。
@@ -794,9 +816,9 @@ function picker(which,from){
  $('makeFolder').checked=!one
  $('orderRow').hidden=one&&key!=='review'
  $('orderNo').checked=!$('orderRow').hidden
- $('whoRow').hidden=key!=='review';$('speaker').checked=false
+ $('whoRow').hidden=key!=='review'||!!result.fromQueue;$('speaker').checked=false
  $('paperRow').hidden=key!=='sl';$('paperStyle').selectedIndex=0
- $('folderLabel').textContent='新建'+({bili:'合集',review:'会议',mooc:'课程',youtube:'播放列表',sl:'专题'}[key]||'')+'文件夹'
+ $('folderLabel').textContent='新建'+({bili:'合集',review:result.fromQueue?'任务':'会议',mooc:'课程',youtube:'播放列表',sl:'专题'}[key]||'')+'文件夹'
  $('groupRow').hidden=!grouped
  $('groupDirs').checked=grouped
  $('groupRow').querySelector('span').textContent=result.groupLabel||''
@@ -829,7 +851,7 @@ function branchRows(b,index){
  if(child)return line+child.map(branchRows).join('')
  return (key==='single'?'':line)+b.content.map(f=>{
   const s=f.kind==='video'&&suffix('video')==='m4a'?'音频':kindName(f.kind)
-  const provider=f.kind==='pdf'&&key==='review'?'SLMath':b.site||result.src
+  const provider=f.kind==='pdf'&&key==='review'&&!result.fromQueue?'SLMath':b.site||result.src
   const source=(f.kind==='video'&&suffix('video')!=='m4a'?$('quality').value+'　·　':'')+provider
   return `<div class="node fileNode" style="--level:${depth+1}">
   <span class="expander"></span><label><input type="checkbox" data-item="${root.content.indexOf(f)}" ${checkedFile(f)?'checked':''} ${eligible(f)?'':'disabled'}>${icon('file',15)}<span>${key==='single'?parts(f).at(-1):s+' · '+suffix(f.kind).toUpperCase()}</span></label>
@@ -900,13 +922,12 @@ $('review').querySelector('aside').onchange=e=>{
  else if(kind)e.target.checked?enabled.add(kind):enabled.delete(kind)
  updateTree()
 }
-function showPreview(queue){
- const list=selection()
+function showPreview(queue,list=selection(),partial=false){
  $('trial').querySelector('h2').textContent=queue?'队列预览':'文件清单'
  $('trialBody').innerHTML=`<div class="preview-list"><div class="row"><strong>${result.name}</strong><span class="end sub">${queue?'等待中　·　':''}${list.length} 个文件</span></div>
  ${list.map(f=>`<p>${icon(queue?'clock':'file',14)}　D:\\学习\\${parts(f).join('\\')}</p>`).join('')}</div>`
- $('backToList').textContent=queue?'返回原页':'返回选择'
- $('backToList').onclick=()=>{$('trial').close();if(queue)location.hash=origin}
+ $('backToList').textContent=queue&&!partial?'返回原页':'返回选择'
+ $('backToList').onclick=()=>{$('trial').close();if(queue&&!partial)location.hash=origin}
  $('trial').showModal()
 }
 
@@ -918,7 +939,7 @@ function visit(event){
  if($('linkSamples').open)$('linkSamples').close()
  if(target==='talks')talkList()
  if(target==='review'&&!meeting){location.replace('#talks');return}
- if(target==='review')picker(target,'talks')
+ if(target==='review')picker(target,meeting.fromQueue?'queue':'talks')
  if(Object.hasOwn(demos,target))picker(target,['history','library'].includes(last)?last:'queue')
  document.querySelector('main').scrollTop=0
 }
@@ -939,33 +960,112 @@ function setBlocked(blocked){
   videoTask.classList.toggle('problem',blocked)
   $('issue').parentElement.querySelector('small').textContent=blocked?'2':'1'
 }
-function dialog(title,body){
+function dialog(title,body,accountBack){
   accountBox.innerHTML=`<div class="row dialogHead"><h2 id="accountTitle">${title}</h2><button class="icon end" aria-label="关闭" id="closeAuth">${icon('close')}</button></div>`+body
-  $('closeAuth').onclick=()=>accountBox.close()
+  $('closeAuth').onclick=()=>accountBack?accountBack():accountBox.close()
+  accountBox.oncancel=typeof accountBack==='function'?e=>{e.preventDefault();accountBack()}:null
   if(!accountBox.open)accountBox.showModal()
   $('closeAuth').focus({preventScroll:true})
 }
 function markSite(id){return `<span class="siteMark ${id}" aria-hidden="true">${sites[id].mark}</span>`}
+
+// The directory lists only the platforms represented by this offline mock.
+Object.assign(sites,{
+ youtube:{label:'YouTube',mark:'Y',name:'学习者 02',status:'guest'},
+ vimeo:{label:'Vimeo',mark:'V',name:'学习者 03',status:'guest'},
+ slmath:{label:'SLMath',mark:'S',status:'public'}
+})
+const loginDesc={mooc:'课程与课件',bili:'视频、分 P 与合集',youtube:'视频与播放列表',vimeo:'报告视频',slmath:'公开会议目录与讲义'}
+let filterSites='all',siteQuery=''
 function accountCenter(){
-  const entries=Object.entries(sites).map(([id,s])=>{
-    const ready=s.status==='ready', expired=s.status==='expired'
-    return `<div class="row site">${markSite(id)}<div class="grow"><strong>${s.label}</strong><span class="sub ${ready?'accent':expired?'bad':''}">${ready?'已登录　·　'+s.name:expired?'登录已过期　·　1 个任务待继续':'未登录'}</span></div><button class="btn" data-site="${id}">${ready?'退出登录':expired?'重新登录':'登录'}</button></div>`
-  }).join('')
-  dialog('站点账号',`<p class="sub accountMsg">各平台分别登录。只有需要账号的内容才会提醒你登录。</p>${entries}<div class="row demoNote"><span class="sub">离线演示，账号状态仅在本页有效。</span><button class="accountLink" id="interrupt">演示下载中登录过期</button></div>`)
-  accountBox.querySelectorAll('[data-site]').forEach(btn=>btn.onclick=()=>{
-    const id=btn.dataset.site
-    if(sites[id].status==='ready')signOut(id)
-    else signIn(id,'settings')
-  })
-  $('interrupt').onclick=()=>{
-    accountBox.close()
-    sites.bili.status='expired'
-    $('all').checked=true
-    setBlocked(true)
-    location.hash='queue'
-    requestAnimationFrame(()=>videoTask.scrollIntoView({block:'nearest'}))
-  }
+ const entries=Object.entries(sites).map(([id,s])=>{
+   const ready=s.status==='ready', expired=s.status==='expired',pub=s.status==='public'
+   return `<div class="row site" data-provider="${id}">${markSite(id)}<div class="grow"><strong>${s.label}</strong><p class="sub">${loginDesc[id]}</p></div><div class="siteState"><span class="${ready?'accent':expired?'bad':'sub'}">${pub?'无需登录':ready?'已登录':expired?'登录已过期':'未登录'}</span>${ready?`<p class="sub">${s.name}</p>`:''}</div>${pub?'<small class="noLogin">公开访问</small>':`<button class="btn" data-site="${id}">${ready?'退出登录':expired?'重新登录':'登录'}</button>`}</div>`
+ }).join('')
+ dialog('全部站点与账号',`<p class="sub">按需登录即可。公开资源可以直接浏览和下载。</p>
+ <div class="row siteTools"><input type="search" class="field grow" placeholder="搜索站点名称" aria-label="搜索站点名称" id="siteSearch"><select id="siteFilter" aria-label="按登录状态筛选"><option value="all">全部状态</option><option value="ready">已登录</option><option value="guest">未登录</option><option value="expired">登录已过期</option><option value="public">无需登录</option></select></div>
+ <div class="siteList">${entries}<p id="noSite" class="noitems" hidden>没有匹配的站点，试试其他名称或状态。</p></div>
+ <div class="row demoNote"><span class="sub" id="siteCount"></span><button class="accountLink" id="interrupt">演示下载中登录过期</button></div>`)
+ const filter=()=>{
+   siteQuery=$('siteSearch').value;filterSites=$('siteFilter').value
+   let count=0
+   accountBox.querySelectorAll('[data-provider]').forEach(el=>{
+     const id=el.dataset.provider, s=sites[id]
+     el.hidden=!(contains(s.label+' '+id,siteQuery)&&(filterSites==='all'||filterSites===s.status))
+     if(!el.hidden)count++
+   })
+   $('siteCount').textContent=`演示目录　·　显示 ${count} / ${Object.keys(sites).length} 个站点`
+   $('noSite').hidden=count!==0
+ }
+ $('siteSearch').value=siteQuery
+ $('siteFilter').value=filterSites
+ $('siteSearch').oninput=filter
+ $('siteFilter').onchange=filter
+ filter()
+ accountBox.querySelectorAll('[data-site]').forEach(btn=>btn.onclick=()=>{
+   const id=btn.dataset.site
+   if(sites[id].status==='ready')signOut(id)
+   else signIn(id,'settings')
+ })
+ $('interrupt').onclick=()=>{
+   accountBox.close()
+   sites.bili.status='expired'
+   $('all').checked=true
+   setBlocked(true)
+   location.hash='queue'
+   requestAnimationFrame(()=>videoTask.scrollIntoView({block:'nearest'}))
+ }
 }
+const mixedLinks=[
+ {name:'网络分层与协议',site:'中国大学 MOOC',gate:'mooc',files:['video','pdf']},
+ {name:'应用层与传输层',site:'中国大学 MOOC',gate:'mooc',files:['video','pdf']},
+ {name:'专题报告录像',site:'Vimeo',gate:'vimeo',files:['video']},
+ {name:'网络研讨会讲义',site:'SLMath',gate:null,files:['pdf']}
+]
+function startBatch(list){
+ meeting={name:'批量链接',shape:'多条链接',src:'链接示例',unit:'项',art:0,fromQueue:true,nodes:list.map(item=>({...item,no:mixedLinks.indexOf(item)+1}))}
+ location.hash='review'
+}
+function gateFiles(f){
+ if(key==='review'&&!result.fromQueue&&current===sessions[0]&&f.kind!=='pdf'){
+   if(f.owner.number===1)return 'youtube'
+   if(f.owner.number===2)return 'vimeo'
+ }
+ return null
+}
+function requestSites(stage,records,identity){
+ const reading=stage==='links',unit=reading?'条链接':'个文件'
+ const ids=[...new Set(records.map(identity).filter(id=>id&&sites[id].status!=='ready'))]
+ if(!ids.length){reading?startBatch(records):showPreview(true);return}
+ function report(){
+   const usable=records.filter(r=>!identity(r)||sites[identity(r)].status==='ready')
+   const waiting=ids.filter(id=>sites[id].status!=='ready')
+   const allReady=!waiting.length
+   const summary=allReady?'本次所需账号均已登录。':`还有 ${waiting.length} 个站点需要登录，影响 ${records.length-usable.length} ${unit}。`
+   const lines=ids.map(id=>{
+     const s=sites[id],matches=records.filter(r=>identity(r)===id)
+     const ready=s.status==='ready'
+     const hint=reading?'读取内容目录':matches.map(f=>kindName(f.kind)).join('、')
+     return `<div class="row site">${markSite(id)}<div class="grow"><strong>${s.label}</strong><p class="sub">${matches.length} ${unit}　·　${hint}</p></div>${ready?`<span class="accent">${icon('ok')} 已登录</span>`:`<button class="btn" data-login="${id}" aria-label="登录 ${s.label}">去登录</button>`}</div>`
+   }).join('')
+   const action=allReady?(reading?'继续读取':'返回确认'):reading?`先查看 ${usable.length} 条链接`:`先下载 ${usable.length} 个文件`
+   dialog(allReady?'登录已完成':reading?'读取链接需要登录':'部分文件需要登录',`<p class="sub accountMsg">${summary}</p><div class="siteList">${lines}</div>
+   <div class="freeFiles"><strong>${usable.length} / ${records.length} ${unit}${reading?'可读取':'可下载'}</strong><p class="sub">${allReady?'继续操作时保留原来的选择。':usable.length?`可以先${reading?'查看':'下载'}可用内容。其余${reading?'链接':'文件'}不会自动加入队列。`:'登录任意所需站点后，即可继续。'}</p></div>
+   <div class="row dialogActions"><button class="btn" id="deferAuth">稍后再说</button><button class="btn primary" id="availableNow" ${usable.length?'':'disabled'}>${action}</button></div>
+   <p class="footnote">离线示例 · 仅展示本次选择涉及的登录要求。</p>`)
+   accountBox.querySelectorAll('[data-login]').forEach(btn=>btn.onclick=()=>signIn(btn.dataset.login,report))
+   $('deferAuth').onclick=()=>accountBox.close()
+   $('availableNow').onclick=()=>{
+     accountBox.close()
+     if(reading)startBatch(usable)
+     else if(!allReady)showPreview(true,usable,true)
+   }
+ }
+ report()
+}
+$('fakeUrls').insertAdjacentHTML('afterbegin',`<button id="batchExample" class="row"><svg class="art" viewBox="0 0 180 102" aria-hidden="true"><use href="#art0"/></svg><span><strong>多条链接 · 跨站点</strong><small>4 条链接，2 个站点需要登录</small></span><span class="end">${icon('arrow')}</span></button>`)
+$('batchExample').onclick=()=>{$('linkSamples').close();requestSites('links',mixedLinks,item=>item.gate)}
+
 function signOut(id){
   const s=sites[id]
   dialog('退出'+s.label+'账号？',`<p class="sub">已下载的文件会保留。${id==='bili'?'「旅行摄影实战」将等待重新登录。':'下次下载需要账号的课程时会再次提示登录。'}</p>
@@ -983,6 +1083,7 @@ const illustrations={
 }
 function signIn(id,context,method=id==='bili'?'scan':'web',timeout=false){
   const s=sites[id], scan=method==='scan', expired=s.status==='expired', back=context==='settings'
+  const returning=typeof context==='function'
   const title=expired?'登录已过期':context==='parse'?'登录后读取课程':context==='submit'?'登录后加入队列':'登录'+s.label
   const desc=context==='resume'?'已保留进度，登录后继续当前任务。':context==='parse'?'读取「计算机网络基础」的课程目录和课件需要登录。':context==='submit'?'已保留当前选择，登录后返回文件清单确认。':expired?'重新登录后，等待此账号的任务可以继续。':'仅用于此平台上需要登录的内容。'
   const resume=context==='resume'?`<div class="restore"><p>用镜头讲故事 · 旅行摄影实战</p><div class="row track"><div class="progress" style="--p:32%"><b></b></div>32%</div></div>`:''
@@ -991,14 +1092,15 @@ function signIn(id,context,method=id==='bili'?'scan':'web',timeout=false){
     <div class="authHelp"><svg viewBox="0 0 108 94" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${illustrations[method]}</svg>
     <div><h3>${timeout?'本次登录已超时':scan?'使用手机确认':'在平台官网完成登录'}</h3><p>${timeout?'选择重新尝试，无需重新添加任务。':scan?'正式版在平台支持时展示二维码。用平台 App 扫码并确认后，回到下载器。':'登录和验证均在平台页面进行。完成后返回下载器，继续刚才的操作。'}</p></div></div>
     <p class="footnote">离线演示 · 不打开外部网站，不生成真实登录码。</p>
-    <div class="row dialogActions">${timeout?'':'<button class="plain" id="delay">模拟超时</button>'}<button class="btn end" id="later">${back?'返回账号':'稍后再说'}</button><button class="btn primary" id="accept">${timeout?'重新尝试':'模拟登录成功'}</button></div>`)
+    <div class="row dialogActions">${timeout?'':'<button class="plain" id="delay">模拟超时</button>'}<button class="btn end" id="later">${returning?'返回列表':back?'返回账号':'稍后再说'}</button><button class="btn primary" id="accept">${timeout?'重新尝试':'模拟登录成功'}</button></div>`,returning?context:null)
   accountBox.querySelectorAll('[data-mode]').forEach(btn=>btn.onclick=()=>signIn(id,context,btn.dataset.mode))
-  $('later').onclick=()=>back?accountCenter():accountBox.close()
+  $('later').onclick=()=>returning?context():back?accountCenter():accountBox.close()
   if(!timeout)$('delay').onclick=()=>signIn(id,context,method,true)
   $('accept').onclick=()=>{
     if(timeout){signIn(id,context,method);return}
     s.status='ready'
     if(id==='bili')setBlocked(false)
+    if(returning){context();return}
     if(back){accountCenter();return}
     accountBox.close()
     if(context==='parse')location.hash='mooc'
@@ -1016,7 +1118,7 @@ $('fakeUrls').addEventListener('click',e=>{
 $('submitDemo').onclick=()=>{
  const id=key==='mooc'?'mooc':key==='bili'||key==='single'?'bili':null
  if(id&&sites[id].status!=='ready'){signIn(id,'submit');return}
- showPreview(true)
+ requestSites('files',selection(),gateFiles)
 }
 window.addEventListener('hashchange',()=>{if(accountBox.open)accountBox.close()})
 
