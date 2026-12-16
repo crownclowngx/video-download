@@ -1,2 +1,10 @@
 # Local browser captures. Reviewed references live under design/screens/.
 /output/playwright/
+
+# .NET and local IDE files
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
