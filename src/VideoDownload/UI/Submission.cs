@@ -1,9 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Layout;
-using Avalonia.Media;
-using Avalonia.Threading;
 using static VideoDownload.Ui;
 
 namespace VideoDownload;
@@ -20,180 +16,40 @@ public partial class MainWindow
         // 为滚动条留出点击空间，窄窗口下也不遮挡下拉框。
         panel.Margin = new Thickness(0, 14, 12, 16);
         var rows = panel.Children;
-        var o = s.Options;
-        void Change(Options value)
-        {
-            s.Options = value;
-            message = "";
-            Draw();
-        }
-        var media = plan.Any(p => p.Output.File.Media);
-        var groups = s.Nodes.Where(n => n.File != null).GroupBy(n => n.File!.Type).ToArray();
-        foreach (var group in groups)
-        {
-            var key = group.Key;
-            var enabled = !s.HiddenTypes.Contains(key);
-            var check = Check(
-                key,
-                enabled,
-                on =>
-                {
-                    if (on)
-                    {
-                        s.HiddenTypes.Remove(key);
-                    }
-                    else
-                        s.HiddenTypes.Add(key);
-                    Draw();
-                }
-            );
-            string[] modes = ["视频 + 音频", "仅视频", "仅音频"];
-            Control value =
-                group.First().File!.Media && enabled
-                    ? Choose(
-                        modes,
-                        modes[(int)o.Mode],
-                        m =>
-                        {
-                            var mode = (MediaMode)Array.IndexOf(modes, m);
-                            Change(
-                                o with
-                                {
-                                    Mode = mode,
-                                    Codec = mode == MediaMode.Audio ? "" : o.Codec,
-                                    Range = mode == MediaMode.Audio ? "" : o.Range,
-                                    Audio = mode == MediaMode.Video ? "" : o.Audio,
-                                }
-                            );
-                        }
-                    )
-                    : T(
-                        $"{plan.Count(p => p.Output.File.Type == key)} / {group.Count()}",
-                        13,
-                        "SecondaryText"
-                    );
-            rows.Add(Col("*,Auto", check, value));
-        }
         var flags = s.Effective();
-        foreach (
-            var type in s
-                .Nodes.Where(n => flags[n.Id] && n.Load != null && n.OptionalType != null)
-                .Select(n => n.OptionalType!)
-                .Distinct()
-                .Except(groups.Select(g => g.Key))
-        )
+        var hints = s.Nodes.Where(n => flags[n.Id] && n.HasMore && n.OptionalType != null)
+            .Select(n => n.OptionalType!);
+        var files = s.Nodes.Where(n => n.File != null && !s.Submitted.Contains(n.Id))
+            .Select(n => n.File!).ToLookup(f => f.Kind);
+        var types = files.Select(g => new TypeHint(g.Key, g.First().Type, g.First().Default))
+            .Concat(hints).DistinctBy(t => t.Key).ToList();
+        foreach (var type in types)
         {
-            rows.Add(
-                Col(
-                    "*,Auto",
-                    Check(
-                        type,
-                        !s.HiddenTypes.Contains(type),
-                        on =>
-                        {
-                            if (on)
-                                s.HiddenTypes.Remove(type);
-                            else
-                                s.HiddenTypes.Add(type);
-                            message = "";
-                            Draw();
-                        }
-                    ),
-                    T("待查询", 13, "SecondaryText")
-                )
-            );
-        }
-        void Combo(string label, string[] values, string current, Action<string> change) =>
-            rows.Add(
-                Col(
-                    "*,Auto",
-                    T(label),
-                    Choose(values.Append(current).Distinct().ToArray(), current, change)
-                )
-            );
-        void Spec(string label, string[]? values, string current, Action<string> change)
-        {
-            if (values is not { Length: > 0 } && current == "")
-                return;
-            Combo(
-                label,
-                ["自动", .. values ?? []],
-                current == "" ? "自动" : current,
-                v => change(v == "自动" ? "" : v)
-            );
-        }
-        if (media)
-        {
-            if (o.Mode != MediaMode.Audio)
+            var key = type.Key;
+            var enabled = s.Enabled(key, type.Enabled);
+            var label = types.Count(t => t.Label == type.Label) > 1
+                ? $"{type.Label} · {sites.All.GetValueOrDefault(key.Scope)?.Name ?? key.Scope}" : type.Label;
+            var check = Check(label, enabled, on =>
             {
-                // 只展示样本实际返回的分辨率。已保存的上限由 Combo 保留，
-                // 切换资源时不会在用户不知情的情况下把上限改成“最佳可用”。
-                var heights = (capability?.Heights ?? [])
-                    .Where(h => h > 0)
-                    .Distinct()
-                    .OrderDescending();
-                Combo(
-                    "视频清晰度",
-                    ["最佳可用", .. heights.Select(h => $"最高 {h}p")],
-                    o.MaxHeight == 0 ? "最佳可用" : $"最高 {o.MaxHeight}p",
-                    v => Change(o with { MaxHeight = v == "最佳可用" ? 0 : int.Parse(v[3..^1]) })
-                );
-            }
-            rows.Add(
-                B(
-                    "更多媒体选项",
-                    () =>
-                    {
-                        advanced = !advanced;
-                        Draw();
-                    },
-                    advanced ? "down" : "chev",
-                    "muted"
-                )
-            );
-            if (advanced)
+                s.Enable(key, on);
+                message = "";
+                Draw();
+            });
+            var chosen = plan.Where(p => p.Output.File.Kind == key).ToList();
+            var groups = chosen.Where(p => p.Output.File.Profile != null)
+                .GroupBy(p => OptionGroup.For(p.Output.File)).ToArray();
+            var count = files[key].Count();
+            if (groups.Length != 1)
+                rows.Add(Col("*,Auto", check, T(count == 0 ? "待查询" : $"{chosen.Count} / {count}", 13, "SecondaryText")));
+            foreach (var group in groups)
             {
-                if (o.Mode != MediaMode.Audio)
-                {
-                    Combo(
-                        "输出容器",
-                        ["MP4", "MKV"],
-                        o.Container,
-                        v => Change(o with { Container = v })
-                    );
-                    Spec(
-                        "视频编码",
-                        capability?.Codecs,
-                        o.Codec,
-                        v => Change(o with { Codec = v })
-                    );
-                    Spec(
-                        "动态范围",
-                        capability?.Ranges,
-                        o.Range,
-                        v => Change(o with { Range = v })
-                    );
-                }
-                if (o.Mode != MediaMode.Video)
-                    Spec("音频编码", capability?.Audio, o.Audio, v => Change(o with { Audio = v }));
+                Control title = groups.Length == 1 ? check : T(sites.All[group.Key.Site].Name);
+                AddOptions(panel, s, title, group.Select(p => p.Node).ToArray());
             }
         }
-        if (
-            needsLogin != null
-            || media && o.Mode != MediaMode.Audio && capability?.Access == Access.Suggested
-        )
-        {
-            var hint = needsLogin != null ? "部分内容需要登录" : "访客可下载，登录后可重新检查画质";
-            rows.Add(
-                Col(
-                    "*,Auto",
-                    Wrap(hint, "SecondaryText", 12),
-                    B("登录", () => _ = Login(needsLogin ?? s.Catalog.Site), "", "accent")
-                )
-            );
-        }
-        else if (media && capability?.Access == Access.Denied)
-            rows.Add(Wrap(capability.Message, "Error"));
+        if (needsLogin is { } login && sites.Accounts.ContainsKey(login))
+            rows.Add(Col("*,Auto", Wrap("部分内容需要登录", "SecondaryText", 12),
+                B("登录", () => _ = Login(login), "", "accent")));
         rows.Add(Line(Pad(T("文件整理", 16, "Text", true), 0, 12), true));
         foreach (var folder in s.Catalog.Folders)
             rows.Add(
@@ -284,9 +140,9 @@ public partial class MainWindow
                         await s.ResolveSelected(ct);
                         await Probe(s, ct);
                     }
-                    catch (LoginRequired)
+                    catch (LoginRequired e)
                     {
-                        needsLogin = s.Catalog.Site;
+                        needsLogin = e.Site ?? s.Catalog.Site;
                         throw;
                     }
                 }
@@ -300,6 +156,12 @@ public partial class MainWindow
         );
         if (report == null || selection != s || closing)
             return;
+        if (report.ChangedPaths.Count > 0)
+        {
+            await Tell("输出路径已更新，请重新确认", string.Join("\n", report.ChangedPaths));
+            Draw();
+            return;
+        }
         var readyFiles = report.Ready;
         var problems = report.Problems;
         // 部分文件受限时，用户可以先提交其余文件。登录按钮回到原会话，重新确认后才会入队。
@@ -312,7 +174,7 @@ public partial class MainWindow
                         + (problems.Count > 8 ? $"\n另有 {problems.Count - 8} 个文件" : "")
                 )
             );
-            foreach (var site in report.LoginSites)
+            foreach (var site in report.LoginSites.Where(sites.Accounts.ContainsKey))
                 blocked.Children.Add(
                     B("登录 " + sites.All[site].Name, () => _ = Login(site), "link", "accent")
                 );
@@ -344,7 +206,8 @@ public partial class MainWindow
         var catalog = s.Catalog;
         var title = catalog.Title;
         if (
-            readyFiles.Select(pair => pair.Output.File.CountId).Distinct().Count() == 1
+            readyFiles.All(pair => !string.IsNullOrEmpty(pair.Output.File.CountId))
+            && readyFiles.Select(pair => pair.Output.File.CountKey).Distinct().Count() == 1
             && readyFiles[0].Node.Title != title
         )
             title += " · " + readyFiles[0].Node.Title;
@@ -357,11 +220,13 @@ public partial class MainWindow
             Files = readyFiles.Select(p => new Entry(p.Output)).ToList(),
         };
         queue.Jobs.Add(job);
-        settings.Preferences[catalog.Site] = s.Options;
+        var previous = new Dictionary<string, Options>(settings.ProfilePreferences);
+        s.Remember(readyFiles.Select(p => p.Output));
         queue.Save();
         if (queue.StorageError != null)
         {
             queue.Jobs.Remove(job);
+            settings.ProfilePreferences = previous;
             await Tell("保存失败", queue.StorageError);
             return;
         }

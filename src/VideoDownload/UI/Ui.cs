@@ -307,10 +307,15 @@ internal static class Ui
         double width = 145
     )
     {
+        return ChooseIndex(values, Array.IndexOf(values, selected), i => apply(values[i]), width);
+    }
+
+    public static ComboBox ChooseIndex(string[] values, int index, Action<int> apply, double width = 145)
+    {
         var combo = new ComboBox
         {
             ItemsSource = values,
-            SelectedItem = selected,
+            SelectedIndex = index,
             Width = width,
             VerticalAlignment = VerticalAlignment.Center,
             Background = C("Surface"),
@@ -319,8 +324,9 @@ internal static class Ui
         };
         combo.SelectionChanged += (_, _) =>
         {
-            if (combo.SelectedItem is string value && value != selected)
-                apply(value);
+            var i = combo.SelectedIndex;
+            if (i >= 0 && i != index)
+                apply(i);
         };
         return combo;
     }

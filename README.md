@@ -16,7 +16,7 @@ dotnet run --project src/VideoDownload
 ## 首次下载
 
 1. 在下载队列粘贴视频或剧集链接，按 Enter。支持 BV、AV、EP、SS、MD、指定分 P 和 b23.tv 短链。多行输入时逐条确认。
-2. 在左侧切换下载范围或勾选具体内容，右侧选择输出形式、附件、文件整理方式和目录。选择页先查询一个样本，加入队列前逐文件核对。若部分文件不可用，可先提交可用项。
+2. 在左侧切换下载范围或勾选具体内容，右侧选择输出形式、附件、文件整理方式和目录。相同来源、类型和能力的文件可统一设置，也可以选择某个文件单独调整。选择页按组查询样本，加入队列前逐文件核对。若部分文件不可用，可先提交可用项。
 3. 访客可直接下载公开内容。如需验证账号，在选择页或设置中扫码。登录后保留选择，重新检查权限与规格。仅下载有权访问和保存的内容。
 4. 在队列中查看进度。暂停后能否接着写取决于站点与服务器响应。遇到版本变化等无法验证的情况，程序会请求确认重下。完成后从历史记录查看结果。资源库可保存和重新打开来源链接，远程订阅和交换格式仍待设计。
 
@@ -28,11 +28,12 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 ## 开发验证
 
-以下两个 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
+以下三个 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 
 ```powershell
 dotnet build -c Release
 dotnet run --file tests/Regression.cs
+dotnet run --file tests/Protocols.cs
 dotnet run --file tests/Desktop.cs
 ```
 
@@ -61,6 +62,7 @@ dotnet run --file tests/Desktop.cs
 | 设置全局主题 | [设计语言](design/visual.md) · [颜色和尺寸](design/tokens.json) · [矢量资源](design/assets/) |
 | 实现公共控件 | [组件及 Avalonia 映射](design/components.md) |
 | 设计公共解析、选择和下载流程 | [通用资源树与下载流程边界](docs/resource-tree.md) |
+| 配置文件类型、分页、批量与单文件输出 | [通用下载契约](docs/protocol-evolution.md) |
 | 接入站点登录 | [通用登录能力与站点策略](docs/authentication.md) · [账号交互](design/accounts.md) |
 | 新增平台、资源类型或登录方式 | [资源选择规则](design/flows.md) · [站点登录](design/accounts.md) |
 | 开发 B 站下载适配器 | [范围、流程与分阶段验收](docs/bilibili-download-adapter.md) |

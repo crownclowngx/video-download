@@ -398,7 +398,7 @@ public partial class MainWindow
                 queue.Save();
                 break;
             case Status.Login:
-                await Login(job.Files.First(f => f.State == Status.Login).Output.File.Site);
+                await Login(job.Files.First(f => f.State == Status.Login).RequiredSite);
                 break;
             case Status.Running:
                 if (

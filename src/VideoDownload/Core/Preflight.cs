@@ -10,6 +10,23 @@ public sealed class Preflight
     public List<string> Problems { get; } = [];
     public HashSet<string> LoginSites { get; } = [];
     public List<string> Renamed { get; } = [];
+    public List<string> ChangedPaths { get; } = [];
+
+    // 输出记录还带有文案、计数、临时候选等无关信息，不能直接依赖记录相等性。
+    private readonly record struct Identity(string Site, string Key, Options Options, string Path)
+    {
+        public static Identity For(Output output)
+        {
+            var file = output.File;
+            var options = output.Options;
+            if (!file.Media)
+                options = new(Format: options.Format);
+            else
+                options = OutputProfile.NormalizeMedia(options);
+            var path = System.IO.Path.GetFullPath(output.Path);
+            return new(file.Site, file.Key, options, OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path);
+        }
+    }
 
     public static async Task<Preflight> Check(
         Selection selection,
@@ -20,6 +37,12 @@ public sealed class Preflight
     )
     {
         var result = new Preflight();
+        var flags = selection.Effective();
+        if (selection.Nodes.Any(n => flags[n.Id] && selection.NeedsLoad(n)))
+        {
+            result.Problems.Add("请先核对所选目录和附件。");
+            return result;
+        }
         var planned = selection.Plan(directory);
         // reserved 处理同一批次内的路径碰撞。已有任务和磁盘文件由工作区独立检查。
         var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -27,7 +50,7 @@ public sealed class Preflight
             .Data.Jobs.Where(j => j.Finished == null)
             .SelectMany(j => j.Files)
             .Where(e => !e.Done)
-            .Select(e => e.Output)
+            .Select(e => Identity.For(e.Output))
             .ToHashSet();
         long bytes = 0;
         foreach (var (node, output) in planned)
@@ -36,11 +59,12 @@ public sealed class Preflight
             // 逐文件询问对应站点。同一父节点下的附件和正文可以有不同身份要求。
             var file = output.File;
             var name = Path.GetFileName(output.Path);
-            if (existing.Contains(output))
+            if (file.Profile is { } profile && !profile.Supports(output.Options))
             {
-                result.Problems.Add(name + " · 已在队列中");
+                result.Problems.Add(name + " · 所选规格已不可用，请调整。");
                 continue;
             }
+            var provider = file.Site;
             Availability availability;
             try
             {
@@ -48,6 +72,7 @@ public sealed class Preflight
             }
             catch (LoginRequired e)
             {
+                provider = e.Site ?? file.Site;
                 availability = new(Access.Required, e.Message);
             }
             catch (Exception e) when (!token.IsCancellationRequested)
@@ -57,12 +82,29 @@ public sealed class Preflight
             if (availability.Access is Access.Required or Access.Denied or Access.Unknown)
             {
                 if (availability.Access == Access.Required)
-                    result.LoginSites.Add(file.Site);
+                    result.LoginSites.Add(provider);
                 result.Problems.Add(name + " · " + availability.Message);
                 continue;
             }
-            bytes += availability.Bytes ?? 0;
+            var ext = availability.Extension ?? file.Profile?.Choice(output.Options)?.Extension ?? file.Extension;
+            if (!OutputProfile.ValidExtension(ext))
+            {
+                result.Problems.Add(name + " · 输出后缀无效");
+                continue;
+            }
             var target = output;
+            if (Path.GetExtension(output.Path) != "." + ext)
+            {
+                selection.ConfirmExtension(file, output.Options, ext);
+                result.ChangedPaths.Add(name + " → " + Path.GetFileName(Path.ChangeExtension(output.Path, ext)));
+                continue;
+            }
+            if (!existing.Add(Identity.For(target)))
+            {
+                result.Problems.Add(name + " · 已在队列或本次提交中");
+                continue;
+            }
+            bytes += availability.Bytes ?? 0;
             int index = 1;
             while (workspace.Conflict(target) != null || !reserved.Add(target.Path))
             {

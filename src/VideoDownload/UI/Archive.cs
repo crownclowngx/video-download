@@ -104,9 +104,7 @@ public partial class MainWindow
                                             () =>
                                                 _ = Parse(
                                                     j.Source,
-                                                    j.Files.FirstOrDefault(f =>
-                                                        f.Output.File.Media
-                                                    )?.Output.Options
+                                                    j.Files.Select(f => f.Output)
                                                 ),
                                             "retry",
                                             "muted"

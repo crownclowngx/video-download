@@ -42,6 +42,16 @@ internal record Part(
 /// </summary>
 public sealed class BiliCatalog(BiliApi api)
 {
+    internal static readonly OutputProfile VideoProfile = new(
+        "playback",
+        Modes: [MediaMode.VideoAndAudio, MediaMode.Video, MediaMode.Audio],
+        Containers: [new("MP4", "MP4", "mp4"), new("MKV", "MKV", "mkv")],
+        AudioFiles: [
+            new("", "自动", "m4a"), new("AAC", "AAC", "m4a"),
+            new("FLAC", "FLAC", "flac"), new("E-AC-3", "E-AC-3", "eac3"),
+        ]
+    );
+
     private static readonly Regex Id = new(
         @"^(BV[0-9a-z]{10}|(?:av|ss|ep|md)\d+)$",
         RegexOptions.IgnoreCase
@@ -314,7 +324,8 @@ public sealed class BiliCatalog(BiliApi api)
             Number = number,
             Label = label,
             InlineWithParent = singleVideo,
-            OptionalType = "字幕",
+            OptionalType = new(new("bili", "subtitle"), "字幕"),
+            LoaderSite = "bili",
             Note =
                 part.Seconds <= 0
                     ? null
@@ -334,8 +345,9 @@ public sealed class BiliCatalog(BiliApi api)
             "mp4",
             id,
             part.Ep > 0 ? "集" : singleVideo ? "条视频" : "P",
-            true
-        );
+            Media: true,
+            TypeId: "video"
+        ) { Profile = VideoProfile };
         node.Children.Add(new Node(id + ".media", title) { File = media });
         if (Image(pic) is { } image)
         {
@@ -348,6 +360,8 @@ public sealed class BiliCatalog(BiliApi api)
                         {
                             Key = (part with { Kind = "cover", Language = image }).Key,
                             Type = "封面",
+                            TypeId = "cover",
+                            Profile = null,
                             Extension = suffix,
                             Media = false,
                             Default = false,
@@ -374,6 +388,8 @@ public sealed class BiliCatalog(BiliApi api)
                         {
                             Key = (part with { Kind = "srt", Language = lang }).Key,
                             Type = "字幕",
+                            TypeId = "subtitle",
+                            Profile = null,
                             Extension = "srt",
                             Media = false,
                         },

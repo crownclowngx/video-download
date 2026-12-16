@@ -86,7 +86,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
     {
         foreach (
             var entry in Jobs.SelectMany(j => j.Files)
-                .Where(e => e.State == Status.Login && e.Output.File.Site == site)
+                .Where(e => e.State == Status.Login && e.RequiredSite == site)
         )
             entry.State = Status.Waiting;
         Save();
@@ -160,6 +160,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
         running.Add(job.Id, cancel);
         var ct = cancel.Token;
         entry.State = Status.Running;
+        entry.LoginSite = null;
         entry.Error = "";
         entry.Progress = new("正在准备");
         var progress = new Progress<Transfer>(p =>
@@ -217,6 +218,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
         }
         catch (LoginRequired e)
         {
+            entry.LoginSite = e.Site;
             entry.State = Status.Login;
             entry.Error = e.Message;
         }

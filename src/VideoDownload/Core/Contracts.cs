@@ -1,9 +1,11 @@
+using System.Text.Json.Serialization;
+
 namespace VideoDownload.Core;
 
 /// <summary>
 /// 一份可独立交付的文件。Site 用于查找处理方，Key 只交给该处理方解释。
 /// Key 要能跨进程重新定位资源，不能放临时签名地址或登录凭据。
-/// 同一个内容的正文、字幕和附件使用相同 CountId，底栏按 Site 和 CountId 去重。
+/// 同一个内容的正文、字幕和附件使用相同 CountId，默认按站点隔离，跨站目录可声明共享范围。
 /// Default 表示该文件类型的初始开关，用户手工修改后以本次选择为准。
 /// </summary>
 public record Resource(
@@ -14,8 +16,24 @@ public record Resource(
     string CountId,
     string Unit,
     bool Media = false,
-    bool Default = true
-);
+    bool Default = true,
+    string? TypeId = null,
+    string? TypeScope = null,
+    string? CountScope = null
+)
+{
+    // 旧快照没有类型标识。固定格式可用原始后缀作为站点内的默认标识。
+    [JsonIgnore] public TypeKey Kind => new(TypeScope ?? Site, TypeId ?? Extension);
+    [JsonIgnore] public (string Scope, string Id) CountKey => (CountScope ?? Site, CountId);
+    [JsonIgnore] public OutputProfile? Profile { get; init; }
+}
+
+public readonly record struct TypeKey(string Scope, string Id);
+public record TypeHint(TypeKey Key, string Label, bool Enabled = true);
+
+public enum LoadState { Unloaded, Loading, Partial, Complete, Failed }
+public delegate Task<ChildPage> PageLoader(CancellationToken token);
+public record ChildPage(List<Node> Items, PageLoader? Next = null);
 
 /// <summary>
 /// 快捷范围是目标子树的并集。Label 只用于显示，Targets 可跨越多个层级。
@@ -45,7 +63,7 @@ public record Catalog(
 
 /// <summary>
 /// 资源树中的一次出现。Id 在当前树内唯一，不能用标题、可见行号或磁盘路径代替。
-/// 自身文件与子节点可同时存在。Load 非空表示还有待解析内容，不能只看 Children.Count。
+/// 自身文件与子节点可同时存在。HasMore 表示还有待解析内容，不能只看 Children.Count。
 /// </summary>
 public sealed class Node(string id, string title)
 {
@@ -60,42 +78,108 @@ public sealed class Node(string id, string title)
     public Resource? File { get; init; }
     public List<Node> Children { get; } = [];
     public Func<CancellationToken, Task<List<Node>>>? Load { get; set; }
-    public string? OptionalType { get; init; }
-    private Func<CancellationToken, Task<List<Node>>>? reload;
-    private List<Node> fetched = [];
+    public PageLoader? LoadPage { get; set; }
+    public TypeHint? OptionalType { get; init; }
+    public string? LoaderSite { get; init; }
+    // 身份切换后的刷新失败时也保留待核对状态，避免提交旧身份的附件。
+    public bool HasMore => refreshPending || Load != null || LoadPage != null;
+    public LoadState State => loading ? LoadState.Loading : failed ? LoadState.Failed
+        : !HasMore ? LoadState.Complete : pages > 0 ? LoadState.Partial : LoadState.Unloaded;
+    private bool loading, failed, refreshPending;
+    private Task? pending;
+    private int pages;
+    private PageLoader? firstPage;
+    private readonly List<Node> fetched = [];
 
     public IEnumerable<Node> Walk() => Children.SelectMany(n => n.Walk()).Prepend(this);
 
-    /// <summary>
-    /// 先在局部变量中完成查询，再将整批结果挂到树上。请求取消或失败时保留 Load，允许重试。
-    /// 两次展开重叠时，后完成的旧回调不得再追加同一批子节点。
-    /// </summary>
-    public async Task Expand(CancellationToken token)
+    /// <summary>每次只提交完整的一页。保留失败前的游标，允许原地重试。</summary>
+    public Task Expand(CancellationToken token)
     {
-        if (Load is not { } load)
-            return;
-        var children = await load(token);
-        token.ThrowIfCancellationRequested();
-        if (Load != load)
-            return;
-        Children.AddRange(children);
-        fetched = children;
-        reload = load;
-        Load = null;
+        if (pending is { IsCompleted: false })
+            return pending.WaitAsync(token);
+        pending = ReadPage(refreshPending, token);
+        return pending;
     }
 
-    /// <summary>
-    /// 切换身份后重新发现可选附件。只替换上次由加载器产生的节点，保留原有正文和目录。
-    /// </summary>
+    /// <summary>标记旧身份查到的附件。关闭的类型可以等到重新启用后再查询。</summary>
+    public void InvalidateFiles()
+    {
+        if (firstPage != null)
+            refreshPending = true;
+    }
+
+    /// <summary>更换身份时原子替换已加载的附件，正文和未加载分支不变。</summary>
     public async Task RefreshFiles(CancellationToken token)
     {
-        if (OptionalType == null || reload == null)
+        if (OptionalType == null)
             return;
-        var updated = await reload(token);
-        token.ThrowIfCancellationRequested();
-        Children.RemoveAll(fetched.Contains);
-        Children.AddRange(updated);
-        fetched = updated;
+        if (pending is { IsCompleted: false })
+            await pending.WaitAsync(token);
+        if (firstPage != null)
+        {
+            refreshPending = true;
+            pending = ReadPage(true, token);
+            await pending;
+        }
+    }
+
+    private async Task ReadPage(bool refresh, CancellationToken token)
+    {
+        if (loading || !refresh && !HasMore)
+            return;
+        var legacy = Load;
+        PageLoader loader = refresh ? firstPage! : LoadPage ?? (async ct => new(await legacy!(ct)));
+        loading = true;
+        try
+        {
+            // 刷新到原来的页数。任意一页失败都不替换已展示的文件。
+            var incoming = new List<Node>();
+            var count = 0;
+            var next = loader;
+            do
+            {
+                token.ThrowIfCancellationRequested();
+                var page = await next(token);
+                token.ThrowIfCancellationRequested();
+                incoming.AddRange(page.Items);
+                next = page.Next;
+                count++;
+            } while (refresh && next != null && count < pages);
+            var retained = refresh ? Children.Except(fetched) : Children;
+            var ids = retained.Select(n => n.Id).ToHashSet();
+            if (incoming.Any(n => !ids.Add(n.Id)))
+                throw new InvalidDataException("目录中存在重复节点，请重新解析。");
+            if (refresh)
+            {
+                Children.RemoveAll(fetched.Contains);
+                fetched.Clear();
+                pages = 0;
+            }
+            if (OptionalType != null)
+            {
+                firstPage ??= loader;
+                fetched.AddRange(incoming);
+            }
+            Children.AddRange(incoming);
+            pages += count;
+            Load = null;
+            LoadPage = next;
+            refreshPending = false;
+            failed = false;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (LoginRequired e) when (e.Site == null)
+        {
+            failed = true;
+            throw new LoginRequired(e.Message, LoaderSite ?? File?.Site);
+        }
+        catch
+        {
+            failed = true;
+            throw;
+        }
+        finally { loading = false; }
     }
 }
 
@@ -114,9 +198,10 @@ public record Options(
     MediaMode Mode = MediaMode.VideoAndAudio,
     int MaxHeight = 0,
     string Codec = "",
-    string Container = "MP4",
+    string Container = "",
     string Audio = "",
-    string Range = ""
+    string Range = "",
+    string Format = ""
 );
 
 /// <summary>
@@ -141,7 +226,8 @@ public record Availability(
     int[]? Heights = null,
     string[]? Codecs = null,
     string[]? Audio = null,
-    string[]? Ranges = null
+    string[]? Ranges = null,
+    string? Extension = null
 );
 
 public record Output(Resource File, string Path, Options Options);
@@ -167,7 +253,10 @@ public record Transfer(
     double Speed = 0
 );
 
-public class LoginRequired(string reason) : Exception(reason);
+public class LoginRequired(string reason, string? site = null) : Exception(reason)
+{
+    public string? Site { get; } = site;
+}
 
 public class RestartRequired(string reason) : Exception(reason);
 

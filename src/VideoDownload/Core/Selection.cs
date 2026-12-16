@@ -4,21 +4,97 @@ namespace VideoDownload.Core;
 /// 一次内容选择会话，与 Avalonia 控件生命周期独立。折叠、筛选和切换主题都能重新绘制同一份状态。
 /// branches 保存子树的选择意图，exceptions 只覆盖节点自身的文件，二者均不依赖加载顺序。
 /// </summary>
-public sealed class Selection(Catalog catalog)
+public sealed class Selection(Catalog catalog, Settings? settings = null)
 {
     public Catalog Catalog { get; } = catalog;
     public HashSet<string> Expanded { get; } = [catalog.Root.Id];
     public HashSet<string> Folders { get; } =
         catalog.Folders.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
-    public HashSet<string> HiddenTypes { get; } =
-        catalog
-            .Root.Walk()
-            .Where(n => n.File?.Default == false)
-            .Select(n => n.File!.Type)
-            .ToHashSet();
     public HashSet<string> Submitted { get; } = [];
     public bool Numbered { get; set; } = true;
-    public Options Options { get; set; } = new();
+    private readonly Dictionary<TypeKey, bool> enabled = [];
+    private readonly Dictionary<OptionGroup, Options> grouped = [];
+    private readonly Dictionary<string, Options?> overrides = [];
+    private readonly Dictionary<(string Site, string Key), Options> history = [];
+    private readonly Dictionary<(string Site, string Key, Options Options), string> verified = [];
+    private readonly Settings preferences = settings ?? new();
+
+    public bool Enabled(TypeKey key, bool initial)
+    {
+        enabled.TryAdd(key, initial);
+        return enabled[key];
+    }
+
+    public bool Enabled(Resource file) => Enabled(file.Kind, file.Default);
+    public void Enable(TypeKey key, bool value) => enabled[key] = value;
+
+    public static IEnumerable<string> Counts(IEnumerable<Resource> files) =>
+        files.Where(f => !string.IsNullOrEmpty(f.CountId)).DistinctBy(f => f.CountKey)
+            .GroupBy(f => f.Unit).Select(g => $"{g.Count()} {g.Key}");
+
+    public Options Batch(Resource file)
+    {
+        var profile = file.Profile!;
+        var group = OptionGroup.For(file);
+        if (grouped.TryGetValue(group, out var value))
+            return value;
+        Options?[] candidates = [
+            preferences.ProfilePreferences.GetValueOrDefault(group.PreferenceKey),
+            file.Media ? preferences.Preferences.GetValueOrDefault(file.Site) : null,
+            preferences.DefaultOptions,
+        ];
+        foreach (var candidate in candidates.OfType<Options>())
+        {
+            var effective = profile.Effective(candidate);
+            if (profile.Supports(effective))
+                return grouped[group] = effective;
+        }
+        return grouped[group] = profile.Defaults;
+    }
+
+    public void SetBatch(Resource file, Options value) => grouped[OptionGroup.For(file)] = value;
+
+    // null 是显式恢复统一设置，避免下一次预览再次套用历史值。
+    public void Override(Node node, Options? value) => overrides[node.Id] = value;
+
+    private Options? Individual(Node node) => overrides.TryGetValue(node.Id, out var value)
+        ? value : history.GetValueOrDefault((node.File!.Site, node.File.Key));
+
+    public bool HasOverride(Node node) => Individual(node) != null;
+
+    // 历史按稳定引用回填，延迟加载的文件也可命中。多种历史规格不能任意选取其中一种。
+    public bool Restore(IEnumerable<Output> outputs)
+    {
+        bool ambiguous = false;
+        foreach (var group in outputs.GroupBy(o => (o.File.Site, o.File.Key)))
+        {
+            var choices = group.Select(o => o.Options).Distinct().ToList();
+            if (choices.Count == 1)
+                history[group.Key] = choices[0];
+            else
+                ambiguous = true;
+        }
+        return !ambiguous;
+    }
+
+    public Options For(Node node)
+    {
+        var file = node.File!;
+        if (file.Profile is not { } profile)
+            return new();
+        return profile.Effective(Individual(node) ?? Batch(file));
+    }
+
+    public void Remember(IEnumerable<Output> submitted)
+    {
+        foreach (var file in submitted.Select(o => o.File).Where(f => f.Profile != null)
+            .DistinctBy(OptionGroup.For))
+            preferences.ProfilePreferences[OptionGroup.For(file).PreferenceKey] = Batch(file);
+    }
+
+    internal void ConfirmExtension(Resource file, Options options, string extension) =>
+        verified[(file.Site, file.Key, options)] = extension;
+
     public string[]? ScopeIds { get; private set; } = catalog.Initial;
     private readonly Dictionary<string, bool> branches = catalog.Initial.ToDictionary(
         id => id,
@@ -82,14 +158,14 @@ public sealed class Selection(Catalog catalog)
     public bool Picked(Node n, Dictionary<string, bool> flags) =>
         n.File is { } file
         && !Submitted.Contains(n.Id)
-        && !HiddenTypes.Contains(file.Type)
+        && Enabled(file)
         && exceptions.GetValueOrDefault(n.Id, flags[n.Id]);
 
     /// <summary>
     /// 只有明确标记为可选类型的加载器才能按类型跳过，普通目录始终需要展开核对。
     /// </summary>
     public bool NeedsLoad(Node n) =>
-        n.Load != null && (n.OptionalType == null || !HiddenTypes.Contains(n.OptionalType));
+        n.HasMore && (n.OptionalType is not { } hint || Enabled(hint.Key, hint.Enabled));
 
     /// <summary>
     /// 每批结果可能增加新的待展开分支，持续检查到已选范围完整。
@@ -129,19 +205,15 @@ public sealed class Selection(Catalog catalog)
                         "^" + System.Text.RegularExpressions.Regex.Escape(number) + @"[\s._-]"
                     );
                 var prefix = Numbered && number != null && !alreadyNumbered ? number + " " : "";
-                var ext =
-                    !file.Media ? file.Extension
-                    : Options.Mode == MediaMode.Audio
-                        ? Options.Audio switch
-                        {
-                            "FLAC" => "flac",
-                            "E-AC-3" => "eac3",
-                            _ => "m4a",
-                        }
-                    : Options.Container.ToLowerInvariant();
+                var options = For(node);
+                var ext = verified.GetValueOrDefault((file.Site, file.Key, options))
+                    ?? file.Profile?.Choice(options)?.Extension ?? file.Extension;
+                // 无效后缀只在预览中使用安全占位，预检会明确拒绝。
+                if (!OutputProfile.ValidExtension(ext))
+                    ext = "invalid";
                 var name = Safe(prefix + node.Title) + "." + ext;
                 outputs.Add(
-                    (node, new Output(file, Path.Combine(path, name), file.Media ? Options : new()))
+                    (node, new Output(file, Path.Combine(path, name), options))
                 );
             }
             foreach (var child in node.Children)

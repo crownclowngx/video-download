@@ -26,6 +26,11 @@ public sealed class Entry(Output output)
     public Guid Id { get; init; } = Guid.NewGuid();
     public Status State { get; set; }
     public string Error { get; set; } = "";
+    public string? LoginSite { get; set; }
+
+    [JsonIgnore]
+    public string RequiredSite => LoginSite ?? Output.File.Site;
+
     public long Length { get; set; }
     public Transfer? Progress { get; set; }
 
@@ -88,6 +93,9 @@ public sealed class Settings
     public int Limit { get; set; }
     public List<Job> Jobs { get; set; } = [];
     public List<Bookmark> Library { get; set; } = [];
+    public Options? DefaultOptions { get; set; }
+    public Dictionary<string, Options> ProfilePreferences { get; set; } = [];
+    // 兼容旧版按站点保存的媒体偏好。
     public Dictionary<string, Options> Preferences { get; set; } = [];
 }
 

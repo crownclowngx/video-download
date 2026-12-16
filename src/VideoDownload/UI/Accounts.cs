@@ -85,7 +85,11 @@ public partial class MainWindow
                                     {
                                         auth.Logout();
                                         if (selection != null)
-                                            await Run("正在刷新…", ct => Probe(selection, ct));
+                                            await Run("正在刷新…", async ct =>
+                                            {
+                                                await RefreshAttachments(selection, site, ct);
+                                                await Probe(selection, ct);
+                                            });
                                     }
                                     catch (Exception e)
                                     {
@@ -205,7 +209,7 @@ public partial class MainWindow
                     "正在刷新可用选项…",
                     async ct =>
                     {
-                        await RefreshAttachments(s, ct);
+                        await RefreshAttachments(s, site, ct);
                         await Probe(s, ct);
                     }
                 );
@@ -219,10 +223,17 @@ public partial class MainWindow
     /// <summary>
     /// 身份变化后刷新已经加载的可选附件，尚未展开的分支在首次访问时自然使用新身份。
     /// </summary>
-    private static async Task RefreshAttachments(Selection s, CancellationToken ct)
+    private static async Task RefreshAttachments(Selection s, string site, CancellationToken ct)
     {
-        foreach (var node in s.Nodes.ToArray())
-            await node.RefreshFiles(ct);
+        var affected = s.Nodes.Where(n => n.OptionalType != null
+            && (n.LoaderSite ?? n.File?.Site ?? s.Catalog.Site) == site).ToArray();
+        // 在首次请求之前标记全部受影响项。取消、失败或暂时关闭类型时不能复用旧身份的结果。
+        foreach (var node in affected)
+            node.InvalidateFiles();
+        var flags = s.Effective();
+        foreach (var node in affected)
+            if (flags[node.Id] && s.NeedsLoad(node))
+                await node.RefreshFiles(ct);
     }
 
     /// <summary>

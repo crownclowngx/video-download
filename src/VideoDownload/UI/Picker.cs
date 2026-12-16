@@ -14,16 +14,17 @@ public partial class MainWindow
         optionsPosition;
     private bool scrollToEntry;
 
-    private record PickerRow(Node Node, int Depth, bool Self);
+    private record PickerRow(Node Node, int Depth, bool Self, bool More = false);
 
     // 只合并来源明确标注的唯一分组。勾选和展开状态始终绑定外层节点。
     private static Node RowContent(Node node) =>
-        node is { File: null, Load: null, Children: [{ InlineWithParent: true, File: null } child] }
+        node is { File: null, HasMore: false, Children: [{ InlineWithParent: true, File: null } child] }
             ? child
             : node;
 
-    private bool advanced;
-    private Availability? capability;
+    private readonly HashSet<OptionGroup> advanced = [];
+    private readonly Dictionary<OptionGroup, (string Node, Options Options, Availability Info)> samples = [];
+    private readonly Dictionary<OptionGroup, string> editing = [];
     private string? needsLogin;
     private readonly Queue<Catalog> pending = [];
     private string remainingInput = "";
@@ -32,7 +33,7 @@ public partial class MainWindow
     /// 每行独立路由和解析，成功结果按输入顺序逐个确认，失败的原文留在地址框。
     /// 登录后最多自动重试一次，避免同一权限错误反复触发登录。
     /// </summary>
-    private async Task Parse(string raw, Options? preferences = null, bool afterLogin = false)
+    private async Task Parse(string raw, IEnumerable<Output>? preferences = null, bool afterLogin = false)
     {
         var lines = raw.Split(
                 ['\n', '\r'],
@@ -62,9 +63,9 @@ public partial class MainWindow
                         var catalog = await site.Resolve(line, ct);
                         pending.Enqueue(catalog);
                     }
-                    catch (LoginRequired)
+                    catch (LoginRequired e)
                     {
-                        blocked.Add((sites.Match(line).Id, line));
+                        blocked.Add((e.Site ?? sites.Match(line).Id, line));
                         failed.Add(line);
                     }
                     catch (Exception e) when (!ct.IsCancellationRequested)
@@ -100,18 +101,18 @@ public partial class MainWindow
     /// <summary>
     /// 新建本次选择会话。再次下载的显式偏好优先，其次使用该站点上次提交的设置。
     /// </summary>
-    private async Task StartPicker(Catalog catalog, Options? options, CancellationToken ct)
+    private async Task StartPicker(Catalog catalog, IEnumerable<Output>? options, CancellationToken ct)
     {
-        selection = new(catalog)
-        {
-            Options = options ?? settings.Preferences.GetValueOrDefault(catalog.Site) ?? new(),
-        };
+        selection = new(catalog, settings);
+        if (options != null && !selection.Restore(options))
+            message = "历史中同一资源有多种输出规格，请重新确认。";
+        editing.Clear();
         treePosition = optionsPosition = default;
         scrollToEntry = true;
-        advanced = false;
+        advanced.Clear();
         needsLogin = null;
         saveTo = settings.Directory;
-        capability = null;
+        samples.Clear();
         // 沿定位节点和初始范围的祖先路径展开，不假设目标一定在第二层或第三层。
         bool Reveal(Node node)
         {
@@ -129,16 +130,16 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// 首次展示只查询一个选中样本，供选择页提供规格和身份提示。
+    /// 每个处理方和配置组只查询一个选中样本，供选择页提供规格和身份提示。
     /// 长目录其余项按需展开，提交前仍逐文件检查，样本的权限不代表整批资源。
     /// </summary>
     private async Task Probe(Selection s, CancellationToken ct)
     {
-        capability = null;
+        samples.Clear();
         needsLogin = null;
         var flags = s.Effective();
         var target = s.Nodes.FirstOrDefault(n =>
-            flags[n.Id] && s.NeedsLoad(n) && n.Children.Count > 0
+            flags[n.Id] && s.NeedsLoad(n) && n.OptionalType != null && n.Children.Count > 0
         );
         if (target != null)
         {
@@ -146,24 +147,63 @@ public partial class MainWindow
             {
                 await target.Expand(ct);
             }
-            catch (LoginRequired)
+            catch (LoginRequired e)
             {
-                needsLogin = s.Catalog.Site;
+                needsLogin = e.Site ?? s.Catalog.Site;
             }
             catch (Exception e) when (target.OptionalType != null && !ct.IsCancellationRequested)
             {
                 message =
-                    $"{target.OptionalType}列表暂不可用，可重试或取消此类型。{LocalData.Reason(e)}";
+                    $"{target.OptionalType.Label}列表暂不可用，可重试或取消此类型。{LocalData.Reason(e)}";
             }
         }
-        var file = s.Plan(saveTo).Select(x => x.Output.File).FirstOrDefault(f => f.Media);
-        if (file != null)
+        foreach (var group in s.Plan(saveTo).Where(p => p.Output.File.Profile != null)
+            .GroupBy(p => OptionGroup.For(p.Output.File)))
         {
-            capability = await sites.All[file.Site].Inspect(file, s.Options, ct);
-            if (capability.Access == Access.Required)
-                needsLogin = file.Site;
+            var sample = group.FirstOrDefault(p => p.Node.Id == editing.GetValueOrDefault(group.Key));
+            if (sample.Node == null)
+                sample = group.First();
+            await InspectSample(s, sample.Node, sample.Output.Options, ct);
         }
     }
+
+    private async Task InspectSample(Selection s, Node node, Options options, CancellationToken ct)
+    {
+        var file = node.File!;
+        Availability info;
+        try
+        {
+            info = await sites.All[file.Site].Inspect(file, options, ct);
+        }
+        catch (LoginRequired e)
+        {
+            needsLogin = e.Site ?? file.Site;
+            samples.Remove(OptionGroup.For(file));
+            return;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            info = new(Access.Unknown, LocalData.Reason(e));
+        }
+        ct.ThrowIfCancellationRequested();
+        if (selection == s)
+            samples[OptionGroup.For(file)] = (node.Id, options, info);
+    }
+
+    private Task LoadBranch(Selection s, Func<CancellationToken, Task> action) =>
+        Run("正在读取目录…", async ct =>
+        {
+            try
+            {
+                await action(ct);
+                needsLogin = null;
+            }
+            catch (LoginRequired e)
+            {
+                needsLogin = e.Site ?? s.Catalog.Site;
+                throw;
+            }
+        });
 
     /// <summary>
     /// 选择器只处理通用树。标题、范围、文件类型和目录规则来自解析结果。
@@ -199,15 +239,11 @@ public partial class MainWindow
         );
         var head = Col("*,Auto", crumb, store);
         var focused = s.Nodes.FirstOrDefault(n => n.Id == catalog.Focus);
-        var stats = s
-            .Nodes.Where(n => n.File != null)
-            .Select(n => n.File!)
-            .GroupBy(f => f.Unit)
-            .Select(g => $"{g.Select(f => (f.Site, f.CountId)).Distinct().Count()} {g.Key}");
+        var stats = Selection.Counts(s.Nodes.Where(n => n.File != null).Select(n => n.File!));
         var subtitle =
             site.Name
             + "   ·   "
-            + (s.Nodes.Any(n => n.Load != null && n.OptionalType == null) ? "已发现 " : "")
+            + (s.Nodes.Any(n => n.HasMore && n.OptionalType == null) ? "已发现 " : "")
             + string.Join("  ", stats)
             + (focused?.Label != null ? $"   ·   链接指向 {focused.Label}" : "")
             + (pending.Count > 0 ? $"   ·   还有 {pending.Count} 条链接待选择" : "");
@@ -272,12 +308,11 @@ public partial class MainWindow
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
         };
         var rootContent = RowContent(catalog.Root);
-        var showRoot = rootContent.File != null || rootContent.Load != null;
+        var showRoot = rootContent.File != null || rootContent.HasMore;
         var expandAll = B(
             "展开全部",
             () =>
-                _ = Run(
-                    "正在加载目录…",
+                _ = LoadBranch(s,
                     async ct =>
                     {
                         while (s.Nodes.FirstOrDefault(s.NeedsLoad) is { } branch)
@@ -289,7 +324,7 @@ public partial class MainWindow
             "muted"
         );
         expandAll.IsVisible =
-            showRoot || rootContent.Children.Any(n => n.Load != null || n.Children.Count > 0);
+            showRoot || rootContent.Children.Any(n => n.HasMore || n.Children.Count > 0);
         var scopeBar = Line(Col("*,Auto", scopeScroll, expandAll));
         var visible = new List<PickerRow>();
         // 仅收集逻辑上展开的节点。一个分支有自身文件时，另建一行供用户单独选取该文件。
@@ -298,23 +333,29 @@ public partial class MainWindow
             visible.Add(new(node, depth, false));
             if (!s.Expanded.Contains(node.Id))
                 return;
-            if (node.File != null && (node.Children.Count > 0 || node.Load != null))
+            if (node.File != null && (node.Children.Count > 0 || node.HasMore))
                 visible.Add(new(node, depth + 1, true));
-            foreach (var child in RowContent(node).Children)
+            var content = RowContent(node);
+            foreach (var child in content.Children)
                 Flatten(child, depth + 1);
+            if (s.NeedsLoad(content))
+                visible.Add(new(content, depth + 1, false, true));
         }
         // 虚拟化模板只为视口附近的行创建控件。父级状态按全部可选文件汇总，不能只数屏幕内的行。
         Control Row(PickerRow item)
         {
-            var (node, depth, self) = item;
+            var (node, depth, self, more) = item;
+            if (more)
+                return Pad(B(node.State == LoadState.Failed ? "重试加载" : "加载更多",
+                    () => _ = LoadBranch(s, node.Expand), "down", "accent"), depth * 16);
             var content = RowContent(node);
-            var branch = !self && (node.Load != null || node.Children.Count > 0);
+            var branch = !self && (node.HasMore || node.Children.Count > 0);
             var file = branch ? null : node.File;
             var open = s.Expanded.Contains(node.Id);
             var all = (branch ? node.Walk() : [node])
                 .Where(n =>
                     n.File != null
-                    && !s.HiddenTypes.Contains(n.File.Type)
+                    && s.Enabled(n.File)
                     && !s.Submitted.Contains(n.Id)
                 )
                 .ToList();
@@ -333,7 +374,7 @@ public partial class MainWindow
                     Draw();
                 }
             );
-            tick.IsEnabled = all.Count != 0 || branch && node.Walk().Any(n => n.Load != null);
+            tick.IsEnabled = all.Count != 0 || branch && node.Walk().Any(n => n.HasMore);
             tick.Width = 25;
             Avalonia.Automation.AutomationProperties.SetName(tick, node.Title);
             void Expand()
@@ -344,17 +385,17 @@ public partial class MainWindow
                     Draw();
                     return;
                 }
-                if (node.Load == null && (content == node || !s.NeedsLoad(content)))
+                if (!s.NeedsLoad(node) && (content == node || !s.NeedsLoad(content)))
                 {
                     s.Expanded.Add(node.Id);
                     Draw();
                     return;
                 }
-                _ = Run(
-                    "正在展开目录…",
+                _ = LoadBranch(s,
                     async ct =>
                     {
-                        await node.Expand(ct);
+                        if (s.NeedsLoad(node))
+                            await node.Expand(ct);
                         s.Expanded.Add(node.Id);
                         // 按需加载后才能确定是否省略中间行。同一次展开直接展示文件。
                         var details = RowContent(node);
@@ -446,8 +487,12 @@ public partial class MainWindow
         if (showRoot)
             Flatten(catalog.Root, 0);
         else
+        {
             foreach (var n in rootContent.Children)
                 Flatten(n, 0);
+            if (s.NeedsLoad(rootContent))
+                visible.Add(new(rootContent, 0, false, true));
+        }
         // 几百个分集也只创建可见区附近的行。控件销毁后，勾选和展开状态仍可通过节点标识恢复。
         var list = new ItemsControl { ItemsSource = visible };
         Virtualize<PickerRow>(list, Row);
@@ -496,12 +541,10 @@ public partial class MainWindow
         main.ColumnDefinitions[0].Width = new GridLength(66, GridUnitType.Star);
         main.ColumnDefinitions[1].MaxWidth = 405;
         main.ColumnDefinitions[1].MinWidth = 300;
-        var units = files
-            .GroupBy(f => f.Unit)
-            .Select(g => $"{g.Select(f => (f.Site, f.CountId)).Distinct().Count()} {g.Key}");
+        var units = Selection.Counts(files);
         var types = string.Join(
             "   ",
-            files.GroupBy(f => f.Type).Select(g => $"{g.Key} {g.Count()}")
+            files.GroupBy(f => f.Kind).Select(g => $"{g.First().Type} {g.Count()}")
         );
         var submit = B(
             unexpanded ? "核对所选文件" : "加入队列",
@@ -520,10 +563,11 @@ public partial class MainWindow
                     () => _ = Run("正在读取…", ct => StartPicker(pending.Dequeue(), null, ct))
                 )
             );
+        var totals = string.Join("、", units);
         var counts = T(
             (unexpanded ? "已发现 " : "已选 ")
-                + string.Join("、", units)
-                + $"  ·  {files.Count} 个文件     "
+                + (totals == "" ? "" : totals + "  ·  ")
+                + $"{files.Count} 个文件     "
                 + types,
             14,
             "Text",

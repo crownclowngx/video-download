@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using VideoDownload;
 using VideoDownload.Core;
+using VideoDownload.Providers.Bilibili;
 
 AppBuilder
     .Configure<App>()
@@ -21,7 +22,10 @@ var local = new LocalData(dir);
 var workspace = new Workspace(local);
 workspace.Data.Directory = dir;
 var auth = new FixtureAuth();
-var sites = new Sites([new FixtureSite()], [auth]);
+using var api = new BiliApi(new PlaybackResponses());
+var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth()),
+    new MediaTools(local, workspace));
+var sites = new Sites([new FixtureSite(), bili], [auth]);
 var queue = new DownloadQueue(sites, workspace, new Bandwidth());
 var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace));
 window.Show();
@@ -100,6 +104,91 @@ Click("完成");
 Expect("1 节  ·  3 个文件");
 if (queue.Jobs.Count != 1)
     throw new Exception("登录后不应自动提交");
+Click("下载队列");
+void OpenMixed()
+{
+    Controls<TextBox>().First().Text = "mixed";
+    Click("解析链接");
+    Expect("2 场  ·  4 个文件");
+}
+void SelectValue(string text)
+{
+    var box = Controls<ComboBox>().First(c => c.Items.Cast<string>().Contains(text));
+    box.SelectedItem = text;
+    Spin();
+}
+void ConfigureMixed()
+{
+    OpenMixed();
+    Click("更多媒体选项");
+    if (Controls<TextBlock>().Any(t => t.Text is "视频清晰度" or "输出容器" or "视频编码"))
+        throw new Exception("纯音频不应显示视频配置");
+    SelectValue("FLAC");
+    SelectValue("JSON");
+    SelectValue("2 · 第二场数据");
+    SelectValue("CSV");
+    Expect("单独设置 1 项");
+    Expect("访谈录音.flac");
+    Click("全部文件");
+    Expect("第一场数据.json");
+    Expect("第二场数据.csv");
+    Expect("讲义.pdf");
+    Click("关闭");
+}
+if (Environment.GetEnvironmentVariable("SHILIU_SCREENS") is { Length: > 0 } screens)
+{
+    // 基准图只显示固定示例路径。结束预览后切回临时目录，所有队列写入仍在测试目录。
+    workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "课程资料");
+    ConfigureMixed();
+    void Capture(string name)
+    {
+        Spin(300);
+        using var frame = window.CaptureRenderedFrame() ?? throw new Exception("未渲染");
+        frame.Save(Path.Combine(screens, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+    }
+    Capture("outputs-compact");
+    Click("切换主题");
+    window.Width = 1280;
+    window.Height = 850;
+    Capture("outputs-dark");
+    workspace.Data.Directory = dir;
+    Click("取消");
+}
+ConfigureMixed();
+Click("恢复统一设置");
+Click("全部文件");
+Expect("第二场数据.json");
+Click("关闭");
+Click("加入队列");
+Spin(600);
+var batch = queue.Jobs.Single(j => j.Source == "mixed");
+if (batch.Finished == null || !batch.Files.All(f => File.Exists(f.Output.Path))
+    || batch.Files.Count(f => f.Output.Options.Format == "json") != 2)
+    throw new Exception("实际文件与预览不一致");
+Console.WriteLine("PASS 混合格式从选择到逐文件发布");
+// 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
+Controls<TextBox>().First().Text = "av1?p=2";
+Click("解析链接");
+Expect("1 P  ·  2 个文件");
+Click("更多媒体选项");
+SelectValue("MKV");
+Expect("02 第二节.mkv");
+SelectValue("仅音频");
+SelectValue("FLAC");
+Expect("02 第二节.flac");
+Click("全部文件");
+Expect("02 第二节.srt");
+Click("关闭");
+SelectValue("仅视频");
+Expect("02 第二节.mkv");
+SelectValue("最高 720p");
+Click("整条视频");
+Click("核对所选文件");
+Expect("2 P  ·  4 个文件");
+Click("全部文件");
+Expect("01 第一节.mkv");
+Expect("01 第一节.srt");
+Click("关闭");
 window.Close();
 Directory.Delete(dir, true);
 
@@ -134,10 +223,30 @@ sealed class FixtureSite : ISite
     public string Id => "test";
     public string Name => "测试站点";
 
-    public bool Matches(string input) => input == "sample";
+    public bool Matches(string input) => input is "sample" or "mixed";
 
     public Task<Catalog> Resolve(string input, CancellationToken ct)
     {
+        if (input == "mixed")
+        {
+            var group = new Node("group", "学术会议 · 公开资料");
+            var table = new Resource(Id, "first", "数据表", "csv", "1", "场", TypeId: "data")
+            {
+                Profile = new("table", Formats: [new("csv", "CSV", "csv"), new("json", "JSON", "json")]),
+            };
+            var sound = new Resource(Id, "record", "录音", "m4a", "1", "场", Media: true, TypeId: "audio")
+            {
+                Profile = new("audio", Modes: [MediaMode.Audio],
+                    AudioFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "FLAC", "flac")]),
+            };
+            group.Children.AddRange([
+                new("record", "访谈录音") { File = sound },
+                new("first", "第一场数据") { File = table },
+                new("second", "第二场数据") { File = table with { Key = "second", CountId = "2" } },
+                new("pdf", "讲义") { File = new Resource(Id, "handout", "讲义", "pdf", "2", "场") },
+            ]);
+            return Task.FromResult(new Catalog(Id, group.Title, input, null, group, null, ["group"], [], []));
+        }
         var root = new Node("root", "演示课程") { Folder = "root" };
         for (int group = 0; group < 2; group++)
         {
@@ -184,4 +293,35 @@ sealed class FixtureSite : ISite
         IProgress<Transfer> progress,
         CancellationToken ct
     ) => File.WriteAllTextAsync(output.Path, "test", ct);
+}
+
+
+sealed class PlaybackResponses : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        var data = request.RequestUri!.AbsolutePath switch
+        {
+            "/x/web-interface/view" => """
+                {"aid":1,"bvid":"BV1xx411c7mD","title":"公开课程","pic":"https://i0.hdslb.com/cover.jpg",
+                 "pages":[{"cid":11,"part":"第一节","page":1},{"cid":12,"part":"第二节","page":2}]}
+                """,
+            "/x/web-interface/nav" =>
+                """{"wbi_img":{"img_url":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png","sub_url":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png"}}""",
+            "/x/player/wbi/v2" => """
+                {"subtitle":{"subtitles":[{"lan":"zh","lan_doc":"中文","subtitle_url":"https://test.hdslb.com/sub.json"}]}}
+                """,
+            "/x/player/wbi/playurl" => """
+                {"dash":{"duration":10,"video":[
+                  {"id":64,"codecs":"avc1","width":1280,"height":720,"baseUrl":"https://test.bilivideo.com/v"}],
+                  "audio":[{"id":1,"codecs":"mp4a","baseUrl":"https://test.bilivideo.com/a"}],
+                  "flac":{"audio":{"id":2,"codecs":"flac","baseUrl":"https://test.bilivideo.com/f"}}}}
+                """,
+            _ => throw new InvalidOperationException(request.RequestUri.AbsolutePath),
+        };
+        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"code":0,"data":""" + data + "}"),
+        });
+    }
 }

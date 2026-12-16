@@ -16,7 +16,7 @@ static void Check(bool condition, string name)
     Console.WriteLine("PASS " + name);
 }
 
-var file = new Resource("test", "a", "正文", "pdf", "item", "份");
+var file = new Resource("test", "a", "正文", "pdf", "item", "份", TypeId: "document");
 var root = new Node("root", "根") { Folder = "root" };
 var parent = root;
 for (int i = 0; i < 6; i++)
@@ -48,7 +48,7 @@ s.Select("self", "root");
 Check(s.Plan(dir).Count == 2, "重叠子树不重复计数");
 s.Folders.Clear();
 Check(s.Plan(dir).All(r => Path.GetDirectoryName(r.Output.Path) == dir), "树深度与保存目录独立");
-s.HiddenTypes.Add("正文");
+s.Enable(file.Kind, false);
 Check(s.Plan(dir).Count == 0, "类型过滤");
 Check(Selection.Safe("../x") != "../x" && Selection.Safe("con") == "_con", "文件名清理");
 
@@ -95,6 +95,20 @@ Check((await site.Resolve("ss10", default)).Root.Children.Count == 2, "整季入
 Check(!site.Matches("https://example.com/video/BV1xx411c7mD"), "拒绝无关站点");
 var media = selected.Plan(dir)[0].Output.File;
 Check((await site.Inspect(media, new(), default)).Bytes == 12, "多段媒体");
+var firstMedia = selected.Plan(dir)[0].Node;
+selected.SetBatch(media, new(Container: "MKV"));
+selected.Override(firstMedia, new(Mode: MediaMode.Audio, Audio: "FLAC", MaxHeight: 720));
+var biliPlan = selected.Plan(dir);
+Check(biliPlan[0].Output.Path.EndsWith(".flac") && biliPlan[0].Output.Options.MaxHeight == 0
+    && biliPlan.Skip(1).All(p => p.Output.Path.EndsWith(".mkv")), "B 站批量 MKV 与单文件 FLAC");
+selected.Override(firstMedia, null);
+foreach (var (codec, ext) in new[] { ("", "m4a"), ("AAC", "m4a"), ("E-AC-3", "eac3") })
+{
+    selected.SetBatch(media, new(MediaMode.Audio, Audio: codec));
+    Check(selected.Plan(dir).All(p => p.Output.Path.EndsWith("." + ext)), "B 站音频后缀 " + ext);
+}
+Check((await site.Inspect(media, new(Container: "unknown"), default)).Access == Access.Denied,
+    "拒绝不支持的容器");
 handler.Preview = true;
 Check((await site.Inspect(media, new(), default)).Access == Access.Denied, "拒绝试看");
 Check(

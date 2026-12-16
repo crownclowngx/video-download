@@ -72,6 +72,10 @@ public sealed class BiliSite(
     {
         if (!file.Media)
             return new();
+        var profile = BiliCatalog.VideoProfile;
+        options = profile.Effective(options);
+        if (!profile.Supports(options))
+            return new(Access.Denied, "当前媒体不支持所选的输出格式。");
         try
         {
             var media = await Play(Part.Read(file.Key), options, token);
@@ -99,7 +103,8 @@ public sealed class BiliSite(
                 media.Video.Concat(media.Segments).Select(v => v.Height).Distinct().ToArray(),
                 media.Video.Select(t => t.Codec).Distinct().ToArray(),
                 media.Audio.Select(t => t.Codec).Distinct().ToArray(),
-                media.Video.Select(t => t.Range).Distinct().ToArray()
+                media.Video.Select(t => t.Range).Distinct().ToArray(),
+                profile.Choice(options)!.Extension
             );
         }
         catch (LoginRequired e)
