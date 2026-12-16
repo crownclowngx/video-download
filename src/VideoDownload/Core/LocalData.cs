@@ -1,0 +1,51 @@
+namespace VideoDownload.Core;
+
+/// <summary>
+/// 应用私有数据根目录。生产环境按当前用户隔离，回归测试可传入独立的临时目录。
+/// </summary>
+public sealed class LocalData(string root)
+{
+    public static LocalData Default() =>
+        new(
+            Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Shiliu"
+            )
+        );
+
+    public string Location(string name)
+    {
+        Directory.CreateDirectory(root);
+        return Path.Combine(root, name);
+    }
+
+    /// <summary>
+    /// 先将完整数据写到同级临时文件并刷盘，再替换旧版本，降低中断导致半份 JSON 的风险。
+    /// 调用方应串行写入同一路径。任务状态在 UI 线程写入，断点文件由对应文件任务独占。
+    /// </summary>
+    public static void Atomic(string path, byte[] data)
+    {
+        var temp = path + ".new";
+        using (var stream = File.Create(temp))
+        {
+            stream.Write(data);
+            stream.Flush(true);
+        }
+        File.Move(temp, path, true);
+    }
+
+    /// <summary>
+    /// 将常见网络和授权异常转换为可操作的说明，避免展示含签名参数的完整请求地址。
+    /// </summary>
+    public static string Reason(Exception e) =>
+        e switch
+        {
+            HttpRequestException h => h.StatusCode == null
+                ? "网络连接失败，请检查网络并重试。"
+                : $"网络请求失败（{(int)h.StatusCode}）。",
+            OperationCanceledException => "操作已取消或超时。",
+            JsonException => "数据格式异常，请重试。",
+            UnauthorizedAccessException => "无法访问保存位置，请更换目录。",
+            _ => e.Message,
+        };
+}

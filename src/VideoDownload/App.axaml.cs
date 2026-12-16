@@ -2,9 +2,13 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Microsoft.Extensions.DependencyInjection;
+using VideoDownload.Providers.Bilibili;
 
 namespace VideoDownload;
 
+/// <summary>
+/// 应用唯一的依赖组装入口。构建完成后只向容器请求根窗口，其余依赖均由构造函数传递。
+/// </summary>
 public partial class App : Application
 {
     public override void Initialize()
@@ -17,13 +21,20 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var services = new ServiceCollection();
-            services.AddSingleton<MainWindow>();
+            services
+                .AddSingleton(LocalData.Default())
+                .AddSingleton<Workspace>()
+                .AddSingleton<Bandwidth>()
+                .AddSingleton<MediaTools>()
+                .AddBilibili()
+                .AddSingleton<Sites>()
+                .AddSingleton<DownloadQueue>()
+                .AddSingleton<MainWindow>();
 
-            var provider = services.BuildServiceProvider(new ServiceProviderOptions
-            {
-                ValidateOnBuild = true,
-                ValidateScopes = true
-            });
+            // 启动时检查依赖和生命周期配置，避免到第一次解析或下载时才发现漏注册。
+            var provider = services.BuildServiceProvider(
+                new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }
+            );
             desktop.Exit += (_, _) => provider.Dispose();
             desktop.MainWindow = provider.GetRequiredService<MainWindow>();
         }

@@ -1,0 +1,455 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using static VideoDownload.Ui;
+
+namespace VideoDownload;
+
+/// <summary>
+/// 主窗口维护导航、焦点和弹层。各页面按职责拆到 UI 目录的分部类中，共享一个 ShellView。
+/// 页面允许重新创建，选择、队列和账号状态保存在界面控件之外。
+/// </summary>
+public partial class MainWindow : Window
+{
+    private readonly Sites sites;
+    private readonly DownloadQueue queue;
+    private readonly Settings settings;
+    private readonly MediaTools mediaTools;
+    private readonly ShellView view = new();
+    private ContentControl Header => view.Header;
+    private ContentControl Footer => view.Footer;
+    private ContentControl Body => view.Body;
+    private ContentControl Modal => view.Modal;
+    private Grid Shell => view.Shell;
+    private Border Shade => view.Shade;
+    private readonly Workspace workspaceRef;
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? busy;
+    private int page;
+    private bool compact,
+        narrow,
+        closing,
+        ready;
+    private string input = "",
+        message = "",
+        saveTo = "";
+    private TextBox? address;
+    private Selection? selection;
+    private Action? dismiss;
+    private readonly string[] titles = ["下载队列", "历史记录", "资源库"];
+    private readonly string[] icons = ["queue", "history", "lib"];
+
+    public MainWindow(Sites sites, DownloadQueue queue, Workspace workspace, MediaTools mediaTools)
+    {
+        this.sites = sites;
+        this.queue = queue;
+        settings = workspace.Data;
+        this.mediaTools = mediaTools;
+        workspaceRef = workspace;
+        Title = "拾流";
+        Width = 1280;
+        Height = 850;
+        MinWidth = 900;
+        MinHeight = 640;
+        WindowDecorations = WindowDecorations.BorderOnly;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI, sans-serif");
+        Content = view;
+        SetColors(settings.Dark);
+        Opened += (_, _) =>
+        {
+            ready = true;
+            Draw();
+            timer.Start();
+            queue.Pump();
+            foreach (var auth in sites.Accounts.Values.Where(a => a.Account != null))
+                _ = Validate(auth);
+            address?.Focus();
+        };
+        SizeChanged += (_, args) =>
+        {
+            var small = args.NewSize.Height < 750;
+            var thin = args.NewSize.Width < 1020;
+            Body.Margin = new Thickness(Math.Clamp(args.NewSize.Width * .04, 24, 68), 0);
+            if (!ready || compact == small && narrow == thin)
+                return;
+            compact = small;
+            narrow = thin;
+            if (busy == null)
+                Draw();
+        };
+        timer.Tick += (_, _) => RefreshProgress();
+        // 状态变化后安排下一次调度，不在事件栈内递归启动新文件。定时器只刷新可见的进度。
+        queue.Changed += () =>
+        {
+            if (closing)
+                return;
+            if (selection == null)
+                UpdateList();
+            Dispatcher.UIThread.Post(queue.Pump);
+        };
+        // 窗口关闭分两步。先取消登录、解析和下载，再等待正在写文件的后台任务退出。
+        Closing += (_, args) =>
+        {
+            if (closing)
+            {
+                args.Cancel = !queue.Idle;
+                return;
+            }
+            closing = true;
+            timer.Stop();
+            lifetime.Cancel();
+            busy?.Cancel();
+            dismiss?.Invoke();
+            queue.Shutdown();
+            if (!queue.Idle)
+            {
+                args.Cancel = true;
+                _ = WaitUntilIdle();
+            }
+        };
+        AddHandler(KeyDownEvent, Shortcuts, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+    }
+
+    private async Task WaitUntilIdle()
+    {
+        while (!queue.Idle)
+            await Task.Delay(100);
+        Close();
+    }
+
+    private static async Task Validate(IAuthProvider auth)
+    {
+        try
+        {
+            await auth.Validate(CancellationToken.None);
+        }
+        catch (Exception)
+        { /* A network failure leaves the previous identity intact. */
+        }
+    }
+
+    /// <summary>
+    /// 快捷键在隧道阶段处理，Esc 优先关闭最上层操作，避免关闭弹层时又退出选择页。
+    /// </summary>
+    private void Shortcuts(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            if (dismiss != null)
+                dismiss();
+            else if (busy != null)
+                busy.Cancel();
+            else if (selection != null)
+                Back();
+            else
+                return;
+            e.Handled = true;
+        }
+        if (dismiss != null || busy != null || !e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            return;
+        if (e.Key == Key.L)
+        {
+            Navigate(0);
+            address?.Focus();
+            address?.SelectAll();
+            e.Handled = true;
+        }
+        if (e.Key == Key.F && selection == null)
+        {
+            Search();
+            e.Handled = true;
+        }
+    }
+
+    private void Navigate(int target)
+    {
+        if (busy != null)
+            return;
+        page = target;
+        selection = null;
+        message = "";
+        searchText = "";
+        searchOpen = false;
+        listOffset = default;
+        Draw();
+    }
+
+    private void Back()
+    {
+        selection = null;
+        message = "";
+        Draw();
+    }
+
+    /// <summary>
+    /// 重建当前页的视觉内容。只有 selection 存在才进入选择页，page 仍记录返回位置。
+    /// </summary>
+    private void Draw()
+    {
+        if (closing)
+            return;
+        Background = C("Canvas");
+        Foreground = C("Text");
+        Header.Content = Top();
+        Footer.Content = Bottom();
+        if (selection != null)
+            Body.Content = Picker(selection);
+        else
+            Body.Content = page == 0 ? QueueView() : Archive();
+    }
+
+    private Control Top()
+    {
+        var logo = new Avalonia.Controls.Shapes.Path
+        {
+            Width = 36,
+            Height = 36,
+            Fill = C("Accent"),
+            Data = Geometry.Parse(
+                "M2 5h8l8 14-4 7zM15 5h8l3.6 6.3-4 7zM27 13l4 7-7 12h-8z M28 7a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"
+            ),
+        };
+        var nav = H(narrow ? 10 : 27);
+        nav.Height = 66;
+        for (int i = 0; i < 3; i++)
+        {
+            var target = i;
+            var b = B(titles[i], () => Navigate(target), icons[i], page == i ? "accent" : "muted");
+            b.Padding = new Thickness(7, 0);
+            b.Height = 62;
+            nav.Children.Add(
+                new Border
+                {
+                    Child = b,
+                    BorderThickness = new Thickness(0, 0, 0, 3),
+                    BorderBrush = page == i ? C("Accent") : Brushes.Transparent,
+                }
+            );
+        }
+        void Maximize() =>
+            WindowState =
+                WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        var actions = H(
+            5,
+            B(
+                "",
+                () =>
+                {
+                    settings.Dark = !settings.Dark;
+                    SetColors(settings.Dark);
+                    queue.Save();
+                    Draw();
+                },
+                settings.Dark ? "sun" : "moon",
+                "muted",
+                "切换主题"
+            ),
+            B("", () => Preferences(), "settings", "muted", "设置"),
+            new Border
+            {
+                Height = 20,
+                Width = 1,
+                Margin = new Thickness(10, 0),
+                Background = C("Divider"),
+            },
+            B("", () => WindowState = WindowState.Minimized, "minus", "muted", "最小化"),
+            B("", Maximize, "max", "muted", "最大化或还原"),
+            B("", Close, "close", "muted", "关闭")
+        );
+        var drag = new Border { Background = Brushes.Transparent };
+        drag.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            {
+                if (e.ClickCount == 2)
+                    Maximize();
+                else
+                    BeginMoveDrag(e);
+            }
+        };
+        var brand = H(10, logo, T("拾流", 21, "Text", true));
+        brand.Margin = new Thickness(0, 0, narrow ? 24 : 48, 0);
+        var bar = Col("Auto,Auto,*,Auto", brand, nav, drag, actions);
+        return Line(
+            new Border
+            {
+                Child = bar,
+                Padding = new Thickness(narrow ? 22 : 32, 0, 12, 0),
+                Background = C("Bar"),
+            }
+        );
+    }
+
+    private Control Bottom()
+    {
+        string free = "";
+        try
+        {
+            free =
+                "可用 "
+                + Bytes(new DriveInfo(Path.GetPathRoot(settings.Directory)!).AvailableFreeSpace);
+        }
+        catch (Exception)
+        {
+            free = "目录不可用";
+        }
+        var dir = B("", () => _ = Folder(true), "folder", "muted", "更换默认目录");
+        dir.Content = Col(
+            "Auto,*",
+            Icon("folder"),
+            Pad(T(settings.Directory, 12, "SecondaryText"), 10)
+        );
+        dir.MaxWidth = narrow ? 360 : 630;
+        ToolTip.SetTip(dir, settings.Directory);
+        var limit = B(
+            settings.Limit > 0 ? $"限速 {settings.Limit} MB/s" : "不限速",
+            Preferences,
+            "gauge",
+            "muted"
+        );
+        return Line(
+            new Border
+            {
+                Background = C("Bar"),
+                Padding = new Thickness(narrow ? 24 : 38, 0),
+                Child = Col(
+                    "Auto,Auto,*,Auto",
+                    dir,
+                    H(8, Icon("disk", "SecondaryText", 15), T(free, 12, "SecondaryText")),
+                    new Border(),
+                    limit
+                ),
+            },
+            true
+        );
+    }
+
+    private async Task Folder(bool global = false)
+    {
+        try
+        {
+            var folders = await StorageProvider.OpenFolderPickerAsync(
+                new() { Title = "选择保存位置" }
+            );
+            if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } path)
+                return;
+            Workspace.CheckDirectory(path, 0);
+            if (global)
+            {
+                settings.Directory = path;
+                queue.Save();
+            }
+            else
+                saveTo = path;
+            Draw();
+        }
+        catch (Exception e)
+        {
+            await Tell("无法更换目录", LocalData.Reason(e));
+        }
+    }
+
+    /// <summary>
+    /// 使用单窗口中的覆盖层承载对话框。替换内容前先结束上一次等待，退出时归还焦点。
+    /// 异步完成源延后执行调用方的后续逻辑，防止新弹层在旧弹层清理期间被关闭。
+    /// </summary>
+    private Task<bool> Dialog(
+        string title,
+        Control content,
+        string? ok = null,
+        string cancel = "关闭",
+        double width = 540
+    )
+    {
+        dismiss?.Invoke();
+        var completion = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var prior = FocusManager?.GetFocusedElement();
+        void End(bool result)
+        {
+            if (completion.Task.IsCompleted)
+                return;
+            dismiss = null;
+            Modal.Content = null;
+            Shell.IsEnabled = true;
+            Shade.IsVisible = false;
+            prior?.Focus();
+            completion.TrySetResult(result);
+        }
+        dismiss = () => End(false);
+        var close = B("", dismiss, "close", "muted", "关闭");
+        var buttons = H(10, B(cancel, dismiss, "", "outline"));
+        if (ok != null)
+            buttons.Children.Add(B(ok, () => End(true), "", "primary"));
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        var layout = V(18, Col("*,Auto", T(title, 19, "Text", true), close), content, buttons);
+        Modal.Content = new Border
+        {
+            Background = C("Surface"),
+            CornerRadius = new CornerRadius(14),
+            Width = width,
+            BorderBrush = C("Border"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(26, 21),
+            Child = Scroll(layout),
+        };
+        Shade.IsVisible = true;
+        Shell.IsEnabled = false;
+        close.Focus();
+        return completion.Task;
+    }
+
+    private Task<bool> Tell(string title, string text, string? ok = null) =>
+        Dialog(title, Wrap(text), ok, ok == null ? "关闭" : "取消");
+
+    /// <summary>
+    /// 一次只允许一个前台解析或预检操作。用户关闭等待框时传递取消信号，
+    /// 后台队列不受影响。退出时只清理本操作拥有的弹层。
+    /// </summary>
+    private async Task Run(string label, Func<CancellationToken, Task> operation)
+    {
+        if (busy != null)
+            return;
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        busy = source;
+        message = "";
+        var wait = Dialog(
+            label,
+            V(
+                12,
+                new ProgressBar { IsIndeterminate = true, Height = 4 },
+                T("可按 Esc 取消", 13, "SecondaryText")
+            ),
+            null,
+            "取消",
+            420
+        );
+        var close = dismiss;
+        try
+        {
+            var work = operation(source.Token);
+            if (await Task.WhenAny(work, wait) == wait)
+                source.Cancel();
+            await work;
+        }
+        catch (OperationCanceledException) when (source.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            message = LocalData.Reason(e);
+        }
+        finally
+        {
+            if (dismiss == close)
+                close?.Invoke();
+            busy = null;
+            Draw();
+        }
+    }
+}

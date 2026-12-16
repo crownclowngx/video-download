@@ -1,5 +1,6 @@
 # Local browser captures. Reviewed references live under design/screens/.
 /output/playwright/
+/output/releases/
 
 # .NET and local IDE files
 bin/

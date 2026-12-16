@@ -2,15 +2,23 @@
 
 ## 已确定的约定
 
-全应用使用一个 [VideoDownload.csproj](../src/VideoDownload/VideoDownload.csproj)。模块用目录和命名空间区分，随功能落地逐步建立。当前只有应用启动、依赖注入和空白主窗口。
+全应用使用一个 [VideoDownload.csproj](../src/VideoDownload/VideoDownload.csproj)。模块用目录和命名空间区分。公共模型与调度在 [Core](../src/VideoDownload/Core/)，具体平台在 [Providers](../src/VideoDownload/Providers/)，窗口与页面交互在 [UI](../src/VideoDownload/UI/)。
 
 ### 对象创建与依赖方向
 
 1. [Program.cs](../src/VideoDownload/Program.cs) 启动 Avalonia。[App.axaml.cs](../src/VideoDownload/App.axaml.cs) 是依赖组装入口，使用 Microsoft.Extensions.DependencyInjection 静态注册实现，创建主窗口，退出时释放容器。
 2. 调用方定义自己需要的能力，通过构造函数接收依赖。站点实现依赖这些约定，公共业务逻辑无需引用具体站点。容器只在组装入口使用，不向业务类或视图模型传递 `IServiceProvider`。
-3. 普通数据对象可以直接创建。只在需要替换实现或隔离模块时定义接口。当前容器只注册主窗口，后续按实际用途选择服务生命周期。
+3. 普通数据对象可以直接创建。只在需要替换实现或隔离模块时定义接口。站点会话、工作区和调度器随应用存活，选择会话、一次登录和单文件传输只保留到对应操作结束。
 
-例如，未来解析地址的业务类可以通过构造函数接收一组地址识别器。新增 B 站支持时，在启动入口注册 B 站识别器，解析流程按站点能力匹配。窗口无需判断链接属于哪个站点。
+### 沿一次下载阅读代码
+
+1. [公共契约](../src/VideoDownload/Core/Contracts.cs)中的 `Sites` 汇集所有 `ISite` 和可选的 `IAuthProvider`。站点内部将入口位置、默认勾选、快捷范围和目录规则放进 `Catalog`。
+2. [选择器](../src/VideoDownload/UI/Picker.cs)对 URL 和资源库使用同一入口。[Selection](../src/VideoDownload/Core/Selection.cs) 按树上的继承与例外计算勾选，按文件生成保存预览。附件和正文可分别重试。
+3. [提交](../src/VideoDownload/UI/Submission.cs)先补全所选分支，再交给 [Preflight](../src/VideoDownload/Core/Preflight.cs) 核对可用性、重名、重复任务与可用空间。[账号交互](../src/VideoDownload/UI/Accounts.cs)保留选择会话，登录完成后更新可用选项。
+4. [DownloadQueue](../src/VideoDownload/Core/DownloadQueue.cs) 负责调度、取消和最终发布。[Workspace](../src/VideoDownload/Core/Workspace.cs) 保存稳定引用、输出意图及任务状态。重启后中断项等待手动继续。
+5. 站点只向暂存位置写入，调用 [MediaTools](../src/VideoDownload/Core/MediaTools.cs) 处理本地媒体。站点策略决定可复用哪些输入，公共队列收到成功结果后才发布文件并归档。
+
+[文件明细](../src/VideoDownload/UI/JobDetails.cs) 从任务保存的成品路径构建目录树，相同目录合并展示。队列状态变更时更新可见行，下载中的字节进度复用窗口定时器刷新。明细不解析站点数据，也不扫描暂存目录。每个媒体文件开始时由 MediaTools 确定工具目录，合并和校验使用同一次解析的结果。
 
 ### 站点按能力组合
 
@@ -32,13 +40,15 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 资源库交换格式、选择树、磁盘目录和任务清单分别演进。提交时按最终文件保存稳定引用、输出规格和路径。站点策略解释引用、刷新临时地址并决定能否续传。
 
+来源可通过 `Node.InlineWithParent` 标记允许合并显示的中间分组。父节点已加载完成、仅有这一个子节点且两者都无自身文件时，选择器在父行直接展示该分组的内容。原始树、选择继承和目录规则保持不变。
+
 ### 登录与权限
 
 遵循[通用登录能力与站点策略](authentication.md)。按当前操作、文件和规格判断访问条件。建议登录可跳过，只有必须登录的部分进入待登录流程。公共协调器按注册信息调用站点策略，视图按交互类型展示，成功后复查权限并恢复触发位置。
 
-## 后续逐项讨论的模块
+## 模块边界与后续讨论
 
-下表记录职责草案，具体接口、数据结构和存储方式在各模块开发前确定。
+下表保留长期分工。首版资源库先保存本地来源，远程订阅与交换格式留待单独讨论。
 
 | 模块 | 初步边界 |
 | --- | --- |
