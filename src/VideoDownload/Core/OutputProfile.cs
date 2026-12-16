@@ -29,11 +29,6 @@ public record OutputProfile(
             return new(Container: "", Format: value.Format == "" ? Formats[0].Id : value.Format);
         if (value.Container == "" && value.Mode != MediaMode.Audio)
             value = value with { Container = Defaults.Container };
-        return NormalizeMedia(value);
-    }
-
-    public static Options NormalizeMedia(Options value)
-    {
         return value.Mode switch
         {
             MediaMode.Audio => new(Mode: value.Mode, Container: "", Audio: value.Audio),

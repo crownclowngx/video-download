@@ -29,13 +29,9 @@ parent.Children.Add(
     new Node("self", "正文")
     {
         File = file,
-        Load = token =>
-            Task.FromResult(
-                new List<Node>
-                {
-                    new("extra", "附件") { File = file with { Key = "b", Extension = "zip" } },
-                }
-            ),
+        LoadPage = _ => Task.FromResult(new ChildPage([
+            new("extra", "附件") { File = file with { Key = "b", Extension = "zip" } },
+        ])),
     }
 );
 var s = new Selection(

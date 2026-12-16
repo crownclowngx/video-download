@@ -19,29 +19,15 @@ var dir = Directory.CreateTempSubdirectory("shiliu-protocols-").FullName;
 var local = new LocalData(dir);
 try
 {
-    // 固定的旧版 JSON，不能用当前版本记录序列化冒充。
-    File.WriteAllText(local.Location("workspace.json"), """
-        {"Preferences":{"bili":{"Mode":2,"Audio":"FLAC","Container":"MP4"}},
-         "Jobs":[{"Title":"旧任务","Directory":".","Source":"av1","Files":[
-          {"State":2,"Output":{"Path":"frozen.m4a","File":{"Site":"bili","Key":"1:2:0:0:4:media:",
-          "Type":"视频","Extension":"mp4","CountId":"1","Unit":"P","Media":true},
-          "Options":{"Mode":2,"Container":"MP4","Audio":"AAC"}}}]},
-          {"Title":"历史","Directory":".","Source":"av2","Finished":"2026-01-01T00:00:00","Files":[]}]}
-        """);
     var workspace = new Workspace(local);
-    workspace.Save();
-    var saved = new Workspace(local).Data;
-    var old = saved.Jobs.First().Files.Single();
-    Check(old.State == Status.Paused && old.Output.Path == "frozen.m4a"
-        && old.Output.Options.Audio == "AAC" && old.Output.Options.Format == ""
-        && saved.Jobs.Last().Finished != null && saved.Preferences["bili"].Audio == "FLAC",
-        "旧任务、成品路径、暂停状态、历史和偏好往返兼容");
+    Check(workspace.Data.Jobs.Count == 0 && workspace.Data.ProfilePreferences.Count == 0,
+        "新工作区没有任务和分组偏好");
 
     var tables = new OutputProfile("data", Formats: [
         new("csv", "表格", "csv"), new("json", "结构化数据", "json")]);
     var data = new Resource("docs", "d1", "资料", "csv", "1", "场", TypeId: "data") { Profile = tables };
     var pdf = new Resource("docs", "pdf", "资料", "pdf", "1", "场", TypeId: "handout");
-    var audio = new Resource("tapes", "record", "录音", "m4a", "1", "场", Media: true, TypeId: "sound")
+    var audio = new Resource("tapes", "record", "录音", "m4a", "1", "场", TypeId: "sound", Media: true)
     {
         Profile = new("recording", Modes: [MediaMode.Audio],
             AudioFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "无损", "flac")]),
@@ -54,11 +40,12 @@ try
     var language = Session(Item("en", captions));
     language.SetBatch(captions, new(Format: "ass"));
     Check(language.Plan(dir).Single().Output.Path.EndsWith(".ass"), "同名格式按标识选择后缀");
-    var legacyAudio = audio with { Site = "bili" };
     var initial = new Settings { DefaultOptions = new(MediaMode.Audio, Audio: "FLAC") };
-    Check(Session(Item("audio", audio), initial).Plan(dir).Single().Output.Path.EndsWith(".flac")
-        && Session(Item("audio", legacyAudio), saved).Plan(dir).Single().Output.Path.EndsWith(".flac"),
-        "全局默认和旧站点偏好按适用能力回填");
+    Check(Session(Item("audio", audio), initial).Plan(dir).Single().Output.Path.EndsWith(".flac"),
+        "全局默认按适用能力回填");
+    initial.ProfilePreferences[OptionGroup.For(audio).PreferenceKey] = new(MediaMode.Audio, Audio: "AAC");
+    Check(Session(Item("audio", audio), initial).Plan(dir).Single().Output.Path.EndsWith(".m4a"),
+        "分组偏好优先于全局默认");
     var b = Item("b", data with { Key = "d2", Type = "新文案" });
     var c = Item("c", audio);
     var root = new Node("root", "混合来源");
@@ -120,7 +107,7 @@ try
     var blocked = new Node("secret", "附件")
     {
         LoaderSite = "tapes", OptionalType = new(audio.Kind, "录音", false),
-        Load = _ => throw new LoginRequired("登录"),
+        LoadPage = _ => throw new LoginRequired("登录"),
     };
     var mixed = Session(blocked);
     await mixed.ResolveSelected(default);
@@ -137,8 +124,8 @@ try
     var reloadable = new Node("translations", "翻译")
     {
         OptionalType = new(captions.Kind, "字幕"),
-        Load = _ => ++refresh == 2 ? throw new IOException("测试刷新失败")
-            : Task.FromResult(new List<Node> { Item("lang", captions) }),
+        LoadPage = _ => ++refresh == 2 ? throw new IOException("测试刷新失败")
+            : Task.FromResult(new ChildPage([Item("lang", captions)])),
     };
     var refreshSelection = Session(reloadable);
     await reloadable.Expand(default);
@@ -176,6 +163,12 @@ try
     var result = await Inspect(duplicates);
     Check(result.Ready.Count == 3 && result.Problems.Count == 1 && result.Renamed.Count == 1,
         "同批精确去重，异路径保留，异资源重名另存");
+    var recording = plan.Single(p => p.Node == c).Output;
+    workspace.Data.Jobs.Add(new Job
+    {
+        Title = "录音", Source = "sample", Directory = dir,
+        Files = [new Entry(recording) { State = Status.Paused }],
+    });
     workspace.Data.Jobs.Add(new Job
     {
         Title = "existing", Source = "sample", Directory = dir,
@@ -187,6 +180,10 @@ try
         && roundTrip.Data.Jobs.Last().Files.Single().Output.Options.Format == "csv"
         && roundTrip.Data.Jobs.Last().Files.Single().Output.File.Profile == null,
         "仅持久化输出意图，候选能力不写入任务");
+    var paused = roundTrip.Data.Jobs.First().Files.Single();
+    Check(paused.State == Status.Paused && paused.Output.Path == recording.Path
+        && paused.Output.Options == recording.Options && paused.Output.File.Kind == audio.Kind,
+        "暂停任务重启后保留路径、有效规格和类型标识");
     var queued = roundTrip.Data.Jobs.Last().Files.Single();
     queued.State = Status.Login;
     queued.LoginSite = "tapes";

@@ -40,7 +40,6 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
             return value;
         Options?[] candidates = [
             preferences.ProfilePreferences.GetValueOrDefault(group.PreferenceKey),
-            file.Media ? preferences.Preferences.GetValueOrDefault(file.Site) : null,
             preferences.DefaultOptions,
         ];
         foreach (var candidate in candidates.OfType<Options>())

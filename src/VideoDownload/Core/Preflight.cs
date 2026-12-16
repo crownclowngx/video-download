@@ -18,13 +18,14 @@ public sealed class Preflight
         public static Identity For(Output output)
         {
             var file = output.File;
-            var options = output.Options;
-            if (!file.Media)
-                options = new(Format: options.Format);
-            else
-                options = OutputProfile.NormalizeMedia(options);
+            // Selection.For 已在生成清单时去除了无关选项，队列保存同一份有效规格。
             var path = System.IO.Path.GetFullPath(output.Path);
-            return new(file.Site, file.Key, options, OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path);
+            return new(
+                file.Site,
+                file.Key,
+                output.Options,
+                OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path
+            );
         }
     }
 

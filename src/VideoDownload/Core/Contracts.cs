@@ -15,15 +15,14 @@ public record Resource(
     string Extension,
     string CountId,
     string Unit,
+    [property: JsonRequired] string TypeId,
     bool Media = false,
     bool Default = true,
-    string? TypeId = null,
     string? TypeScope = null,
     string? CountScope = null
 )
 {
-    // 旧快照没有类型标识。固定格式可用原始后缀作为站点内的默认标识。
-    [JsonIgnore] public TypeKey Kind => new(TypeScope ?? Site, TypeId ?? Extension);
+    [JsonIgnore] public TypeKey Kind => new(TypeScope ?? Site, TypeId);
     [JsonIgnore] public (string Scope, string Id) CountKey => (CountScope ?? Site, CountId);
     [JsonIgnore] public OutputProfile? Profile { get; init; }
 }
@@ -77,12 +76,11 @@ public sealed class Node(string id, string title)
     public string? Note { get; set; }
     public Resource? File { get; init; }
     public List<Node> Children { get; } = [];
-    public Func<CancellationToken, Task<List<Node>>>? Load { get; set; }
     public PageLoader? LoadPage { get; set; }
     public TypeHint? OptionalType { get; init; }
     public string? LoaderSite { get; init; }
     // 身份切换后的刷新失败时也保留待核对状态，避免提交旧身份的附件。
-    public bool HasMore => refreshPending || Load != null || LoadPage != null;
+    public bool HasMore => refreshPending || LoadPage != null;
     public LoadState State => loading ? LoadState.Loading : failed ? LoadState.Failed
         : !HasMore ? LoadState.Complete : pages > 0 ? LoadState.Partial : LoadState.Unloaded;
     private bool loading, failed, refreshPending;
@@ -126,10 +124,9 @@ public sealed class Node(string id, string title)
 
     private async Task ReadPage(bool refresh, CancellationToken token)
     {
-        if (loading || !refresh && !HasMore)
+        var loader = refresh ? firstPage : LoadPage;
+        if (loading || loader == null)
             return;
-        var legacy = Load;
-        PageLoader loader = refresh ? firstPage! : LoadPage ?? (async ct => new(await legacy!(ct)));
         loading = true;
         try
         {
@@ -163,7 +160,6 @@ public sealed class Node(string id, string title)
             }
             Children.AddRange(incoming);
             pages += count;
-            Load = null;
             LoadPage = next;
             refreshPending = false;
             failed = false;

@@ -95,8 +95,6 @@ public sealed class Settings
     public List<Bookmark> Library { get; set; } = [];
     public Options? DefaultOptions { get; set; }
     public Dictionary<string, Options> ProfilePreferences { get; set; } = [];
-    // 兼容旧版按站点保存的媒体偏好。
-    public Dictionary<string, Options> Preferences { get; set; } = [];
 }
 
 /// <summary>

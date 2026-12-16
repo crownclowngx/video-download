@@ -234,7 +234,7 @@ sealed class FixtureSite : ISite
             {
                 Profile = new("table", Formats: [new("csv", "CSV", "csv"), new("json", "JSON", "json")]),
             };
-            var sound = new Resource(Id, "record", "录音", "m4a", "1", "场", Media: true, TypeId: "audio")
+            var sound = new Resource(Id, "record", "录音", "m4a", "1", "场", TypeId: "audio", Media: true)
             {
                 Profile = new("audio", Modes: [MediaMode.Audio],
                     AudioFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "FLAC", "flac")]),
@@ -243,7 +243,7 @@ sealed class FixtureSite : ISite
                 new("record", "访谈录音") { File = sound },
                 new("first", "第一场数据") { File = table },
                 new("second", "第二场数据") { File = table with { Key = "second", CountId = "2" } },
-                new("pdf", "讲义") { File = new Resource(Id, "handout", "讲义", "pdf", "2", "场") },
+                new("pdf", "讲义") { File = new Resource(Id, "handout", "讲义", "pdf", "2", "场", TypeId: "handout") },
             ]);
             return Task.FromResult(new Catalog(Id, group.Title, input, null, group, null, ["group"], [], []));
         }
@@ -263,7 +263,7 @@ sealed class FixtureSite : ISite
                     section.Children.Add(
                         new Node(id + ext, section.Title)
                         {
-                            File = new Resource(Id, id + ext, ext, ext, id, "节"),
+                            File = new Resource(Id, id + ext, ext, ext, id, "节", TypeId: ext),
                         }
                     );
             }

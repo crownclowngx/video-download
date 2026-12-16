@@ -159,7 +159,7 @@ public sealed class BiliCatalog(BiliApi api)
                         : new Node("v" + other, episode.S("title"))
                         {
                             Folder = "work",
-                            Load = async token => Pages(await View("aid=" + other, token)),
+                            LoadPage = async token => new ChildPage(Pages(await View("aid=" + other, token))),
                         }
                 );
             }
@@ -345,8 +345,8 @@ public sealed class BiliCatalog(BiliApi api)
             "mp4",
             id,
             part.Ep > 0 ? "集" : singleVideo ? "条视频" : "P",
-            Media: true,
-            TypeId: "video"
+            TypeId: "video",
+            Media: true
         ) { Profile = VideoProfile };
         node.Children.Add(new Node(id + ".media", title) { File = media });
         if (Image(pic) is { } image)
@@ -370,10 +370,10 @@ public sealed class BiliCatalog(BiliApi api)
                 );
         }
         // 字幕地址有时效性。树里只留语言和资源标识，执行时重新查询实际地址。
-        node.Load = async token =>
+        node.LoadPage = async token =>
         {
             var tracks = await Subtitles(part, token);
-            return tracks
+            var subtitles = tracks
                 .DistinctBy(s => s.S("lan"))
                 .Select(s =>
                 {
@@ -396,6 +396,7 @@ public sealed class BiliCatalog(BiliApi api)
                     };
                 })
                 .ToList();
+            return new ChildPage(subtitles);
         };
         return node;
     }
