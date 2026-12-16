@@ -65,7 +65,7 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 ## 用实际场景核对边界
 
-首个站点的范围、解析分工、续传规则和验收步骤见 [Bilibili 下载适配器开发计划](bilibili-download-adapter.md)。
+B 站 V1.0 的实施顺序和验收要求见 [阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。首版解析与传输设计、阶段 0 交付记录见 [Bilibili 下载适配器开发计划（历史）](bilibili/bilibili-download-adapter.md)。
 
 - **层级变化**。在目录中插入一个仅用于组织的节点，原快捷范围仍指向同一批文件，计数和保存路径保持不变。
 - **跨站点会议**。资源库的一场报告可以同时引用视频站点和独立的 PDF。只选公开讲义时，无需登录视频站点。订阅内容变化不改变已提交的任务。

@@ -1,6 +1,6 @@
 # 通用下载契约 · 阶段 0
 
-**2026-12-16 已接入。** 本文记录[公共契约](../src/VideoDownload/Core/Contracts.cs)、[选择与预览](../src/VideoDownload/Core/Selection.cs)和[输出能力](../src/VideoDownload/Core/OutputProfile.cs)的使用方式。下面列出的扩展场景用于划分责任。各站点的交付进度独立记录，见 [B 站下载计划](bilibili-download-adapter.md)。
+**2026-12-16 已接入。** 本文记录[公共契约](../src/VideoDownload/Core/Contracts.cs)、[选择与预览](../src/VideoDownload/Core/Selection.cs)和[输出能力](../src/VideoDownload/Core/OutputProfile.cs)的使用方式。下面列出的扩展场景用于划分责任。各站点的交付进度独立记录，见 [B 站阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。
 
 ## 1. 哪些变化需要进入公共层
 

@@ -65,5 +65,5 @@ dotnet run --file tests/Desktop.cs
 | 配置文件类型、分页、批量与单文件输出 | [通用下载契约](docs/protocol-evolution.md) |
 | 接入站点登录 | [通用登录能力与站点策略](docs/authentication.md) · [账号交互](design/accounts.md) |
 | 新增平台、资源类型或登录方式 | [资源选择规则](design/flows.md) · [站点登录](design/accounts.md) |
-| 开发 B 站下载适配器 | [范围、流程与分阶段验收](docs/bilibili-download-adapter.md) |
+| 开发 B 站下载适配器 | [阶段 A 实施计划](docs/bilibili/phase-a-implementation-plan.md) · [首版适配与阶段 0 记录](docs/bilibili/bilibili-download-adapter.md) |
 | 核对改动 | [验收用例](design/acceptance.md) |

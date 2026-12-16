@@ -1,6 +1,6 @@
 # 通用登录能力与站点策略
 
-[工程开发模式](development.md) · [资源树与文件边界](resource-tree.md) · [账号交互](../design/accounts.md) · [站点实现示例](bilibili-download-adapter.md)
+[工程开发模式](development.md) · [资源树与文件边界](resource-tree.md) · [账号交互](../design/accounts.md) · [B 站首版适配示例](bilibili/bilibili-download-adapter.md)
 
 **登录是站点可选的能力。是否需要登录，取决于用户此刻要做的操作。** 同一站点可以公开目录、允许访客下载部分规格，同时对某些文件或选项要求登录。账号已登录也不保证有权访问所有资源。
 

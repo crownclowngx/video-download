@@ -1,6 +1,6 @@
 # 通用资源树与下载流程边界
 
-[工程开发模式](development.md) · [选择与保存交互](../design/flows.md) · [正式版验收](../design/acceptance.md) · [站点实现示例](bilibili-download-adapter.md)
+[工程开发模式](development.md) · [选择与保存交互](../design/flows.md) · [正式版验收](../design/acceptance.md) · [B 站首版适配示例](bilibili/bilibili-download-adapter.md)
 
 **公共层只依赖节点关系、文件引用和可用能力。** 目录可以只有一个文件，也可以有任意多层。站点适配器或资源库负责解释业务层级，公共代码不按平台名称、节点标题、固定深度或父级个数推断业务含义。
 
