@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using TargetKey = (string Id, bool Self);
 
 namespace VideoDownload.Core;
 
@@ -10,13 +11,14 @@ internal record FileIntent(ResourceRef Reference, string Title, TypeHint Type, b
 
 internal record RefreshTarget(string Title, string[] Path, FileIntent? File = null, int ExploredPages = 0)
 {
-    public bool Matches(Node node)
+    // 已定位并读完原范围即可停止查页。该范围是否仍有选中文件，要在新树发布后判断。
+    public bool Reached(Node node)
     {
         if (File != null)
             return File.Matches(node);
         if (ExploredPages > 0)
-            return node.LoadedRoots.Any() && (node.LoadedPages >= ExploredPages || !node.HasMore);
-        return node.File != null || node.HasMore || node.Children.Count > 0;
+            return !node.RefreshPending && (node.LoadedPages >= ExploredPages || !node.HasMore);
+        return node.CurrentTree().Any(n => n.File != null || n.HasMore);
     }
 
     // 目录沿整条路径匹配。单文件允许用户手动展开后按节点和资源引用重新找回。
@@ -50,8 +52,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     private readonly Dictionary<(string Node, ResourceRef File), OutputIntent?> overrides = [];
     private readonly Dictionary<ResourceRef, OutputIntent> history = [];
     private readonly Dictionary<(ResourceRef File, Options Options), string> verified = [];
-    // 明确勾选的节点若在新身份下消失，保留标题供用户在预检时确认。
-    private readonly Dictionary<string, Dictionary<string, RefreshTarget>> missing = [];
+    // 同一位置的自身文件与目录范围可以同时缺失，也可以分别恢复。
+    private readonly Dictionary<string, Dictionary<TargetKey, RefreshTarget>> missing = [];
     private bool Active(RefreshTarget target) =>
         target.File is not { } file || Enabled(file.Type.Key, file.Type.Enabled);
 
@@ -60,7 +62,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         exceptions.Values.Where(intent => intent.Selected).Select(intent => intent.Type);
 
     public IEnumerable<string> MissingSelections =>
-        missing.Values.SelectMany(items => items.Values).Where(Active).Select(t => t.Title);
+        missing.Values.SelectMany(items => items.Where(p => Active(p.Value))
+            .DistinctBy(p => p.Key.Id).Select(p => p.Value.Title));
 
     // 外层目录已换新，关闭的可选项仍保留路径。重新启用时只补齐路径上尚未找到的下一层。
     private bool NeedsTarget(Node node)
@@ -249,15 +252,15 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         var subtree = self ? null : node.Walk().Select(n => n.Id).ToHashSet();
         foreach (var (owner, targets) in missing.ToArray())
         {
-            foreach (var (id, target) in targets.ToArray())
+            foreach (var (key, target) in targets.ToArray())
             {
-                if (self ? id != node.Id || target.File == null
+                if (self ? key != (node.Id, true)
                     : !subtree!.Contains(owner) && !target.Path.Contains(node.Id))
                     continue;
-                targets.Remove(id);
-                exceptions.Remove(id);
+                targets.Remove(key);
+                exceptions.Remove(key.Id);
                 if (!self)
-                    branches.Remove(id);
+                    branches.Remove(key.Id);
             }
             if (targets.Count == 0)
                 missing.Remove(owner);
@@ -374,30 +377,30 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     {
         if (!node.RefreshPending)
         {
-            await node.Expand(token);
+            await node.Expand(token, Catalog.Site);
             ReconcileMissing();
             return;
         }
 
         var flags = Effective();
-        var targets = new Dictionary<string, RefreshTarget>(missing.GetValueOrDefault(node.Id) ?? []);
+        var targets = new Dictionary<TargetKey, RefreshTarget>(missing.GetValueOrDefault(node.Id) ?? []);
         var path = new List<string>();
         RefreshTarget? focus = null;
         bool Explored(Node n) => n.LoadOnlyOnDemand && flags[n.Id] && !ExplicitBranch(n) && n.LoadedPages > 0
             && n.LoadedNodes.Any(item => flags[item.Id] && Picked(item, flags));
         // 加载器本身失效时 NodePages 已负责重放原页数，仍须检查重放结果是否为空。
         if (Explored(node))
-            targets[node.Id] = new(node.Title, [], ExploredPages: node.LoadedPages);
+            targets[(node.Id, false)] = new(node.Title, [], ExploredPages: node.LoadedPages);
         void Collect(Node child)
         {
             path.Add(child.Id);
             if (exceptions.GetValueOrDefault(child.Id) is { Selected: true } intent)
-                targets[child.Id] = new(intent.Title, path.ToArray(), intent);
-            else if (ExplicitBranch(child))
-                targets[child.Id] = new(child.Title, path.ToArray());
+                targets[(child.Id, true)] = new(intent.Title, path.ToArray(), intent);
+            if (ExplicitBranch(child))
+                targets[(child.Id, false)] = new(child.Title, path.ToArray());
             else if (Explored(child))
-                targets[child.Id] = new(child.Title, path.ToArray(), ExploredPages: child.LoadedPages);
-            if (child.Id == focusId && !targets.ContainsKey(child.Id))
+                targets[(child.Id, false)] = new(child.Title, path.ToArray(), ExploredPages: child.LoadedPages);
+            if (child.Id == focusId)
                 focus = new(child.Title, path.ToArray());
             foreach (var descendant in child.Children)
                 Collect(descendant);
@@ -407,13 +410,13 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
             Collect(child);
         var remaining = targets.Where(p => p.Value.Path.Length > 0 && Active(p.Value)).ToDictionary();
         if (focus != null)
-            remaining[focus.Path[^1]] = focus;
-        await node.Refresh(async (items, ct) =>
+            remaining.TryAdd((focus.Path[^1], true), focus);
+        await node.Expand(token, Catalog.Site, async (items, ct) =>
         {
             if (remaining.Count > 0)
                 await RestorePaths(items, remaining, ct);
             return remaining.Count > 0;
-        }, token);
+        });
         if (node.RefreshPending)
             return;
 
@@ -423,10 +426,10 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     }
 
     // 仅在尚未发布的新页上恢复原路径。找不到中间目录时不遍历无关分支。
-    private async Task RestorePaths(List<Node> roots, Dictionary<string, RefreshTarget> remaining,
+    private async Task RestorePaths(List<Node> roots, Dictionary<TargetKey, RefreshTarget> remaining,
         CancellationToken token)
     {
-        foreach (var (id, target) in remaining.ToArray())
+        foreach (var (key, target) in remaining.ToArray())
         {
             var node = roots.FirstOrDefault(n => n.Id == target.Path[0]);
             foreach (var childId in target.Path.Skip(1))
@@ -436,7 +439,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
                 var child = node.CurrentChildren.FirstOrDefault(n => n.Id == childId);
                 while (child == null && CanExpand(node))
                 {
-                    await node.Expand(token);
+                    await node.Expand(token, Catalog.Site);
                     child = node.CurrentChildren.FirstOrDefault(n => n.Id == childId);
                 }
                 node = child;
@@ -445,9 +448,9 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
                 continue;
             // 继承选择只重放已探索页。直接勾选的目录仍由 ResolveBranches 补齐。
             while (node.LoadedPages < target.ExploredPages && CanExpand(node))
-                await node.Expand(token);
-            if (target.Matches(node))
-                remaining.Remove(id);
+                await node.Expand(token, Catalog.Site);
+            if (target.Reached(node))
+                remaining.Remove(key);
         }
     }
 
@@ -456,14 +459,23 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         if (missing.Count == 0)
             return;
         var found = Nodes.ToDictionary(n => n.Id);
+        Dictionary<string, bool>? flags = null;
         foreach (var (owner, targets) in missing.ToArray())
         {
-            foreach (var (id, target) in targets.ToArray())
+            foreach (var (key, target) in targets.ToArray())
             {
-                var node = target.File != null ? found.GetValueOrDefault(id)
+                var node = key.Self ? found.GetValueOrDefault(key.Id)
                     : found.TryGetValue(owner, out var parent) ? target.Locate(parent) : null;
-                if (node != null && target.Matches(node))
-                    targets.Remove(id);
+                if (node == null || !target.Reached(node))
+                    continue;
+                // 只检查本加载器已发布的后代。自身正文、静态兄弟和空分组不能替代已探索的文件。
+                if (target.ExploredPages > 0)
+                {
+                    flags ??= Effective();
+                    if (!node.LoadedRoots.SelectMany(n => n.CurrentTree()).Any(n => flags[n.Id] && Picked(n, flags)))
+                        continue;
+                }
+                targets.Remove(key);
             }
             if (targets.Count == 0)
                 missing.Remove(owner);

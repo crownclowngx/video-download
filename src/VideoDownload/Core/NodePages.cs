@@ -18,7 +18,7 @@ internal sealed class NodePages(Node owner)
     private Task? pending;
     private int pages, identityVersion;
     public int Count => pages;
-    // 空授权目标按入口身份处理，与预检和手动加载的回退规则一致。
+    // 站点在创建 Catalog 前也可以预加载，此时尚无入口上下文，空目标待匹配时按入口处理。
     private readonly HashSet<string?> identities = [];
     public bool Requires(string site, string entrySite) =>
         identities.Contains(site) || (site == entrySite && identities.Contains(null));
@@ -26,11 +26,11 @@ internal sealed class NodePages(Node owner)
     private readonly List<Node> fetched = [];
 
     /// <summary>每次只提交完整的一页。保留失败前的游标，允许原地重试。</summary>
-    public Task Expand(CancellationToken token, RestorePage? restore = null)
+    public Task Expand(CancellationToken token, string? entrySite = null, RestorePage? restore = null)
     {
         if (pending is { IsCompleted: false })
             return pending.WaitAsync(token);
-        pending = ReadPage(refreshPending, token, restore);
+        pending = ReadPage(refreshPending, token, entrySite, restore);
         return pending;
     }
 
@@ -43,7 +43,7 @@ internal sealed class NodePages(Node owner)
             refreshPending = true;
     }
 
-    private async Task ReadPage(bool refresh, CancellationToken token, RestorePage? restore)
+    private async Task ReadPage(bool refresh, CancellationToken token, string? entrySite, RestorePage? restore)
     {
         var loader = refresh ? firstPage : Next;
         if (loading || loader == null)
@@ -101,7 +101,8 @@ internal sealed class NodePages(Node owner)
         catch (Exception) when (version != identityVersion) { }
         catch (LoginRequired e)
         {
-            var site = e.Site ?? owner.LoaderSite ?? owner.File?.Site;
+            // 选择会话在最内层就补齐入口回退，外层重建只记录并转交该授权目标。
+            var site = e.Site ?? owner.LoaderSite ?? owner.File?.Site ?? entrySite;
             identities.Add(site);
             Issue = new(e.Message, true, site);
             if (site == e.Site)

@@ -125,8 +125,8 @@ public sealed class Node(string id, string title)
     public IEnumerable<Node> Walk() => Children.SelectMany(n => n.Walk()).Prepend(this);
 
     public Task Expand(CancellationToken token) => pages?.Expand(token) ?? Task.CompletedTask;
-    internal Task Refresh(RestorePage restore, CancellationToken token) =>
-        pages?.Expand(token, restore) ?? Task.CompletedTask;
+    internal Task Expand(CancellationToken token, string entrySite, RestorePage? restore = null) =>
+        pages?.Expand(token, entrySite, restore) ?? Task.CompletedTask;
     public void InvalidateFiles() => pages?.InvalidateFiles();
 }
 

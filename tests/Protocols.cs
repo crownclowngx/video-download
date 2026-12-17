@@ -588,6 +588,133 @@ try
     await selfRefresh.RefreshIdentity("library", default);
     Check(!selfRefresh.MissingSelections.Any() && selfRefresh.Plan(dir).Count == 1, "按需目录自身恢复后解除提示");
 
+    // 正文既能单独选择，又承载已探索的按需附录。外层重建时两种意图不能互相覆盖。
+    var bodyKey = "body";
+    var appendixReads = 0;
+    var beyondScope = 0;
+    var hasAppendix = true;
+    var manual = new Node("manual", "手册")
+    {
+        IdentitySites = ["campus"],
+        LoadPage = _ => Task.FromResult(new ChildPage([new Node("article", "正文")
+        {
+            File = pdf with { Key = bodyKey }, LoadOnlyOnDemand = true,
+            LoadPage = _ =>
+            {
+                appendixReads++;
+                var group = new Node("group", "附录分组");
+                if (hasAppendix)
+                    group.Children.Add(Item("appendix", pdf with { Key = "appendix" }));
+                return Task.FromResult(new ChildPage([group], _ =>
+                {
+                    beyondScope++;
+                    return Task.FromResult(new ChildPage([]));
+                }));
+            },
+        }])),
+    };
+    var manualSelection = Session(manual);
+    await manualSelection.Expand(manual, default);
+    var article = manual.Children.Single();
+    await manualSelection.Expand(article, default);
+    manualSelection.Toggle(article, false, self: true);
+    manualSelection.Toggle(article, true, self: true);
+    await manualSelection.RefreshIdentity("campus", default);
+    await manualSelection.ResolveSelected(default);
+    Check(appendixReads == 2 && beyondScope == 0 && (await Inspect(manualSelection)).Ready
+        .Select(p => p.Node.Id).SequenceEqual(["article", "appendix"]), "单选正文仍恢复同一节点已探索的附录");
+    bodyKey = "replacement";
+    await manualSelection.RefreshIdentity("campus", default);
+    Check(manualSelection.MissingSelections.Single() == "正文" && (await Inspect(manualSelection)).Ready.Single().Node.Id == "appendix",
+        "正文换键仅阻塞原文件，已探索附录仍可提交");
+    hasAppendix = false;
+    await manualSelection.RefreshIdentity("campus", default);
+    Check(manualSelection.MissingSelections.SequenceEqual(["正文"]) && (await Inspect(manualSelection)).Ready.Count == 0,
+        "正文与目录同时缺失时同一位置只提示一次");
+    bodyKey = "body";
+    await manualSelection.RefreshIdentity("campus", default);
+    await manualSelection.ResolveSelected(default);
+    var emptyGroup = await Inspect(manualSelection);
+    Check(manualSelection.MissingSelections.SequenceEqual(["正文"]) && emptyGroup.Problems.Count == 1
+        && emptyGroup.Ready.Single().Node.Id == "article" && beyondScope == 0,
+        "只剩空分组也提示附录缺失，不用正文或未探索的下一页填补");
+    manualSelection.Toggle(manual.Children.Single(), false, self: true);
+    Check(manualSelection.MissingSelections.Single() == "正文", "取消自身文件不清除目录范围的缺失提示");
+    hasAppendix = true;
+    await manualSelection.RefreshIdentity("campus", default);
+    Check(!manualSelection.MissingSelections.Any() && (await Inspect(manualSelection)).Ready.Single().Node.Id == "appendix"
+        && beyondScope == 0, "分组内重新出现有效文件后解除缺失，仍保留正文取消");
+
+    // 明确选择整枝后再选自身文件，跨路径移动时仅自身文件能按原引用找回。
+    var shelf = "original";
+    var shelves = new Node("shelves", "书架")
+    {
+        IdentitySites = ["campus"],
+        LoadPage = _ => Task.FromResult(new ChildPage([new Node(shelf, "分类")
+        {
+            Children = { new Node("volume", "卷") { File = pdf, Children = { Item("index", pdf with { Key = "index" }) } } },
+        }])),
+    };
+    var volumes = Session(shelves);
+    volumes.Select();
+    await volumes.Expand(shelves, default);
+    var volume = volumes.Nodes.Single(n => n.Id == "volume");
+    volumes.Toggle(volume, true);
+    volumes.Toggle(volume, true, self: true);
+    shelf = "moved";
+    await volumes.RefreshIdentity("campus", default);
+    Check(volumes.MissingSelections.SequenceEqual(["卷"]) && (await Inspect(volumes)).Ready.Single().Node.Id == "volume",
+        "自身文件按稳定引用找回，不掩盖同节点整枝原路径缺失");
+    shelf = "original";
+    await volumes.RefreshIdentity("campus", default);
+    Check(!volumes.MissingSelections.Any() && (await Inspect(volumes)).Ready.Count == 2,
+        "整枝回到原路径后与自身文件一起恢复");
+
+    // 内层加载器的登录目标在手动展开、外层重建和预检中应一致。
+    foreach (var (explicitSite, loaderSite, fileSite, expectedSite) in new (string?, string?, string?, string)[]
+    {
+        (null, null, null, "library"),
+        (null, null, "docs", "docs"),
+        (null, "school", "docs", "school"),
+        ("sso", "school", "docs", "sso"),
+    })
+    {
+        var needsAuth = false;
+        Node Inner() => new("inner", "校内资料")
+        {
+            LoaderSite = loaderSite, File = fileSite == null ? null : pdf with { Site = fileSite },
+            LoadPage = _ => needsAuth ? throw new LoginRequired("校内授权", explicitSite)
+                : Task.FromResult(new ChildPage([Item("private", pdf)])),
+        };
+        var storage = new Node("outer", "存储")
+        {
+            LoaderSite = "storage", IdentitySites = ["campus"],
+            LoadPage = _ => Task.FromResult(new ChildPage([Inner()])),
+        };
+        var library = Session(storage);
+        library.Select();
+        await library.Expand(storage, default);
+        await library.Expand(storage.Children.Single(), default);
+        library.Toggle(library.Nodes.Single(n => n.Id == "private"), true, self: true);
+        needsAuth = true;
+        string? directSite = null, restoredSite = null;
+        var direct = Session(Inner());
+        try { await direct.Expand(direct.Catalog.Root, default); }
+        catch (LoginRequired e) { directSite = e.Site; }
+        try { await library.RefreshIdentity("campus", default); }
+        catch (LoginRequired e) { restoredSite = e.Site; }
+        var denied = await Inspect(library);
+        Check(directSite == expectedSite && (await Inspect(direct)).LoginSites.SetEquals([expectedSite])
+            && restoredSite == expectedSite && denied.LoginSites.SetEquals([expectedSite])
+            && denied.Ready.Count == 0, $"内层授权目标保持为 {expectedSite}，外层不改写且不发布旧文件");
+        needsAuth = false;
+        await library.RefreshIdentity("storage", default);
+        Check(storage.State == LoadState.Failed, "外层处理方不因内层登录失败获得额外的身份依赖");
+        await library.RefreshIdentity(expectedSite, default);
+        Check((await Inspect(library)).Ready.Single().Node.Id == "private",
+            $"登录 {expectedSite} 后可恢复内层单选");
+    }
+
     var chapterState = "present";
     var chapterLoads = 0;
     Node Chapter() => new("chapter", "未展开的课程")
