@@ -102,7 +102,7 @@ internal sealed class NodePages(Node owner)
         catch (LoginRequired e)
         {
             // 选择会话在最内层就补齐入口回退，外层重建只记录并转交该授权目标。
-            var site = e.Site ?? owner.LoaderSite ?? owner.File?.Site ?? entrySite;
+            var site = e.Site ?? owner.LoaderIdentity(entrySite);
             identities.Add(site);
             Issue = new(e.Message, true, site);
             if (site == e.Site)

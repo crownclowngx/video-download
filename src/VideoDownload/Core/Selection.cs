@@ -201,15 +201,29 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         verified[(file.Reference, options, OptionGroup.Scope(file, options))] = extension;
 
     public string[]? ScopeIds { get; private set; } = catalog.Initial;
-    // 快捷范围可能在分页前指定目标。第一次看到该节点后固定整条路径，包含取消分支。
+    // 首次定位时绑定完整路径。缺少定位信息的选择不能静默缩小提交范围。
     private sealed class BranchChoice(bool selected)
     {
         private string[]? path;
         public bool Selected => selected;
+        public bool Located => path != null;
         public bool Matches(List<string> current) => (path ??= current.ToArray()).SequenceEqual(current);
     }
-    private readonly Dictionary<string, BranchChoice> branches = catalog.Initial.ToDictionary(
+    private readonly Dictionary<string, BranchChoice> branches = catalog.Initial.Distinct().ToDictionary(
         id => id, _ => new BranchChoice(true));
+    internal IEnumerable<string> SelectionIssues()
+    {
+        if (branches.Values.Any(b => b.Selected && !b.Located))
+        {
+            Effective();
+            var count = branches.Values.Count(b => b.Selected && !b.Located);
+            if (count > 0)
+                yield return $"所选范围有 {count} 个目标尚未定位，请展开目录或重新选择范围。";
+        }
+        foreach (var title in MissingSelections)
+            yield return title + " · 账号变化后未找到所选内容，请确认是否跳过。";
+    }
+
     private readonly HashSet<string> activeBranches = [];
     // 选中和取消都绑定原资源。替代项不能冒充单选目标，也不继承原文件的取消。
     private readonly Dictionary<string, FileIntent> exceptions = [];

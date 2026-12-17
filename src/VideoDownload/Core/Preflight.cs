@@ -48,8 +48,7 @@ public sealed class Preflight
     )
     {
         var result = new Preflight();
-        foreach (var title in selection.MissingSelections)
-            result.Problems.Add(title + " · 账号变化后未找到所选内容，请确认是否跳过。");
+        result.Problems.AddRange(selection.SelectionIssues());
         // 加载失败只隔离该加载器返回的内容。保留问题提示，由用户明确确认部分提交。
         var stale = new HashSet<Node>();
         foreach (var branch in selection.PendingResolution())

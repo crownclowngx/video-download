@@ -312,7 +312,7 @@ public partial class MainWindow
                 : "";
             lines.Add(output.Path + (status.Length == 0 ? "" : "\n" + status));
         }
-        lines.AddRange(s.MissingSelections.Select(title => title + " · 账号变化后未找到所选内容"));
+        lines.AddRange(s.SelectionIssues());
         var incomplete = s.HasPendingResolution();
         return $"{plan.Count} 份文件 · {DownloadSize(known, unknown, estimated)}"
             + (incomplete ? "\n所选目录还有待加载项，提交前会先补全清单。" : "")

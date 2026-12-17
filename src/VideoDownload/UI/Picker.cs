@@ -550,7 +550,7 @@ public partial class MainWindow
             "",
             "primary"
         );
-        submit.IsEnabled = files.Count > 0 || unexpanded || s.MissingSelections.Any();
+        submit.IsEnabled = files.Count > 0 || unexpanded || s.SelectionIssues().Any();
         submit.MinWidth = 132;
         var actions = H(9, B("取消", Back, "", "outline"), submit);
         if (pending.Count > 0)

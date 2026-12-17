@@ -485,6 +485,23 @@ if (queue.Jobs.Single(j => j.Source == "export" && j != pastExport).Files.Single
     throw new Exception("再次提交没有保存当前导出定义");
 Console.WriteLine("PASS 同名格式跨组需确认，接受后重新提交保存新组");
 queue.Jobs.Remove(pastExport);
+Controls<TextBox>().First().Text = "range";
+Click("解析链接");
+Click("待定位范围");
+Click("全部文件");
+Expect("1 个目标尚未定位");
+Click("关闭");
+Click("加入队列");
+Expect("1 个目标尚未定位");
+Click("返回修改");
+Click("加载更多");
+Click("全部文件");
+Expect("后续讲义.pdf");
+if (Controls<TextBlock>().Any(t => t.Text?.Contains("目标尚未定位") == true))
+    throw new Exception("手动展开后未移除范围提示");
+Click("关闭");
+Click("返回");
+Console.WriteLine("PASS 快捷范围缺失时清单与预检一致，手动定位后解除提示");
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
@@ -619,7 +636,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
     public MediaOptions? LastBook { get; private set; }
     public int AppendixLoads { get; private set; }
     public bool BookChapters { get; set; } = true;
-    public bool Matches(string input) => Id == "test" ? input is "export" or "self" or "child" or "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book" or "radio"
+    public bool Matches(string input) => Id == "test" ? input is "range" or "export" or "self" or "child" or "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book" or "radio"
         : Id == "second" && input == "local-B";
 
     public IEnumerable<string> ExtractInputs(string text) =>
@@ -727,6 +744,20 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
                 LoadPage = _ => throw new Exception("不应请求未探索路径"),
             });
             return Task.FromResult(new Catalog(Id, rootNode.Title, input, null, rootNode, null, ["archive"], [], []));
+        }
+        if (input == "range")
+        {
+            Node Handout(string key, string title) => new(key, title)
+            {
+                File = new(Id, key, "讲义", "pdf", "", "", "paper"),
+            };
+            var course = new Node("course", "课程")
+            {
+                Children = { Handout("first", "首份讲义") },
+                LoadPage = _ => Task.FromResult(new ChildPage([Handout("later", "后续讲义")])),
+            };
+            return Task.FromResult(new Catalog(Id, course.Title, input, null, course, null, ["first"],
+                [new("待定位范围", "first", "later")], []));
         }
         if (input == "export")
         {

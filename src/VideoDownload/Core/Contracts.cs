@@ -37,7 +37,7 @@ public delegate Task<ChildPage> PageLoader(CancellationToken token);
 public record ChildPage(List<Node> Items, PageLoader? Next = null);
 
 /// <summary>
-/// 快捷范围是目标子树的并集。Label 只用于显示，Targets 可跨越多个层级。
+/// 快捷范围是目标子树的并集。Targets 应已定位，后代可延迟加载。Label 只用于显示。
 /// </summary>
 public record Scope(string Label, params string[] Targets);
 
@@ -103,13 +103,15 @@ public sealed class Node(string id, string title)
     /// 空列表表示普通目录，即使当下没有已知文件，选中后也须核对其余目录。
     /// </summary>
     public TypeHint[] OptionalTypes { get; init; } = [];
+    /// <summary>目录的默认授权来源。省略时跟随入口，与自身文件的处理方无关。</summary>
     public string? LoaderSite { get; init; }
+    internal string? LoaderIdentity(string? entrySite) => LoaderSite ?? entrySite;
     /// <summary>身份变化后重新发现该加载器已返回的内容，与文件类型和分页方式无关。</summary>
     public bool RefreshOnIdentityChange { get; init; }
     /// <summary>额外依赖的授权方。登录挑战中发现的身份也会在本次目录会话内保留。</summary>
     public string[] IdentitySites { get; init; } = [];
     internal bool DependsOn(string site, string entrySite) =>
-        (RefreshOnIdentityChange && (LoaderSite ?? File?.Site ?? entrySite) == site)
+        (RefreshOnIdentityChange && LoaderIdentity(entrySite) == site)
         || IdentitySites.Contains(site) || pages?.Requires(site, entrySite) == true;
     private NodePages? pages;
     internal int LoadedPages => pages?.Count ?? 0;

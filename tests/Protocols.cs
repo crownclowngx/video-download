@@ -187,6 +187,44 @@ try
     Check(fallbackCalls == 2 && fallbackSelection.Plan(dir).Single().Output.File.Key == "2",
         "未声明授权方时跟随入口登录重建分页");
 
+    foreach (var self in new[] { false, true })
+    {
+        var loads = 0;
+        var owner = new Node("owner", "附录")
+        {
+            File = self ? pdf : null, RefreshOnIdentityChange = true,
+            LoadPage = _ => Task.FromResult(new ChildPage([Item("notes", pdf with { Key = (++loads).ToString() })])),
+        };
+        if (!self) owner.Children.Add(Item("paper", pdf));
+        var session = Session(owner);
+        await session.ResolveSelected(default);
+        await session.RefreshIdentity("docs", default);
+        Check(loads == 1, "正文处理方变化不刷新未声明该依赖的目录");
+        await session.RefreshIdentity("library", default);
+        Check(loads == 2, "默认目录身份始终跟随入口，与正文位置无关");
+    }
+
+    var laterCalls = 0;
+    var rangeRoot = new Node("range", "课程")
+    {
+        Children = { Item("known", pdf) },
+        LoadPage = _ => { laterCalls++; return Task.FromResult(new ChildPage([Item("later", pdf with { Key = "later" })])); },
+    };
+    var ranges = new Selection(new("library", "课程", "sample", null, rangeRoot, null,
+        ["known", "later", "later"], [new("指定课程", "known", "later")], []));
+    await ranges.ResolveSelected(default);
+    var incompleteRange = await Inspect(ranges);
+    Check(incompleteRange.Ready.Count == 1 && incompleteRange.Problems.Single().Contains("1 个目标尚未定位")
+        && laterCalls == 0, "初始范围缺少目标时要求确认，不盲目翻页");
+    ranges.Select("later");
+    Check((await Inspect(ranges)) is { Problems.Count: 1, Ready.Count: 0 }, "只有未定位目标时也提示");
+    ranges.Select("known");
+    Check((await Inspect(ranges)).Problems.Count == 0, "重选清除未定位范围");
+    ranges.Select(ranges.Catalog.Scopes.Single().Targets);
+    await ranges.Expand(rangeRoot, default);
+    Check((await Inspect(ranges)) is { Problems.Count: 0, Ready.Count: 2 } && laterCalls == 1,
+        "手动定位后恢复完整快捷范围");
+
     var declaredCalls = 0;
     var shared = new Node("shared", "跨校目录")
     {
@@ -724,7 +762,7 @@ try
     foreach (var (explicitSite, loaderSite, fileSite, expectedSite) in new (string?, string?, string?, string)[]
     {
         (null, null, null, "library"),
-        (null, null, "docs", "docs"),
+        (null, null, "docs", "library"),
         (null, "school", "docs", "school"),
         ("sso", "school", "docs", "sso"),
     })

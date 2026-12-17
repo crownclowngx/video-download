@@ -107,12 +107,12 @@ var choice = profile.Effective(new(Media: new(MediaMode.Audio, Audio: "ALAC")));
 ## 3. 权限、来源与恢复
 
 - **权限**。由站点把登录、会员、试看、未发布等原因映射到通用结论。公开规格可选时允许跳过建议。已登录但无权访问返回 Denied，网络暂不可查返回 Unknown。按照[登录约定](authentication.md)只刷新受影响项，保留其他选择。只有界面需要不同操作时才增加通用动作，禁止解析提示语决定按钮。
-- **混合来源**。样本与预检通过 `Sites.Inspect` 按文件处理方查询。每个结果独立保留 `Availability.LoginSite`，优先采用显式授权来源，缺省回退到文件站点。延迟目录加载时，登录请求也要能定位到实际请求身份的处理方。分支可设置 Node.LoaderSite，LoginRequired.Site 可直接指定实际身份来源。独立身份用 `IdentitySites` 声明。分页发现的授权目标也会使相关目录从首页重建，详见[登录约定](authentication.md)。队列保留 Entry.LoginSite，缺省使用文件处理方。登录后只解除匹配身份的待登录文件，手动暂停项保持原状态。
+- **混合来源**。样本与预检通过 `Sites.Inspect` 按文件处理方查询。每个结果独立保留 `Availability.LoginSite`，优先采用显式授权来源，缺省回退到文件站点。延迟目录加载时，登录请求也要能定位到实际请求身份的处理方。目录按 LoginRequired.Site、LoaderSite、入口站点确定授权方。自身文件的处理方仅用于文件操作。独立身份用 `IdentitySites` 声明。分页发现的授权目标也会使相关目录从首页重建，详见[登录约定](authentication.md)。队列保留 Entry.LoginSite，缺省使用文件处理方。登录后只解除匹配身份的待登录文件，手动暂停项保持原状态。
 - **校验与恢复**。复用共享媒体工具的策略在 `Inspect` 时确认目标格式有对应校验规则，执行时向 `Validate` 或 `Mux` 传入必填的 `MediaExpectation.Container`。例如录音可声明 `new MediaContainer("wav", "wav")`，M4A 可声明 `new MediaContainer("m4a", "mp4")`。工具分别核对目标后缀、FFprobe 格式名、轨道和编码，不维护各站点支持的格式列表。调用 `Mux` 时必须传入 `MediaMapping`。输入序号和同类型轨道序号从零开始，拼接分段算一个输入。例如 `new MediaMapping(Video: new(1), Audio: new(0, 1))` 取第二个输入的视频与第一个输入的第二条音轨。默认映射取首个输入的首轨。传输细节和不透明断点由站点维护。队列只解释恢复能力、保存状态和发布成品。
 
 ## 4. 目录分页
 
-延迟加载统一使用 Node.LoadPage，返回 ChildPage(Items, Next)。单页来源直接返回 ChildPage(Items)，分页来源在最后一页省略 Next。加载器持有私有游标，调用方通过 HasMore、State 判断进度。站点构建初始目录时可直接调用 `Node.Expand`，进入选择会话后手动展开、失败重试与自动补全统一调用 `Selection.Expand`。已展开分支可以点击“加载更多”，全选提交由 ResolveSelected 补齐。
+延迟加载统一使用 Node.LoadPage，返回 ChildPage(Items, Next)。单页来源直接返回 ChildPage(Items)，分页来源在最后一页省略 Next。初始及快捷范围的目标节点须由来源预先定位，可只加载定位所需的页。目标缺失时清单与预检保留提示。加载器持有私有游标，调用方通过 HasMore、State 判断进度。站点构建初始目录时可直接调用 `Node.Expand`，进入选择会话后手动展开、失败重试与自动补全统一调用 `Selection.Expand`。已展开分支可以点击“加载更多”，全选提交由 ResolveSelected 补齐。
 
 - 已加载部分可见，明确区分未加载、正在加载、部分完成、完成和失败。下一页失败保留前页和重试位置。取消或旧请求迟到时，禁止重复追加。分页继续使用稳定节点标识。
 - 提交只补齐选中分支，包含未加载的后代并保留取消例外。失败必须重试或明确跳过，禁止静默漏交。站点检查重复游标和循环，公共层不解析分页参数。
