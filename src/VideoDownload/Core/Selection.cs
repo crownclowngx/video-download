@@ -73,12 +73,22 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         {
             if (!Active(target))
                 continue;
-            var i = node.Id == owner ? 0 : Array.IndexOf(target.Path, node.Id) + 1;
-            if ((node.Id == owner || i > 0) && i == target.Path.Length && target.ExploredPages > 0
-                && (node.RefreshPending || node.LoadedPages < target.ExploredPages))
-                return true;
-            if ((i > 0 || node.Id == owner) && i < target.Path.Length
-                && !node.CurrentChildren.Any(child => child.Id == target.Path[i]))
+            // 只有原路径上第一个缺少子节点的目录可以继续查页。移动后的同名目录须由用户展开。
+            var current = Nodes.FirstOrDefault(n => n.Id == owner);
+            int i = 0;
+            while (current != null && current != node && i < target.Path.Length)
+            {
+                var id = target.Path[i++];
+                current = current.CurrentChildren.FirstOrDefault(child => child.Id == id);
+            }
+            if (current != node)
+                continue;
+            if (i < target.Path.Length)
+            {
+                if (!node.CurrentChildren.Any(child => child.Id == target.Path[i]))
+                    return true;
+            }
+            else if (target.ExploredPages > 0 && (node.RefreshPending || node.LoadedPages < target.ExploredPages))
                 return true;
         }
         return false;

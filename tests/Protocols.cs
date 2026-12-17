@@ -843,6 +843,36 @@ try
     await deep.Expand(relocated, default);
     Check(!deep.MissingSelections.Any() && (await Inspect(deep)).Ready.Single().Node.Id == leaf.Id,
         "普通展开重新找到明确勾选的文件后清除缺失项");
+    // 末级目录标识相同，但它现在位于不同父节点下。只有手动展开才能找回单文件。
+    var movedFolder = false;
+    var movedCalls = 0;
+    Node PacketParent() => new(movedFolder ? "B" : "A", "资料区")
+    {
+        Children = { new Node("packet", "资料包")
+        {
+            LoadOnlyOnDemand = true,
+            LoadPage = _ => { movedCalls++; return Task.FromResult(new ChildPage([Item("paper", pdf)])); },
+        } },
+    };
+    var papers = new Node("papers", "论文")
+    {
+        IdentitySites = ["campus"],
+        LoadPage = _ => Task.FromResult(new ChildPage([PacketParent()])),
+    };
+    var packet = Session(papers);
+    packet.Select();
+    await packet.Expand(papers, default);
+    await packet.Expand(packet.Nodes.Single(n => n.Id == "packet"), default);
+    packet.Toggle(packet.Nodes.Single(n => n.Id == "paper"), true, self: true);
+    movedFolder = true;
+    await packet.RefreshIdentity("campus", default);
+    await packet.ResolveSelected(default);
+    Check((await Inspect(packet)).Ready.Count == 0 && packet.MissingSelections.Count() == 1 && movedCalls == 1,
+        "补全不跨父路径自动展开同标识按需目录");
+    await packet.Expand(packet.Nodes.Single(n => n.Id == "packet"), default);
+    Check((await Inspect(packet)).Ready.Count == 1 && !packet.MissingSelections.Any() && movedCalls == 2,
+        "手动探索新路径后按稳定引用恢复单文件");
+
     var expired = false;
     var failedRefresh = new Node("private-docs", "账号目录")
     {

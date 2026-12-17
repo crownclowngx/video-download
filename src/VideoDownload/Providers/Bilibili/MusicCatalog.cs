@@ -39,10 +39,8 @@ public sealed partial class BiliCatalog
         if (menu)
         {
             const int pageSize = 20;
-            var seen = new HashSet<long>();
-            var occurrences = new Dictionary<long, int>();
-            List<JsonObject>? snapshot = null;
-            async Task<ChildPage> Page(int page, CancellationToken token)
+            async Task<ChildPage> Page(int page, Dictionary<long, int> previous, List<JsonObject>? snapshot,
+                CancellationToken token)
             {
                 List<JsonObject> tracks;
                 bool more;
@@ -66,7 +64,7 @@ public sealed partial class BiliCatalog
                 }
                 else
                     (tracks, more) = SliceSnapshot(snapshot, page);
-                var previousPages = seen.ToHashSet();
+                var occurrences = new Dictionary<long, int>(previous);
                 List<Node> nodes = [];
                 for (var index = 0; index < tracks.Count; index++)
                 {
@@ -79,19 +77,18 @@ public sealed partial class BiliCatalog
                             { Number = number.ToString("D2"), Note = "曲目已失效或当前不可见" });
                         continue;
                     }
-                    if (previousPages.Contains(sid))
+                    if (previous.ContainsKey(sid))
                         continue;
-                    seen.Add(sid);
                     var occurrence = occurrences.GetValueOrDefault(sid) + 1;
                     occurrences[sid] = occurrence;
                     nodes.Add(MusicTrack(track, sid, $"song-{sid}-{occurrence}", number.ToString("D2"), true));
                 }
                 return new(nodes, more && tracks.Count > 0 && (snapshot != null || nodes.Count > 0)
-                    ? next => Page(page + 1, next) : null);
+                    ? next => Page(page + 1, occurrences, snapshot, next) : null);
             }
             static (List<JsonObject> Tracks, bool More) SliceSnapshot(List<JsonObject> rows, int page) =>
                 (rows.Skip((page - 1) * pageSize).Take(pageSize).ToList(), rows.Count > page * pageSize);
-            root.LoadPage = token => Page(1, token);
+            root.LoadPage = token => Page(1, [], null, token);
             await root.Expand(ct);
             if (root.Children.Count == 0 && !root.HasMore && data.Count == 0)
                 throw new ContentMissing();

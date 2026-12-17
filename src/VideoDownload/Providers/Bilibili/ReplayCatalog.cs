@@ -44,8 +44,9 @@ public sealed partial class BiliCatalog
             LoaderSite = "bili", RefreshOnIdentityChange = true,
             LoadPage = token => Page(1, [], token),
         };
-        async Task<ChildPage> Page(int page, HashSet<long> seen, CancellationToken token)
+        async Task<ChildPage> Page(int page, HashSet<long> preceding, CancellationToken token)
         {
+            var seen = new HashSet<long>(preceding);
             const int size = 20;
             var data = await api.Get($"/xlive/app-blink/v1/anchorVideo/AnchorGetReplayList?page={page}&page_size={size}",
                 token, new(ReplayCenter), LiveApi, requireAccount: true);

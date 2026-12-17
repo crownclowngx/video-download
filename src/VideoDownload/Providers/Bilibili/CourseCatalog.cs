@@ -46,9 +46,8 @@ public sealed partial class BiliCatalog
             throw new InvalidOperationException("站点未返回课程编号。");
         var title = Name(data.S("title"), "课程");
         var root = new Node("course-" + season, title) { Folder = "course" };
-        var lessons = new HashSet<long>();
-        Node? focus = null;
-        Node? AddLesson(JsonObject row)
+        string? focus = null;
+        Node? AddLesson(JsonObject row, HashSet<long> lessons)
         {
             var eid = row.N("id");
             if (eid <= 0 || !lessons.Add(eid))
@@ -68,37 +67,41 @@ public sealed partial class BiliCatalog
                     Name(row.S("cover"), data.S("cover")), description: data.S("subtitle"),
                     identity: "course-lesson-" + eid);
             node.Note = note ?? node.Note;
-            if (episode && eid == id)
-                focus = node;
+            if (episode && eid == id && focus == null)
+                focus = node.Id;
             return node;
         }
-        foreach (var section in data.Rows("sections"))
+        ChildPage Start(JsonObject info)
         {
-            var group = new Node(root.Id + "-section-" + root.Children.Count, Name(section.S("title"), "章节"));
-            group.Children.AddRange(section.Rows("episodes").Select(AddLesson).OfType<Node>());
-            if (group.Children.Count > 0)
-                root.Children.Add(group);
-        }
-        root.Children.AddRange(data.Rows("episodes").Select(AddLesson).OfType<Node>());
-        var total = data["episode_page"].N("total");
-        if (total > lessons.Count || data["episode_page"].Flag("next"))
-        {
-            async Task<ChildPage> Page(int page, CancellationToken token)
+            var lessons = new HashSet<long>();
+            List<Node> items = [];
+            foreach (var section in info.Rows("sections"))
             {
-                var result = await api.Get($"/pugv/view/web/ep/list?season_id={season}&ps=50&pn={page}",
-                    token, CoursePage(season, false));
-                var rows = result.Rows("items").ToList();
-                return new(rows.Select(AddLesson).OfType<Node>().ToList(),
-                    rows.Count > 0 && result["page"].Flag("next") ? next => Page(page + 1, next) : null);
+                var group = new Node(root.Id + "-section-" + items.Count, Name(section.S("title"), "章节"));
+                group.Children.AddRange(section.Rows("episodes").Select(r => AddLesson(r, lessons)).OfType<Node>());
+                if (group.Children.Count > 0)
+                    items.Add(group);
             }
-            root.LoadPage = token => Page(1, token);
-            while (episode && focus == null && root.HasMore)
-                await root.Expand(ct);
+            items.AddRange(info.Rows("episodes").Select(r => AddLesson(r, lessons)).OfType<Node>());
+            var more = info["episode_page"].N("total") > lessons.Count || info["episode_page"].Flag("next");
+            return new(items, more ? token => Page(1, lessons, token) : null);
         }
+        async Task<ChildPage> Page(int page, HashSet<long> previous, CancellationToken token)
+        {
+            var result = await api.Get($"/pugv/view/web/ep/list?season_id={season}&ps=50&pn={page}",
+                token, CoursePage(season, false));
+            var rows = result.Rows("items").ToList();
+            var seen = new HashSet<long>(previous);
+            return new(rows.Select(r => AddLesson(r, seen)).OfType<Node>().ToList(),
+                rows.Count > 0 && result["page"].Flag("next") ? next => Page(page + 1, seen, next) : null);
+        }
+        await PublishFirst(root, Start(data), async token => Start(await CourseInfo(id, episode, token)), ct);
+        while (episode && focus == null && root.HasMore)
+            await root.Expand(ct);
         if (episode && focus == null || root.Children.Count == 0 && !root.HasMore)
             throw new InvalidOperationException("未找到可定位的课程课时。");
-        return new("bili", title, CoursePage(id, episode).AbsoluteUri, Image(data.S("cover")), root, focus?.Id,
-            [focus?.Id ?? root.Id], focus == null ? [] : [new("当前课时", focus.Id), new("整门课程", root.Id)],
+        return new("bili", title, CoursePage(id, episode).AbsoluteUri, Image(data.S("cover")), root, focus,
+            [focus ?? root.Id], focus == null ? [] : [new("当前课时", focus), new("整门课程", root.Id)],
             [new("course", "新建课程文件夹")]);
     }
 

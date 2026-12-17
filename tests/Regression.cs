@@ -104,6 +104,17 @@ Check(collection.Root.Children.Select(n => n.Id).SequenceEqual(["v1", "v2", "v3"
     && !collection.Root.HasMore, "跨页重复作品仅保留一次");
 Check((await site.Resolve("https://space.bilibili.com/88/channel/seriesdetail?sid=37", default))
     .Root.Children.Single().Title == "系列投稿", "独立系列入口");
+var guarded = new Selection(await site.Resolve(collection.Source, default));
+handler.CollectionLogin = true;
+try { await guarded.Expand(guarded.Catalog.Root, default); throw new Exception("第二页应要求登录"); }
+catch (LoginRequired e) { Check(e.Site == "bili", "合集第二页发现登录依赖"); }
+handler.CollectionLogin = false;
+handler.NewCollection = true;
+await guarded.RefreshIdentity("bili", default);
+await guarded.Expand(guarded.Catalog.Root, default);
+Check(guarded.Catalog.Root.Children.Select(n => n.Id).SequenceEqual(["v4", "v2", "v3"]),
+    "合集换号重查首页，丢弃旧账号条目和去重记录");
+handler.NewCollection = false;
 var categorized = await site.Resolve("ep98", default);
 Check(categorized.Root.Children.Select(n => n.Title).SequenceEqual(["正片", "特别篇", "附加内容"])
     && new Selection(categorized).Plan(dir).Single().Node.Title == "特别篇"
@@ -362,6 +373,10 @@ await menu.Root.Expand(default);
 Check(menu.Root.Walk().Count(n => n.File?.Media == true) == 2
     && menu.Root.Children.Any(n => n.Note?.Contains("失效") == true),
     "跨页音频去重，失效曲目保留位置");
+var songIds = menu.Root.Children.Select(n => n.Id).ToArray();
+menu.Root.InvalidateFiles();
+await menu.Root.Expand(default);
+Check(menu.Root.Children.Select(n => n.Id).SequenceEqual(songIds), "歌单重放时独立计算每页去重与曲目位置");
 phaseB.UseMusicSnapshot = true;
 var fallbackMenu = await extended.Resolve("am55", default);
 Check(fallbackMenu.Root.Walk().Count(n => n.File?.Media == true) == 2
@@ -852,6 +867,7 @@ sealed class Responses : HttpMessageHandler
     public byte[]? DirectMedia;
     private int playRequests;
     public bool UsedBackup;
+    public bool CollectionLogin, NewCollection;
     public int ServiceError;
     public string? PlayOverride;
 
@@ -911,9 +927,16 @@ sealed class Responses : HttpMessageHandler
             );
             return Task.FromResult(res);
         }
+        const string collectionPath = "/x/polymer/web-space/seasons_archives_list";
+        if (CollectionLogin && request.RequestUri.AbsolutePath == collectionPath
+            && request.RequestUri.Query.Contains("page_num=2"))
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent("""{"code":-101}""") });
         string data = request.RequestUri.AbsolutePath switch
         {
-            "/x/polymer/web-space/seasons_archives_list" => phase[
+            collectionPath when NewCollection && request.RequestUri.Query.Contains("page_num=1") =>
+                """{"archives":[{"aid":4,"title":"新首页"}],"page":{"page_num":1,"page_size":2,"total":3}}""",
+            collectionPath => phase[
                 request.RequestUri.Query.Contains("page_num=2") ? "collectionNext" : "collectionFirst"]!.ToJsonString(),
             "/x/series/archives" => phase["series"]!.ToJsonString(),
             "/x/web-interface/view" => """

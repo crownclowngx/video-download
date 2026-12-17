@@ -2,6 +2,21 @@ namespace VideoDownload.Providers.Bilibili;
 
 public sealed partial class BiliCatalog
 {
+    // 解析标题时已经取到首页。首次仍经 Expand 发布，后续换号从独立的新游标重新读取。
+    private static async Task PublishFirst(Node root, ChildPage first, PageLoader restart, CancellationToken ct)
+    {
+        ChildPage? initial = first;
+        root.LoadPage = token =>
+        {
+            if (initial == null)
+                return restart(token);
+            var page = initial;
+            initial = null;
+            return Task.FromResult(page);
+        };
+        await root.Expand(ct);
+    }
+
     /// <summary>
     /// 先用目录响应生成作品行。展开时再读取作品详情，以完整的分 P 列表生成文件和附件节点。
     /// 作品的稳定编号同时用于跨页去重和保留用户勾选。
@@ -51,8 +66,8 @@ public sealed partial class BiliCatalog
         if (first.Items.Count == 0)
             throw new InvalidOperationException("合集或系列为空、已失效或当前账号不可访问。");
         var title = metadata.S("name") is { Length: > 0 } name ? name : series ? "视频系列" : "视频合集";
-        var root = new Node("root", title) { Folder = "root", LoaderSite = "bili", LoadPage = first.Next };
-        root.Children.AddRange(first.Items);
+        var root = new Node("root", title) { Folder = "root", LoaderSite = "bili" };
+        await PublishFirst(root, first, token => Read(1, [], token), ct);
         return new("bili", title, source, Image(metadata.S("cover")), root, root.Id, [root.Id], [],
             [new("root", series ? "新建系列文件夹" : "新建合集文件夹"), new("work", "按视频分文件夹")]);
     }
