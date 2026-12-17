@@ -83,6 +83,15 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 ### 选择会话与任务快照
 
+`Selection` 保留选择会话入口，协调以下内部对象。每次会话重新创建这些状态，站点和 UI 无需持有它们。新增规则先确定归属，避免在视图、预检和恢复中分别推断同一件事。
+
+| 对象 | 职责 |
+| --- | --- |
+| [SelectionState](../src/VideoDownload/Core/SelectionState.cs) | 维护范围、类型开关、自身文件例外和已提交位置。只计算勾选，不请求目录 |
+| [SelectionRecovery](../src/VideoDownload/Core/SelectionRecovery.cs) | 判断哪些目录应补全，按完整路径定位和重放身份变化前的选择。游标与请求由 NodePages 管理 |
+| [OutputIntent](../src/VideoDownload/Core/OutputIntent.cs) | 比较明确规格、配置组和后缀。历史与单文件覆盖共用判断 |
+| [OutputPlanner](../src/VideoDownload/Core/OutputPlanner.cs) | 管理偏好、覆盖、历史和已确认后缀。预览与预检共用路径生成规则 |
+
 `Resource` 保留类型、计数、候选和预览能力。`Output.File` 只保留 `ResourceRef(Site, Key)`。预检从当前节点读取能力，队列和历史使用稳定引用、路径和有效规格。格式、容器标识与正画质上限为组内选项，共用 `Output.OptionScope`。全局偏好不传播组内值。历史与单文件覆盖遇到跨组或作用域缺失时，即使标识相同也要确认。固定文件、指定格式和指定容器还要按成品后缀比较，忽略文件名、目录和后缀大小写。登录或重开后，单文件意图与当前规格存在差异时，预检隔离该文件并展示差异。接受变化只更新选择会话，下一次提交重新核对。
 
 ## 模块边界与后续讨论

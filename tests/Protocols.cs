@@ -175,6 +175,32 @@ try
     Check(starts == 3 && access.Plan(dir).All(x => x.Output.File.Key.EndsWith("-3")),
         "成功重载后仍记住运行中发现的授权依赖");
 
+    // 静态说明与动态首页并存。账号切换后只替换加载器发布的文件，旧游标不可再用。
+    var cover = Item("guide", pdf with { Key = "guide" });
+    var identity = "guest";
+    var usedStaleCursor = false;
+    var catalogRoot = new Node("books", "图书")
+    {
+        Children = { cover }, IdentitySites = ["campus"],
+        LoadPage = _ =>
+        {
+            var reader = identity;
+            return Task.FromResult(new ChildPage([Item("index", pdf with { Key = reader })], _ =>
+            {
+                usedStaleCursor |= reader != identity;
+                return Task.FromResult(new ChildPage([Item("last", pdf with { Key = reader + "-last" })]));
+            }));
+        },
+    };
+    await catalogRoot.Expand(default);
+    var librarySession = Session(catalogRoot);
+    identity = "student";
+    await librarySession.RefreshIdentity("campus", default);
+    await librarySession.ResolveSelected(default);
+    Check(catalogRoot.Children[0] == cover && !usedStaleCursor && (await Inspect(librarySession)).Ready
+        .Select(row => row.Output.File.Key).SequenceEqual(["guide", "student", "student-last"]),
+        "预载目录换号时保留静态说明，动态首页和游标均从新身份重建");
+
     var fallbackCalls = 0;
     var fallback = new Node("entry", "入口目录")
     {
@@ -314,7 +340,7 @@ try
     // 同一文件的两版导出定义可以复用标识。相同后缀也不能证明成品含义相同。
     Node Export(string group, string suffix, string label = "标准") => Item("report", data with
     {
-        Profile = new(group, Formats: [new("standard", label, suffix)]),
+        Previewable = true, Profile = new(group, Formats: [new("standard", label, suffix)]),
     });
     var originalExport = Session(Export("v1", "csv")).Plan(dir).Single().Output;
     var exportHistory = System.Text.Json.JsonSerializer.Deserialize<Output>(
@@ -344,10 +370,21 @@ try
     };
     var individual = Session(exports);
     await individual.ResolveSelected(default);
-    individual.Override(exports.Children.Single(), originalExport.Options);
+    var oldReport = exports.Children.Single();
+    individual.Override(oldReport, originalExport.Options);
+    Check(await individual.ResolvePreview(oldReport.Id, oldReport.File!, originalExport.Options, default) == oldReport,
+        "原配置组允许预览单文件覆盖");
     definition = "v2";
     await individual.RefreshIdentity("campus", default);
     Check((await Inspect(individual)).Changes.Count == 1, "换号时单文件覆盖也须核对配置组");
+    Check(await individual.ResolvePreview(oldReport.Id, oldReport.File!, originalExport.Options, default) == null,
+        "跨组同标识不能自动重放登录前的预览");
+    var fresh = Session(exports);
+    Check(!fresh.HasOverride(exports.Children.Single()) && (await Inspect(fresh)).Ready.Count == 1,
+        "同一目录的新会话不继承上一会话的单文件意图");
+    individual.Override(exports.Children.Single(), null);
+    individual.MarkSubmitted(exports.Children.Single());
+    Check(!individual.Plan(dir).Any() && fresh.Plan(dir).Count == 1, "提交状态和输出计划仅在当前选择会话生效");
     workspace.Data.Jobs.Add(new Job { Title = "导出", Source = "exports", Directory = dir, Files = [new(exportHistory)] });
     Check((await Inspect(Session(Export("v2", "csv")))) is { Ready.Count: 1, Renamed.Count: 1 }
         && (await Inspect(Session(Export("v1", "csv")))).Ready.Count == 0, "同名同格式跨组走路径冲突，同组判重");

@@ -192,8 +192,10 @@ public partial class MainWindow
             {
                 foreach (var change in report.Changes)
                 {
+                    var currentLabel = change.Node.File?.Profile?.Choice(change.Proposed)?.Label
+                        ?? Describe(change.Proposed);
                     var difference = change.Requested == change.Proposed
-                        ? $"配置组已变化或未知，请重新确认 {Describe(change.Proposed)}"
+                        ? $"无法核对原选项的含义，请确认当前选项「{currentLabel}」"
                         : $"{Describe(change.Requested)} → {Describe(change.Proposed)}";
                     if (change.PreviousExtension is { Length: > 0 } ext
                         && !ext.Equals(change.CurrentExtension, StringComparison.OrdinalIgnoreCase))

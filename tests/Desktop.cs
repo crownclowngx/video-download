@@ -472,10 +472,12 @@ queue.Jobs.Add(pastExport);
 Click("历史记录");
 Click("再次下载");
 Click("加入队列");
-Expect("配置组已变化或未知");
+Expect("请确认当前选项「标准」");
+if (!string.IsNullOrWhiteSpace(phaseScreens))
+    Capture(phaseScreens, "export-scope");
 Click("返回修改");
 Click("加入队列");
-Expect("配置组已变化或未知");
+Expect("请确认当前选项「标准」");
 Click("采用当前规格并返回核对");
 if (queue.Jobs.Count(j => j.Source == "export") != 1)
     throw new Exception("确认导出定义后不能自动提交");
@@ -493,6 +495,8 @@ Expect("1 个目标尚未定位");
 Click("关闭");
 Click("加入队列");
 Expect("1 个目标尚未定位");
+if (!string.IsNullOrWhiteSpace(phaseScreens))
+    Capture(phaseScreens, "missing-scope");
 Click("返回修改");
 Click("加载更多");
 Click("全部文件");
