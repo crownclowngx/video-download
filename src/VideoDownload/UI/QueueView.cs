@@ -96,7 +96,11 @@ public partial class MainWindow
     private Control Notice()
     {
         var text = queue.StorageError ?? message;
-        return text == "" ? new Border() : Pad(Wrap(text, "Error", 13), 2, 6);
+        if (text == "" && parseErrors.Count > 0)
+            text = $"{parseErrors.Count} 条解析失败";
+        return text == "" && parseErrors.Count == 0 ? new Border() : Pad(
+            Col("*,Auto", Wrap(text, "Error", 13), parseErrors.Count == 0
+                ? new Border() : B("解析结果", () => _ = ShowParseDetails(), "", "muted")), 2, 6);
     }
 
     private ScrollViewer NewList()

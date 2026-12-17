@@ -45,6 +45,10 @@ public sealed class LocalData(string root)
                 : $"网络请求失败（{(int)h.StatusCode}）。",
             OperationCanceledException => "操作已取消或超时。",
             JsonException => "数据格式异常，请重试。",
+            IOException io when (OperatingSystem.IsWindows()
+                ? (io.HResult & 0xffff) is 39 or 112
+                : (io.HResult & 0xffff) == 28) =>
+                "磁盘空间不足。请释放空间后重试，已验证的文件和片段可以保留。",
             UnauthorizedAccessException => "无法访问保存位置，请更换目录。",
             _ => e.Message,
         };

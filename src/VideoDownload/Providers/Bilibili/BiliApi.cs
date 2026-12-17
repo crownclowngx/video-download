@@ -62,7 +62,8 @@ public sealed class BiliApi : IDisposable
     /// <summary>
     /// 只向固定的站点接口域名附带身份。校验新账号时可以显式传入候选凭据，成功前不替换现有会话。
     /// </summary>
-    internal async Task<JsonObject> Raw(string path, CancellationToken ct, string? cookie = null)
+    internal async Task<JsonObject> Raw(string path, CancellationToken ct, string? cookie = null,
+        Uri? source = null)
     {
         await requests.WaitAsync(ct);
         try
@@ -71,7 +72,7 @@ public sealed class BiliApi : IDisposable
             // 交给用户稍后重试。不能把这一情况解释成登录失效，更不能清除已有身份。
             if (DateTimeOffset.UtcNow < retryAt)
                 throw new SiteBusy(rejection);
-            return await Request(path, ct, cookie);
+            return await Request(path, ct, cookie, source);
         }
         finally
         {
@@ -81,9 +82,11 @@ public sealed class BiliApi : IDisposable
 
     private sealed class SiteBusy(string message) : Exception(message);
 
-    private async Task<JsonObject> Request(string path, CancellationToken ct, string? cookie)
+    private async Task<JsonObject> Request(string path, CancellationToken ct, string? cookie, Uri? source)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, ApiRoot + path);
+        if (source != null)
+            request.Headers.Referrer = source;
         var value = cookie ?? Cookie;
         if (value.Length > 0)
             request.Headers.Add("Cookie", value);
@@ -114,20 +117,34 @@ public sealed class BiliApi : IDisposable
     /// <summary>
     /// 将常见站点响应映射为登录阻塞、无权限和普通请求失败。已有身份被拒绝时避免循环弹出登录。
     /// </summary>
-    internal async Task<JsonObject> Get(string path, CancellationToken ct)
+    internal async Task<JsonObject> Get(string path, CancellationToken ct, Uri? source = null)
     {
-        var root = await Raw(path, ct);
+        var cookie = Cookie;
+        var root = await Raw(path, ct, cookie, source);
         var code = root.N("code");
+        // 已保存的身份可能失效。公开资源仍可按访客权限使用，身份保护的资源继续进入登录流程。
+        if (code == -101 && cookie.Length > 0)
+        {
+            root = await Raw(path, ct, "", source);
+            code = root.N("code");
+        }
         if (code == -101)
             throw new LoginRequired("请登录后重试，已有身份可能已过期。");
+        if (code == -404)
+            throw new InvalidOperationException("内容已删除、链接已失效或当前不可见。");
+        var message = root.S("message");
+        if (code != 0 && (message.Contains("地区") || message.Contains("区域")))
+            throw new InvalidOperationException("该资源有地区限制。");
+        if (code != 0 && (message.Contains("付费") || message.Contains("购买")))
+            throw new InvalidOperationException("当前账号未取得该资源的付费观看权限。");
+        if (code != 0 && message.Contains("会员"))
+            throw new InvalidOperationException("当前资源需要相应的会员权限。");
         if (code is -403 or -10403)
         {
-            if (Cookie == "")
-                throw new LoginRequired("请登录后确认访问权限。");
-            throw new InvalidOperationException("当前账号无权访问该资源。");
+            throw new InvalidOperationException("当前访问权限不足，站点未返回可用资源。");
         }
         if (code != 0)
-            throw new InvalidOperationException($"站点返回 {code} · {root.S("message")}");
+            throw new InvalidOperationException($"站点返回 {code} · {message}");
         return root["data"] as JsonObject
             ?? root["result"] as JsonObject
             ?? throw new JsonException();

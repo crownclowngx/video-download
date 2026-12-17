@@ -17,8 +17,7 @@ public partial class MainWindow
         panel.Margin = new Thickness(0, 14, 12, 16);
         var rows = panel.Children;
         var flags = s.Effective();
-        var hints = s.Nodes.Where(n => flags[n.Id] && n.HasMore && n.OptionalType != null)
-            .Select(n => n.OptionalType!);
+        var hints = s.Nodes.Where(n => flags[n.Id] && n.HasMore).SelectMany(n => n.OptionalTypes);
         var files = s.Nodes.Where(n => n.File != null && !s.Submitted.Contains(n.Id))
             .Select(n => n.File!).ToLookup(f => f.Kind);
         var types = files.Select(g => new TypeHint(g.Key, g.First().Type, g.First().Default))
@@ -87,7 +86,7 @@ public partial class MainWindow
                         () =>
                             _ = Dialog(
                                 "保存清单",
-                                Wrap(string.Join("\n\n", plan.Select(p => p.Output.Path)))
+                                    Wrap(SaveList(s, plan))
                             ),
                         "",
                         "accent"
@@ -172,7 +171,9 @@ public partial class MainWindow
                 Wrap(
                     string.Join("\n", problems.Take(8))
                         + (problems.Count > 8 ? $"\n另有 {problems.Count - 8} 个文件" : "")
-                )
+                ),
+                T($"可执行 {readyFiles.Count} 份 · {DownloadSize(report.KnownBytes, report.UnknownSizes, report.Estimated)}",
+                    12, "SecondaryText")
             );
             foreach (var site in report.LoginSites.Where(sites.Accounts.ContainsKey))
                 blocked.Children.Add(
@@ -248,5 +249,44 @@ public partial class MainWindow
             input = remainingInput;
         filter = 0;
         Navigate(0);
+    }
+
+    /// <summary>
+    /// 按页面当前的计划和逐项检查结果展示真实目标路径、冲突及体积。
+    /// 未查询的文件单独计数，加载未完成时提示提交前还要补全目录。
+    /// </summary>
+    private string SaveList(Selection s, List<(Node Node, Output Output)> plan)
+    {
+        var lines = new List<string>();
+        long known = 0;
+        int unknown = 0;
+        bool estimated = false;
+        foreach (var (node, output) in plan)
+        {
+            var info = checkedOptions.GetValueOrDefault((node.Id, s.For(node)));
+            if (info?.Bytes is >= 0 and var size)
+                known = Math.Min(long.MaxValue - size, known) + size;
+            else
+                unknown++;
+            estimated |= info?.Estimated == true;
+            var status = info?.Access is Access.Denied or Access.Required or Access.Unknown ? info.Message
+                : workspaceRef.Conflict(output) is { } conflict ? conflict + "，提交时将确认另存"
+                : info?.Bytes is long bytes ? (info.Estimated ? "约 " : "") + Bytes(bytes)
+                : "";
+            lines.Add(output.Path + (status.Length == 0 ? "" : "\n" + status));
+        }
+        var flags = s.Effective();
+        var incomplete = s.Nodes.Any(n => flags[n.Id] && s.NeedsLoad(n));
+        return $"{plan.Count} 份文件 · {DownloadSize(known, unknown, estimated)}"
+            + (incomplete ? "\n所选目录还有待加载项，提交前会先补全清单。" : "")
+            + "\n\n" + string.Join("\n\n", lines);
+    }
+
+    private static string DownloadSize(long known, int unknown, bool estimated)
+    {
+        if (known == 0 && unknown > 0)
+            return $"{unknown} 份体积待确认";
+        return (estimated ? "已知约 " : "已知 ") + Bytes(known)
+            + (unknown > 0 ? $"，另有 {unknown} 份体积待确认" : "");
     }
 }

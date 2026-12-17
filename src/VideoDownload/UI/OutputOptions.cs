@@ -15,6 +15,10 @@ public partial class MainWindow
         return ChooseIndex(labels, index, i => change(values[i]));
     }
 
+    /// <summary>
+    /// 为同一输出能力组绘制统一设置、单文件覆盖和样本能力。用户主动逐项核对时，
+    /// 按每份文件当前生效的选项检查支持情况，未返回或暂时不可查的结果记为待确认。
+    /// </summary>
     private void AddOptions(StackPanel panel, Selection s, Control title, Node[] nodes)
     {
         var rows = panel.Children;
@@ -70,9 +74,13 @@ public partial class MainWindow
                     Container = o.Container == "" ? profile.Defaults.Container : o.Container,
                     Codec = mode == MediaMode.Audio ? "" : o.Codec,
                     Range = mode == MediaMode.Audio ? "" : o.Range,
+                    FrameRate = mode == MediaMode.Audio ? 0 : o.FrameRate,
                     Audio = mode == MediaMode.Video ? ""
                         : mode == MediaMode.Audio && o.Audio == "" ? profile.AudioFiles?.FirstOrDefault()?.Id ?? ""
                         : o.Audio,
+                    AudioTrack = mode == MediaMode.Video ? "" : o.AudioTrack,
+                    AudioBitrate = mode == MediaMode.Video ? 0 : o.AudioBitrate,
+                    EmbedChapters = mode != MediaMode.Audio && o.EmbedChapters,
                 }))));
         }
         if (nodes.Length > 1)
@@ -92,6 +100,21 @@ public partial class MainWindow
                         var value = next == null ? profile.Effective(s.Batch(file)) : s.For(next);
                         _ = Run("正在核对可用选项…", ct => InspectSample(s, probe, value, ct));
                     }));
+            if (profile.Modes != null && target == null)
+            {
+                var counts = nodes.Select(n => checkedOptions.GetValueOrDefault((n.Id, s.For(n)))).ToArray();
+                var supports = counts.Count(v => v?.Access is Access.Allowed or Access.Suggested);
+                var unverified = counts.Count(v => v == null || v.Access == Access.Unknown);
+                rows.Add(Col("*,Auto", Wrap($"支持 {supports} / {nodes.Length} · 待确认 {unverified}", "SecondaryText", 12),
+                    B("逐项核对", () => _ = Run("正在核对所选规格…", async ct =>
+                    {
+                        foreach (var n in nodes)
+                            await InspectNode(s, n, s.For(n), ct);
+                        var value = s.For(sample);
+                        if (selection == s && checkedOptions.TryGetValue((sample.Id, value), out var result))
+                            samples[key] = (sample.Id, value, result);
+                    }), "", "accent")));
+            }
         }
         if (target != null && s.HasOverride(target))
             rows.Add(B("恢复统一设置", () =>
@@ -124,6 +147,11 @@ public partial class MainWindow
                         Row("输出容器", Formats(containers, o.Container, v => Change(o with { Container = v })));
                     Spec("视频编码", info?.Codecs, o.Codec, v => Change(o with { Codec = v }));
                     Spec("动态范围", info?.Ranges, o.Range, v => Change(o with { Range = v }));
+                    if (info?.FrameRates is { Length: > 0 } || o.FrameRate > 0)
+                        Row("帧率", Pick((info?.FrameRates ?? []).Prepend(0), o.FrameRate,
+                            v => v == 0 ? "自动" : $"{v:0.###} fps", v => Change(o with { FrameRate = v })));
+                    if (profile.Chapters)
+                        rows.Add(Check("写入章节", o.EmbedChapters, value => Change(o with { EmbedChapters = value })));
                 }
                 if (o.Mode != MediaMode.Video)
                 {
@@ -135,6 +163,17 @@ public partial class MainWindow
                     }
                     else
                         Spec("音频编码", info?.Audio, o.Audio, v => Change(o with { Audio = v }));
+                    if (info?.AudioBitrates is { Length: > 0 } || o.AudioBitrate > 0)
+                        Row("音频码率", Pick((info?.AudioBitrates ?? []).Prepend(0), o.AudioBitrate,
+                            v => v == 0 ? "自动" : $"{v / 1000m:0.#} kb/s",
+                            v => Change(o with { AudioBitrate = v })));
+                    if (info?.AudioTracks is { Length: > 1 } || o.AudioTrack != "")
+                    {
+                        var tracks = info?.AudioTracks ?? [];
+                        Row("音轨", Pick(tracks.Select(t => t.Id).Prepend(""), o.AudioTrack,
+                            v => v == "" ? "自动" : tracks.FirstOrDefault(t => t.Id == v)?.Label ?? v,
+                            v => Change(o with { AudioTrack = v })));
+                    }
                 }
             }
         }
@@ -142,6 +181,8 @@ public partial class MainWindow
             rows.Add(B("核对可用选项", () => Inspect(o), "", "accent"));
         if (!current || info == null)
             return;
+        if (info.Bytes is long bytes)
+            rows.Add(T((info.Estimated ? "样本约 " : "样本 ") + Bytes(bytes), 12, "SecondaryText"));
         if (info.Access is Access.Required or Access.Suggested && sites.Accounts.ContainsKey(file.Site))
             rows.Add(Col("*,Auto", Wrap(info.Message, "SecondaryText", 12),
                 B("登录", () => _ = Login(file.Site), "", "accent")));

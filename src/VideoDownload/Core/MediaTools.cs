@@ -1,7 +1,20 @@
 using System.IO.Compression;
+using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace VideoDownload.Core;
+
+/// <summary>供媒体封装使用的章节标记。起止值是从作品开始计算的毫秒数。</summary>
+public record MediaChapter(long StartMs, long EndMs, string Title);
+
+/// <summary>
+/// 适配器对成品的额外要求。编码采用 FFprobe 的稳定名称。空编码和零尺寸、帧率表示来源未声明精确值，
+/// 通用校验仍检查容器、文件大小、轨道数量和任何可获得的预期时长。
+/// </summary>
+public record MediaExpectation(
+    string VideoCodec = "", string AudioCodec = "", int Width = 0, int Height = 0,
+    decimal FrameRate = 0, int Chapters = 0);
 
 /// <summary>
 /// 媒体工具只处理本地输入，不接触平台 Cookie 或 CDN 地址。
@@ -13,6 +26,7 @@ public sealed class MediaTools(LocalData data, Workspace workspace)
     private const string Version = "8.1.2";
     private const string Hash = "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec";
     private readonly SemaphoreSlim gate = new(1);
+    private readonly HashSet<string> checkedTools = new(StringComparer.OrdinalIgnoreCase);
 
     internal static string Tool(string directory, string name) =>
         Path.Combine(directory, OperatingSystem.IsWindows() ? name + ".exe" : name);
@@ -41,21 +55,17 @@ public sealed class MediaTools(LocalData data, Workspace workspace)
         var custom = workspace.Data.MediaToolDirectory;
         var directory = custom ?? AutomaticDirectory();
         var session = new MediaSession(directory);
-        if (custom != null)
-        {
-            if (!HasPair(custom))
-                throw new InvalidOperationException(
-                    "指定的 FFmpeg 目录缺少 ffmpeg 或 ffprobe，请在设置中更换目录或恢复自动查找。"
-                );
-            return session;
-        }
-        if (!OperatingSystem.IsWindows())
-            return session;
         await gate.WaitAsync(ct);
         try
         {
-            if (HasPair(directory))
+            if (custom != null && !HasPair(custom))
+                throw new InvalidOperationException(
+                    "指定的 FFmpeg 目录缺少 ffmpeg 或 ffprobe，请在设置中更换目录或恢复自动查找。");
+            if (HasPair(directory) || !OperatingSystem.IsWindows())
+            {
+                await CheckTools(session, directory, ct);
                 return session;
+            }
             progress.Report(new("正在安装媒体工具…"));
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(8) };
             var dir = Directory.CreateDirectory(directory);
@@ -82,8 +92,8 @@ public sealed class MediaTools(LocalData data, Workspace workspace)
                         .Entries.Single(e => e.Name == name + ".exe")
                         .ExtractToFile(path + ".new", true);
                     File.Move(path + ".new", path, true);
-                    await session.Run(name, ["-version"], ct);
                 }
+                await CheckTools(session, directory, ct);
                 return session;
             }
             finally
@@ -96,8 +106,32 @@ public sealed class MediaTools(LocalData data, Workspace workspace)
             gate.Release();
         }
     }
+
+    /// <summary>
+    /// 分别执行两个程序的版本命令。同一目录与文件时间戳的结果可在当前应用实例中复用。
+    /// 安装或切换工具后会重新核对，启动失败由队列报告并保留已有媒体输入。
+    /// </summary>
+    private async Task CheckTools(MediaSession session, string directory, CancellationToken ct)
+    {
+        string[] tools = ["ffmpeg", "ffprobe"];
+        var identity = directory + string.Concat(tools.Select(t =>
+            "|" + File.GetLastWriteTimeUtc(Tool(directory, t)).Ticks));
+        if (checkedTools.Contains(identity))
+            return;
+        foreach (var tool in tools)
+        {
+            var version = await session.Run(tool, ["-version"], ct);
+            if (!version.StartsWith(tool + " version ", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"无法识别 {tool} 版本，请检查媒体工具目录。");
+        }
+        checkedTools.Add(identity);
+    }
 }
 
+/// <summary>
+/// 一份媒体文件使用的 FFmpeg 和 FFprobe 工具会话。构造时固定工具目录，
+/// 封装、直接保存前校验和最终验证均可使用同一对工具。
+/// </summary>
 public sealed class MediaSession(string directory)
 {
     /// <summary>
@@ -139,6 +173,7 @@ public sealed class MediaSession(string directory)
     /// <summary>
     /// 有序分段先交给 concat 读取。独立轨道按实际输入显式映射，使用 copy 封装，避免重新编码。
     /// 输出仅写入暂存目录。封装进程退出后还要核对轨道与时长，随后由队列发布。
+    /// 章节先写入 FFmpeg 元数据输入。verifying 在封装结束、FFprobe 开始前通知队列更新阶段。
     /// </summary>
     public async Task Mux(
         string[] inputs,
@@ -146,7 +181,10 @@ public sealed class MediaSession(string directory)
         string output,
         Options options,
         long seconds,
-        CancellationToken ct
+        CancellationToken ct,
+        MediaExpectation? expected = null,
+        IReadOnlyList<MediaChapter>? chapters = null,
+        Action? verifying = null
     )
     {
         List<string> args = ["-v", "error", "-nostdin", "-y"];
@@ -164,42 +202,109 @@ public sealed class MediaSession(string directory)
         else
             foreach (var file in inputs)
                 args.AddRange(["-i", file]);
+        if (chapters is { Count: > 0 })
+        {
+            var metadata = Path.Combine(Path.GetDirectoryName(inputs[0])!, "chapters.ffmeta");
+            var buffer = new StringBuilder().AppendLine(";FFMETADATA1");
+            foreach (var chapter in chapters)
+            {
+                var title = chapter.Title.Replace("\\", "\\\\").Replace("=", "\\=").Replace(";", "\\;")
+                    .Replace("#", "\\#").ReplaceLineEndings(" ");
+                buffer.AppendLine("[CHAPTER]").AppendLine("TIMEBASE=1/1000")
+                    .AppendLine($"START={chapter.StartMs}").AppendLine($"END={chapter.EndMs}")
+                    .AppendLine("title=" + title);
+            }
+            await File.WriteAllTextAsync(metadata, buffer.ToString(), ct);
+            args.AddRange(["-f", "ffmetadata", "-i", metadata, "-map_chapters",
+                (segmented ? 1 : inputs.Length).ToString(CultureInfo.InvariantCulture)]);
+        }
         if (options.Mode != MediaMode.Audio)
             args.AddRange(["-map", "0:v:0"]);
         if (options.Mode != MediaMode.Video)
             args.AddRange(["-map", !segmented && inputs.Length > 1 ? "1:a:0" : "0:a:0"]);
         args.AddRange(["-c", "copy", output]);
         await Run("ffmpeg", args, ct);
-        // 正常退出不等于媒体完整。缺少所选轨道或时长偏差过大时保留输入，允许再次合并。
+        verifying?.Invoke();
+        await Validate(output, output, options, seconds, expected ?? new(), ct);
+    }
+
+    /// <summary>
+    /// 比较待发布媒体的实际信息与目标规格。input 是已下载输入或暂存成品，
+    /// target 提供用户确认的扩展名和预期容器。校验失败抛出 InvalidDataException，
+    /// 让调用方保留原始输入供重新封装或继续排障。
+    /// </summary>
+    public async Task Validate(string input, string target, Options options, long seconds,
+        MediaExpectation expected, CancellationToken ct)
+    {
         var json = await Run(
             "ffprobe",
             [
                 "-v",
                 "error",
                 "-show_entries",
-                "stream=codec_type:format=duration",
+                "stream=codec_type,codec_name,codec_tag_string,width,height,avg_frame_rate:format=format_name,duration,size:format_tags=major_brand:chapter=id",
                 "-of",
                 "json",
-                output,
+                input,
             ],
             ct
         );
-        var probe = JsonNode.Parse(json)!;
-        var kinds = probe["streams"]!.AsArray().Select(n => n?["codec_type"]?.ToString()).ToArray();
+        var probe = JsonNode.Parse(json) ?? throw new InvalidDataException("无法读取成品媒体信息。");
+        var format = probe["format"];
+        var streams = (probe["streams"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
+        var video = streams.Where(n => Field(n, "codec_type") == "video").ToArray();
+        var audio = streams.Where(n => Field(n, "codec_type") == "audio").ToArray();
+        var wantedVideo = options.Mode == MediaMode.Audio ? 0 : 1;
+        var wantedAudio = options.Mode == MediaMode.Video ? 0 : 1;
+        var ext = Path.GetExtension(target).ToLowerInvariant();
+        var formats = Field(format, "format_name").Split(',');
+        var container = ext switch
+        {
+            ".mp4" or ".m4a" => formats.Contains("mp4") && Field(format?["tags"], "major_brand").Trim() != "qt",
+            ".mkv" => formats.Contains("matroska"),
+            ".eac3" => formats.Contains("eac3"),
+            ".flac" => formats.Contains("flac"),
+            _ => false,
+        };
+        var length = new FileInfo(input).Length;
+        var chapters = (probe["chapters"] as JsonArray)?.Count ?? 0;
+        // MP4 章节还可能带一个 QuickTime 文本数据轨。视频和音频的数量仍须精确匹配。
+        var chapterTracks = ext == ".mp4" && chapters > 0
+            ? streams.Count(s => Field(s, "codec_type") == "data" && Field(s, "codec_tag_string") == "text")
+            : 0;
         if (
-            new FileInfo(output).Length == 0
-            || options.Mode != MediaMode.Audio && !kinds.Contains("video")
-            || options.Mode != MediaMode.Video && !kinds.Contains("audio")
-            || seconds > 0
-                && (
-                    !double.TryParse(
-                        probe["format"]?["duration"]?.ToString(),
-                        System.Globalization.CultureInfo.InvariantCulture,
-                        out var duration
-                    )
-                    || Math.Abs(duration - seconds) > Math.Max(4, seconds * .05)
-                )
+            length <= 0 || !long.TryParse(Field(format, "size"), out var size) || length != size
+            || !container || chapterTracks > 1 || streams.Length != wantedAudio + wantedVideo + chapterTracks
+            || video.Length != wantedVideo || audio.Length != wantedAudio
         )
-            throw new InvalidDataException("成品轨道或时长与预期不符，已保留源文件。");
+            throw new InvalidDataException("成品大小、容器或轨道数量与预期不符，已保留源文件。");
+        var videoCodec = video.Length == 0 ? "" : Field(video[0], "codec_name");
+        var audioCodec = audio.Length == 0 ? "" : Field(audio[0], "codec_name");
+        var requiredAudio = ext switch { ".m4a" => "aac", ".eac3" => "eac3", ".flac" => "flac", _ => expected.AudioCodec };
+        if (expected.VideoCodec.Length > 0 && expected.VideoCodec != videoCodec
+            || requiredAudio.Length > 0 && requiredAudio != audioCodec)
+            throw new InvalidDataException("成品编码与所选规格不符，已保留源文件。");
+        if (video.Length > 0)
+        {
+            if (!int.TryParse(Field(video[0], "width"), out var width) || width <= 0
+                || !int.TryParse(Field(video[0], "height"), out var height) || height <= 0
+                || expected.Width > 0 && width != expected.Width || expected.Height > 0 && height != expected.Height
+                || options.MaxHeight > 0 && Math.Min(width, height) > options.MaxHeight)
+                throw new InvalidDataException("成品分辨率与所选规格不符，已保留源文件。");
+            var rate = Field(video[0], "avg_frame_rate").Split('/', 2);
+            if (expected.FrameRate > 0 && (rate.Length != 2
+                || !decimal.TryParse(rate[0], NumberStyles.Number, CultureInfo.InvariantCulture, out var frames)
+                || !decimal.TryParse(rate[1], NumberStyles.Number, CultureInfo.InvariantCulture, out var unit)
+                || unit <= 0 || Math.Abs(frames / unit - expected.FrameRate) > 0.15m))
+                throw new InvalidDataException("成品帧率与所选规格不符，已保留源文件。");
+        }
+        if (seconds > 0 && (!double.TryParse(Field(format, "duration"), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var duration)
+            || !double.IsFinite(duration) || Math.Abs(duration - seconds) > Math.Max(2, seconds * .02)))
+            throw new InvalidDataException("成品时长与预期不符，已保留源文件。");
+        if (expected.Chapters > 0 && chapters != expected.Chapters)
+            throw new InvalidDataException("成品缺少所选章节，已保留源文件。");
     }
+
+    private static string Field(JsonNode? node, string field) => node?[field]?.ToString() ?? "";
 }

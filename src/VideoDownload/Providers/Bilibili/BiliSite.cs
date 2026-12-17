@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Net;
-using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace VideoDownload.Providers.Bilibili;
@@ -23,7 +21,7 @@ public static class Registration
 /// 组合本站的目录、媒体、附件与传输流程。公共接口只接触资源引用和最终输出，
 /// 轨道下载、分段顺序、播放地址刷新及合并规则都由本站决定。
 /// </summary>
-public sealed class BiliSite(
+public sealed partial class BiliSite(
     BiliApi api,
     BiliCatalog catalog,
     BiliTransfer transfer,
@@ -34,6 +32,8 @@ public sealed class BiliSite(
     public string Name => "哔哩哔哩";
 
     public bool Matches(string input) => catalog.Matches(input);
+
+    public IEnumerable<string> ExtractInputs(string text) => BiliUrlParser.Extract(text);
 
     public Task<Catalog> Resolve(string input, CancellationToken token) =>
         catalog.Resolve(input, token);
@@ -71,25 +71,47 @@ public sealed class BiliSite(
     public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
     {
         if (!file.Media)
+        {
+            var part = Part.Read(file.Key);
+            if (part.Kind == "subtitle")
+            {
+                var player = await catalog.Player(part, token);
+                if (BiliCatalog.Subtitles(player).All(t => BiliCatalog.SubtitleKey(t) != part.Language))
+                    return player.Flag("need_login_subtitle") && api.Cookie == ""
+                        ? new(Access.Required, "请登录后获取所选字幕。")
+                        : new(Access.Denied, "当前账号无法获取所选字幕。");
+            }
             return new();
+        }
         var profile = BiliCatalog.VideoProfile;
         options = profile.Effective(options);
         if (!profile.Supports(options))
             return new(Access.Denied, "当前媒体不支持所选的输出格式。");
         try
         {
-            var media = await Play(Part.Read(file.Key), options, token);
-            var height = media.Video.Select(v => v.Height).DefaultIfEmpty().Max();
+            var part = Part.Read(file.Key);
+            var media = await Play(part, options, token);
             var suggest =
                 api.Cookie == ""
                 && options.Mode != MediaMode.Audio
-                && (media.More || height is > 0 and < 1080 && options.MaxHeight == 0);
-            long size = 0;
-            string message = suggest ? "访客可直接下载，登录后可重新检查可用画质。" : "";
+                && (media.LoginQuality || media.VipQuality);
+            long? size = null;
+            string? extension = profile.Choice(options)?.Extension;
+            bool estimated = false;
+            string message = suggest ? media.VipQuality
+                ? "访客可直接下载，部分规格需要会员权限。登录后可重新核对。"
+                : "访客可直接下载，登录后可重新检查可用画质。" : "";
             var access = suggest ? Access.Suggested : Access.Allowed;
             try
             {
-                size = media.Select(options).Sum(t => t.Size);
+                var tracks = media.Select(options);
+                size = tracks.All(t => t.Size > 0) ? tracks.Sum(t => t.Size) : null;
+                estimated = size.HasValue && tracks.Any(t => t.Estimated);
+                if (options.Mode == MediaMode.Audio && media.Segments.Count == 0)
+                    extension = Playback.AudioExtension(tracks.Single().Codec);
+                if (options.EmbedChapters
+                    && BiliAttachments.Chapters(await catalog.Player(part, token)).Count == 0)
+                    throw new InvalidOperationException("站点当前未提供可写入的章节。");
             }
             catch (InvalidOperationException e)
             {
@@ -99,12 +121,21 @@ public sealed class BiliSite(
             return new(
                 access,
                 message,
-                size > 0 ? size : null,
+                size,
                 media.Video.Concat(media.Segments).Select(v => v.Height).Distinct().ToArray(),
                 media.Video.Select(t => t.Codec).Distinct().ToArray(),
-                media.Audio.Select(t => t.Codec).Distinct().ToArray(),
+                media.AvailableAudio(options).Select(t => t.Codec).Distinct().ToArray(),
                 media.Video.Select(t => t.Range).Distinct().ToArray(),
-                profile.Choice(options)!.Extension
+                extension,
+                media.Video.Where(t => t.Urls.Length > 0 && t.FrameRate > 0)
+                    .Select(t => t.FrameRate).Distinct().OrderDescending().ToArray(),
+                media.AvailableAudio(options).Where(t => t.Bitrate > 0).Select(t => t.Bitrate)
+                    .Distinct().OrderDescending().ToArray(),
+                media.AvailableAudio(options).DistinctBy(t => t.Id)
+                    .Select(t => new MediaTrackChoice(t.Id, t.Label.Length > 0
+                        ? $"{t.Label} · {t.Codec} · {t.Bitrate / 1000m:0.#} kb/s"
+                        : $"{t.Codec} · {t.Bitrate / 1000m:0.#} kb/s")).ToArray(),
+                estimated
             );
         }
         catch (LoginRequired e)
@@ -131,37 +162,31 @@ public sealed class BiliSite(
     {
         var file = output.File;
         var p = Part.Read(file.Key);
-        if (p.Kind == "srt")
+        if (!file.Media)
         {
-            progress.Report(new("正在保存字幕"));
-            var tracks = await catalog.Subtitles(p, token);
-            var track =
-                tracks.FirstOrDefault(t => t.S("lan") == p.Language)
-                ?? throw new InvalidOperationException("所选字幕当前不可用。");
-            var body = await api.Client.GetStringAsync(
-                BiliApi.Asset(track.S("subtitle_url")),
-                token
-            );
-            await File.WriteAllTextAsync(output.Path, Srt(body), token);
-            return;
-        }
-        if (p.Kind == "cover")
-        {
-            progress.Report(new("正在保存封面"));
-            var image = await api.Client.GetByteArrayAsync(BiliApi.Asset(p.Language), token);
-            if (image.Length < 64 || image[0] == '<')
-                throw new InvalidDataException("封面数据异常。");
-            await File.WriteAllBytesAsync(output.Path, image, token);
+            progress.Report(new("正在保存" + file.Type));
+            var asset = await ReadAttachment(p, output.Options, token);
+            if (asset.Image != null)
+                await File.WriteAllBytesAsync(output.Path, asset.Image, token);
+            else
+                await File.WriteAllTextAsync(output.Path, asset.Text!, token);
             return;
         }
 
         var session = await tools.Ensure(progress, token);
+        var chapters = output.Options.EmbedChapters
+            ? BiliAttachments.Chapters(await catalog.Player(p, token)) : [];
+        if (output.Options.EmbedChapters && chapters.Count == 0)
+            throw new InvalidOperationException("所选章节当前不可用，请重新核对输出规格。");
         for (int attempt = 0; ; attempt++)
         {
             progress.Report(new(attempt == 0 ? "正在获取媒体信息" : "正在刷新下载地址"));
             var media = await Play(p, output.Options, token);
             var tracks = media.Select(output.Options);
             var segmented = media.Segments.Count > 0;
+            if (!segmented && output.Options.Mode == MediaMode.Audio
+                && "." + Playback.AudioExtension(tracks.Single().Codec) != Path.GetExtension(output.Path))
+                throw new InvalidOperationException("可用音轨的输出后缀已变化，请从来源重新确认保存清单。");
             var names = tracks.Select((_, i) => Path.Combine(work, $"track{i}.part")).ToArray();
             // 检查点绑定所选轨道和顺序，分段还记录准确大小。同一地址刷新后可以重新验证旧进度。
             var manifest = string.Join(
@@ -182,8 +207,9 @@ public sealed class BiliSite(
                     await transfer.Fetch(
                         t.Urls,
                         names[i],
-                        p.Key + "|" + manifest + "|" + i,
-                        segmented ? t.Size : 0,
+                        p.Key + "|" + (segmented ? manifest + "|" + i
+                            : $"{t.Id}|{t.Width}x{t.PixelHeight}|{t.FrameRate}|{t.Range}"),
+                        t.Estimated ? 0 : t.Size,
                         allowRestart,
                         (bytes, total, mode, speed) =>
                         {
@@ -221,33 +247,44 @@ public sealed class BiliSite(
             {
                 continue;
             }
-            progress.Report(new("正在合并与校验", done, done, Recovery.Step));
-            await session.Mux(names, segmented, output.Path, output.Options, media.Seconds, token);
+            var video = output.Options.Mode == MediaMode.Audio ? null : tracks[0];
+            var audio = !segmented && output.Options.Mode != MediaMode.Video ? tracks[^1] : null;
+            var expected = new MediaExpectation(ProbeCodec(video?.Codec), ProbeCodec(audio?.Codec),
+                video?.Width ?? 0, video?.PixelHeight ?? 0, output.Options.FrameRate, chapters.Count);
+            void Verify() => progress.Report(new("正在校验成品", done, done, Recovery.Step));
+            if (segmented && tracks.Count == 1 && chapters.Count == 0
+                && output.Options.Mode == MediaMode.VideoAndAudio && output.Options.Container == "MP4")
+            {
+                var direct = false;
+                Verify();
+                try
+                {
+                    await session.Validate(names[0], output.Path, output.Options, media.Seconds, expected, token);
+                    direct = true;
+                }
+                catch (InvalidDataException) { }
+                if (direct)
+                {
+                    await using var source = File.OpenRead(names[0]);
+                    await using var destination = File.Create(output.Path);
+                    await source.CopyToAsync(destination, token);
+                    return;
+                }
+            }
+            progress.Report(new("正在合并媒体", done, done, Recovery.Step));
+            await session.Mux(names, segmented, output.Path, output.Options, media.Seconds, token, expected, chapters, Verify);
             return;
         }
     }
 
+    private static string ProbeCodec(string? codec) => codec switch
+    {
+        "AVC" => "h264", "HEVC" => "hevc", "AV1" => "av1", "AAC" => "aac", "FLAC" => "flac",
+        "E-AC-3" => "eac3", _ => "",
+    };
+
     /// <summary>
     /// 将站点字幕秒数转换为 SRT 的小时、分钟、秒和毫秒，使用固定小数点规则，避免受系统区域影响。
     /// </summary>
-    public static string Srt(string json)
-    {
-        static string Time(JsonObject line, string key)
-        {
-            var time = TimeSpan.FromSeconds(
-                double.Parse(line.S(key), CultureInfo.InvariantCulture)
-            );
-            return $"{(int)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00},{time.Milliseconds:000}";
-        }
-        var text = new StringBuilder();
-        int index = 0;
-        foreach (var line in JsonNode.Parse(json).Rows("body"))
-            text.AppendLine((++index).ToString())
-                .AppendLine($"{Time(line, "from")} --> {Time(line, "to")}")
-                .AppendLine(line.S("content"))
-                .AppendLine();
-        if (index == 0)
-            throw new InvalidDataException("字幕内容为空。");
-        return text.ToString();
-    }
+    public static string Srt(string json) => BiliAttachments.Subtitle(json, "srt");
 }

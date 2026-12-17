@@ -164,7 +164,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     /// 只有明确标记为可选类型的加载器才能按类型跳过，普通目录始终需要展开核对。
     /// </summary>
     public bool NeedsLoad(Node n) =>
-        n.HasMore && (n.OptionalType is not { } hint || Enabled(hint.Key, hint.Enabled));
+        n.HasMore && (n.OptionalTypes.Length == 0 || n.OptionalTypes.Any(hint => Enabled(hint.Key, hint.Enabled)));
 
     /// <summary>
     /// 每批结果可能增加新的待展开分支，持续检查到已选范围完整。

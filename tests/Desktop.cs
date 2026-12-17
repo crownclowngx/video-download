@@ -135,22 +135,22 @@ void ConfigureMixed()
     Expect("讲义.pdf");
     Click("关闭");
 }
+void Capture(string folder, string name)
+{
+    Spin(300);
+    using var frame = window.CaptureRenderedFrame() ?? throw new Exception("未渲染");
+    frame.Save(Path.Combine(folder, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+}
 if (Environment.GetEnvironmentVariable("SHILIU_SCREENS") is { Length: > 0 } screens)
 {
     // 基准图只显示固定示例路径。结束预览后切回临时目录，所有队列写入仍在测试目录。
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "课程资料");
     ConfigureMixed();
-    void Capture(string name)
-    {
-        Spin(300);
-        using var frame = window.CaptureRenderedFrame() ?? throw new Exception("未渲染");
-        frame.Save(Path.Combine(screens, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
-    }
-    Capture("outputs-compact");
+    Capture(screens, "outputs-compact");
     Click("切换主题");
     window.Width = 1280;
     window.Height = 850;
-    Capture("outputs-dark");
+    Capture(screens, "outputs-dark");
     workspace.Data.Directory = dir;
     Click("取消");
 }
@@ -167,8 +167,16 @@ if (batch.Finished == null || !batch.Files.All(f => File.Exists(f.Output.Path))
     throw new Exception("实际文件与预览不一致");
 Console.WriteLine("PASS 混合格式从选择到逐文件发布");
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
-Controls<TextBox>().First().Text = "av1?p=2";
+var phaseScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
+if (!string.IsNullOrWhiteSpace(phaseScreens))
+    workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
+Controls<TextBox>().First().Text = "分享视频 https://m.bilibili.com/video/BV1xx411c7mD?p=2，\n无法解析";
 Click("解析链接");
+Expect("1 P  ·  2 个文件");
+Expect("1 条解析失败");
+Click("解析结果");
+Expect("无法解析");
+Click("重试");
 Expect("1 P  ·  2 个文件");
 Click("更多媒体选项");
 SelectValue("MKV");
@@ -185,10 +193,31 @@ SelectValue("最高 720p");
 Click("整条视频");
 Click("核对所选文件");
 Expect("2 P  ·  4 个文件");
+Click("逐项核对");
+Expect("支持 2 / 2");
 Click("全部文件");
 Expect("01 第一节.mkv");
 Expect("01 第一节.srt");
 Click("关闭");
+window.Width = 1280;
+window.Height = 850;
+Click("展开全部");
+SelectValue("ASS");
+Click("预览 第一节 字幕");
+Expect("[Events]");
+Click("关闭");
+if (!string.IsNullOrWhiteSpace(phaseScreens))
+{
+    window.Width = 1280;
+    window.Height = 850;
+    if (window.ActualThemeVariant != Avalonia.Styling.ThemeVariant.Dark)
+        Click("切换主题");
+    Capture(phaseScreens, "phase-a-dark");
+    Click("切换主题");
+    window.Width = 900;
+    window.Height = 640;
+    Capture(phaseScreens, "phase-a-compact");
+}
 window.Close();
 Directory.Delete(dir, true);
 
@@ -300,6 +329,11 @@ sealed class PlaybackResponses : HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
+        if (request.RequestUri!.AbsolutePath == "/sub.json")
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"body":[{"from":0,"to":1,"content":"用于离线回归的字幕"}]}"""),
+            });
         var data = request.RequestUri!.AbsolutePath switch
         {
             "/x/web-interface/view" => """
@@ -313,8 +347,8 @@ sealed class PlaybackResponses : HttpMessageHandler
                 """,
             "/x/player/wbi/playurl" => """
                 {"dash":{"duration":10,"video":[
-                  {"id":64,"codecs":"avc1","width":1280,"height":720,"baseUrl":"https://test.bilivideo.com/v"}],
-                  "audio":[{"id":1,"codecs":"mp4a","baseUrl":"https://test.bilivideo.com/a"}],
+                  {"id":64,"codecs":"avc1","width":1280,"height":720,"frameRate":"30000/1001","bandwidth":900000,"baseUrl":"https://test.bilivideo.com/v"}],
+                  "audio":[{"id":1,"codecs":"mp4a","bandwidth":128000,"baseUrl":"https://test.bilivideo.com/a"}],
                   "flac":{"audio":{"id":2,"codecs":"flac","baseUrl":"https://test.bilivideo.com/f"}}}}
                 """,
             _ => throw new InvalidOperationException(request.RequestUri.AbsolutePath),

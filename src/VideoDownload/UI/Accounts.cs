@@ -225,7 +225,7 @@ public partial class MainWindow
     /// </summary>
     private static async Task RefreshAttachments(Selection s, string site, CancellationToken ct)
     {
-        var affected = s.Nodes.Where(n => n.OptionalType != null
+        var affected = s.Nodes.Where(n => n.OptionalTypes.Length > 0
             && (n.LoaderSite ?? n.File?.Site ?? s.Catalog.Site) == site).ToArray();
         // 在首次请求之前标记全部受影响项。取消、失败或暂时关闭类型时不能复用旧身份的结果。
         foreach (var node in affected)

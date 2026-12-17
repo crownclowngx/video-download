@@ -11,6 +11,9 @@ public sealed class Preflight
     public HashSet<string> LoginSites { get; } = [];
     public List<string> Renamed { get; } = [];
     public List<string> ChangedPaths { get; } = [];
+    public long KnownBytes { get; private set; }
+    public int UnknownSizes { get; private set; }
+    public bool Estimated { get; private set; }
 
     // 输出记录还带有文案、计数、临时候选等无关信息，不能直接依赖记录相等性。
     private readonly record struct Identity(string Site, string Key, Options Options, string Path)
@@ -53,7 +56,6 @@ public sealed class Preflight
             .Where(e => !e.Done)
             .Select(e => Identity.For(e.Output))
             .ToHashSet();
-        long bytes = 0;
         foreach (var (node, output) in planned)
         {
             token.ThrowIfCancellationRequested();
@@ -105,7 +107,11 @@ public sealed class Preflight
                 result.Problems.Add(name + " · 已在队列或本次提交中");
                 continue;
             }
-            bytes += availability.Bytes ?? 0;
+            if (availability.Bytes is >= 0 and var bytes)
+                result.KnownBytes = Math.Min(long.MaxValue - bytes, result.KnownBytes) + bytes;
+            else
+                result.UnknownSizes++;
+            result.Estimated |= availability.Estimated;
             int index = 1;
             while (workspace.Conflict(target) != null || !reserved.Add(target.Path))
             {
@@ -124,7 +130,7 @@ public sealed class Preflight
         token.ThrowIfCancellationRequested();
         // 合并时原始轨道和成品会短时间同时存在，按已知体积预留两份空间。
         if (result.Ready.Count > 0)
-            Workspace.CheckDirectory(directory, bytes * 2);
+            Workspace.CheckDirectory(directory, Math.Min(result.KnownBytes, long.MaxValue / 2) * 2);
         return result;
     }
 }

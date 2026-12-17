@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace VideoDownload.Core;
 
 /// <summary>
@@ -129,6 +131,35 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
     private static string Work(Entry file) =>
         Path.Combine(Path.GetDirectoryName(file.Output.Path)!, ".shiliu-" + file.Id.ToString("N"));
 
+    /// <summary>发布前记录已校验成品的长度与摘要，供进程在移动文件后、保存队列前中断时恢复。</summary>
+    private record Publication(long Length, string Sha256);
+
+    /// <summary>以只读方式计算文件标识。取消发生在文件发布前时，原暂存成品仍留在工作目录。</summary>
+    private static async Task<Publication> Fingerprint(string path, CancellationToken ct)
+    {
+        await using var file = File.OpenRead(path);
+        return new(file.Length, Convert.ToHexString(await SHA256.HashDataAsync(file, ct)));
+    }
+
+    /// <summary>
+    /// 只有暂存已移走且目标文件完全匹配发布记录时，才认领磁盘文件为本任务的成品。
+    /// 普通同名文件、未完成移动和损坏记录都继续按目标冲突处理。
+    /// </summary>
+    private static async Task<bool> WasPublished(
+        string target, string staging, string journal, CancellationToken ct)
+    {
+        if (File.Exists(staging) || !File.Exists(journal))
+            return false;
+        Publication? expected;
+        try
+        {
+            expected = JsonSerializer.Deserialize<Publication>(await File.ReadAllBytesAsync(journal, ct));
+        }
+        catch (JsonException) { return false; }
+        return expected is { Length: > 0 } && new FileInfo(target).Length == expected.Length
+            && await Fingerprint(target, ct) == expected;
+    }
+
     private static void Clean(Entry file)
     {
         try
@@ -177,6 +208,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
             var output = entry.Output;
             var work = Work(entry);
             var staging = Path.Combine(work, "finished" + Path.GetExtension(output.Path));
+            var journal = Path.Combine(work, "publication.json");
             var site = sites.All[output.File.Site];
             var restart = entry.Restart;
             entry.Restart = false;
@@ -184,7 +216,11 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
                 async () =>
                 {
                     if (File.Exists(output.Path))
+                    {
+                        if (await WasPublished(output.Path, staging, journal, ct))
+                            return;
                         throw new IOException("目标文件已存在，请另存。");
+                    }
                     Directory.CreateDirectory(work);
                     await site.Download(
                         output with
@@ -199,6 +235,9 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
                     ct.ThrowIfCancellationRequested();
                     if (!File.Exists(staging) || new FileInfo(staging).Length == 0)
                         throw new IOException("未生成有效文件。");
+                    // 先记录经过校验的成品，再原子移动。重启后可确认已经发布的文件属于此任务。
+                    LocalData.Atomic(journal, JsonSerializer.SerializeToUtf8Bytes(await Fingerprint(staging, ct)));
+                    ct.ThrowIfCancellationRequested();
                     // 预检与实际发布之间可能有其他程序创建同名文件。拒绝覆盖，完整保留对方文件。
                     File.Move(staging, output.Path, false);
                 },
@@ -206,7 +245,6 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
             );
             entry.Length = new FileInfo(output.Path).Length;
             entry.State = Status.Completed;
-            Clean(entry);
         }
         // 只将本次取消令牌引发的取消视为暂停。网络超时仍按失败处理，避免误报为用户暂停。
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -237,6 +275,8 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
             running.Remove(job.Id);
             Finish(job);
             Save();
+            if (entry.State == Status.Completed && StorageError == null)
+                Clean(entry);
         }
     }
 }

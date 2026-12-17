@@ -106,7 +106,7 @@ try
     Check(delayed.Children.Count == 0 && delayed.HasMore, "取消后忽略迟到的分页结果");
     var blocked = new Node("secret", "附件")
     {
-        LoaderSite = "tapes", OptionalType = new(audio.Kind, "录音", false),
+        LoaderSite = "tapes", OptionalTypes = [new(audio.Kind, "录音", false)],
         LoadPage = _ => throw new LoginRequired("登录"),
     };
     var mixed = Session(blocked);
@@ -123,7 +123,7 @@ try
     var refresh = 0;
     var reloadable = new Node("translations", "翻译")
     {
-        OptionalType = new(captions.Kind, "字幕"),
+        OptionalTypes = [new(captions.Kind, "字幕")],
         LoadPage = _ => ++refresh == 2 ? throw new IOException("测试刷新失败")
             : Task.FromResult(new ChildPage([Item("lang", captions)])),
     };

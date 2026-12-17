@@ -18,6 +18,8 @@
 4. [DownloadQueue](../src/VideoDownload/Core/DownloadQueue.cs) 负责调度、取消和最终发布。[Workspace](../src/VideoDownload/Core/Workspace.cs) 保存稳定引用、输出意图及任务状态。重启后中断项等待手动继续。
 5. 站点只向暂存位置写入，调用 [MediaTools](../src/VideoDownload/Core/MediaTools.cs) 处理本地媒体。站点策略决定可复用哪些输入，公共队列收到成功结果后才发布文件并归档。
 
+[DownloadQueue](../src/VideoDownload/Core/DownloadQueue.cs) 发布前保存已校验成品的长度与 SHA-256。若进程在移动文件后、保存队列状态前退出，继续任务时可以认领与发布记录完全匹配的成品。普通目标重名走冲突处理。队列状态保存成功后清理该文件的暂存目录。
+
 [文件明细](../src/VideoDownload/UI/JobDetails.cs) 从任务保存的成品路径构建目录树，相同目录合并展示。队列状态变更时更新可见行，下载中的字节进度复用窗口定时器刷新。明细不解析站点数据，也不扫描暂存目录。每个媒体文件开始时由 MediaTools 确定工具目录，合并和校验使用同一次解析的结果。
 
 ### 站点按能力组合
@@ -65,7 +67,7 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 ## 用实际场景核对边界
 
-B 站 V1.0 的实施顺序和验收要求见 [阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。首版解析与传输设计、阶段 0 交付记录见 [Bilibili 下载适配器开发计划（历史）](bilibili/bilibili-download-adapter.md)。
+B 站 V1.0 的实施顺序见 [阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。构建、离线用例和真实账号待验项见 [阶段 A 验收记录](bilibili/phase-a-verification.md)。首版解析与传输设计、阶段 0 交付记录见 [Bilibili 下载适配器开发计划（历史）](bilibili/bilibili-download-adapter.md)。
 
 - **层级变化**。在目录中插入一个仅用于组织的节点，原快捷范围仍指向同一批文件，计数和保存路径保持不变。
 - **跨站点会议**。资源库的一场报告可以同时引用视频站点和独立的 PDF。只选公开讲义时，无需登录视频站点。订阅内容变化不改变已提交的任务。

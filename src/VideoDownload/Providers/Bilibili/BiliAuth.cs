@@ -13,6 +13,8 @@ public sealed class BiliAuth : IAuthProvider
     private const string Passport = "https://passport.bilibili.com/x/passport-login/web/qrcode/";
     private readonly BiliApi api;
     private readonly string path;
+    private readonly object identity = new();
+    private long generation;
     public string Site => "bili";
     public string Method => "扫码登录";
     public string? Account { get; private set; }
@@ -34,7 +36,7 @@ public sealed class BiliAuth : IAuthProvider
                 );
                 Account = "等待验证";
             }
-            catch (CryptographicException) { }
+            catch (Exception e) when (e is CryptographicException or IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -51,20 +53,33 @@ public sealed class BiliAuth : IAuthProvider
         return nav["data"].Flag("isLogin") ? nav["data"].S("uname") : null;
     }
 
+    /// <summary>
+    /// 验证启动时恢复或当前使用的会话。明确退出后返回 false，网络异常交给调用者显示或重试。
+    /// 验证提交结果前再次核对会话代次和 Cookie，避免晚到的旧验证清掉新会话。
+    /// </summary>
     public async Task<bool> Validate(CancellationToken token)
     {
-        var cookie = api.Cookie;
+        string cookie;
+        long attempt;
+        lock (identity)
+        {
+            cookie = api.Cookie;
+            attempt = generation;
+        }
         if (cookie == "")
             return false;
         var name = await Verify(cookie, token);
         // 启动验证可能晚于用户退出或切换账号，旧请求不能覆盖新的身份。
-        if (cookie != api.Cookie)
-            return Account != null;
-        if (name == null)
-            Logout();
-        else
-            Account = name;
-        return name != null;
+        lock (identity)
+        {
+            if (attempt != generation || cookie != api.Cookie)
+                return Account != null;
+            if (name == null)
+                Logout();
+            else
+                Account = name;
+            return name != null;
+        }
     }
 
     /// <summary>
@@ -72,9 +87,13 @@ public sealed class BiliAuth : IAuthProvider
     /// </summary>
     public void Logout()
     {
-        api.Cookie = "";
-        Account = null;
-        File.Delete(path);
+        lock (identity)
+        {
+            generation++;
+            File.Delete(path);
+            api.Cookie = "";
+            Account = null;
+        }
     }
 
     /// <summary>
@@ -83,6 +102,9 @@ public sealed class BiliAuth : IAuthProvider
     /// </summary>
     public async Task Login(IProgress<LoginStep> steps, CancellationToken token)
     {
+        long attempt;
+        lock (identity)
+            attempt = ++generation;
         var raw = await api.Client.GetStringAsync(Passport + "generate", token);
         var info = JsonNode.Parse(raw)?["data"];
         var url = info.S("url");
@@ -121,20 +143,26 @@ public sealed class BiliAuth : IAuthProvider
                 break;
             var cookie = string.Join("; ", headers.Select(h => h.Split(';')[0]));
             var name = await Verify(cookie, token);
-            token.ThrowIfCancellationRequested();
             if (name == null)
                 break;
-            if (OperatingSystem.IsWindows())
-                LocalData.Atomic(
-                    path,
-                    ProtectedData.Protect(
-                        Encoding.UTF8.GetBytes(cookie),
-                        null,
-                        DataProtectionScope.CurrentUser
-                    )
-                );
-            api.Cookie = cookie;
-            Account = name;
+            // 会话代次和持久化共享一个临界区，避免取消、退出和旧扫码返回交叉写入。
+            lock (identity)
+            {
+                token.ThrowIfCancellationRequested();
+                if (attempt != generation)
+                    throw new OperationCanceledException("登录会话已被替换。");
+                if (OperatingSystem.IsWindows())
+                    LocalData.Atomic(
+                        path,
+                        ProtectedData.Protect(
+                            Encoding.UTF8.GetBytes(cookie),
+                            null,
+                            DataProtectionScope.CurrentUser
+                        )
+                    );
+                api.Cookie = cookie;
+                Account = name;
+            }
             return;
         }
         throw new InvalidOperationException("本次登录未完成，请刷新二维码。");

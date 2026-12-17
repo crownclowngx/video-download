@@ -25,6 +25,7 @@ public record Resource(
     [JsonIgnore] public TypeKey Kind => new(TypeScope ?? Site, TypeId);
     [JsonIgnore] public (string Scope, string Id) CountKey => (CountScope ?? Site, CountId);
     [JsonIgnore] public OutputProfile? Profile { get; init; }
+    [JsonIgnore] public bool Previewable { get; init; }
 }
 
 public readonly record struct TypeKey(string Scope, string Id);
@@ -77,7 +78,11 @@ public sealed class Node(string id, string title)
     public Resource? File { get; init; }
     public List<Node> Children { get; } = [];
     public PageLoader? LoadPage { get; set; }
-    public TypeHint? OptionalType { get; init; }
+    /// <summary>
+    /// 加载器可能产生的可选文件类型。关闭全部声明的类型时可以跳过该加载器。
+    /// 空列表表示普通目录，即使当下没有已知文件，选中后也须核对其余目录。
+    /// </summary>
+    public TypeHint[] OptionalTypes { get; init; } = [];
     public string? LoaderSite { get; init; }
     // 身份切换后的刷新失败时也保留待核对状态，避免提交旧身份的附件。
     public bool HasMore => refreshPending || LoadPage != null;
@@ -110,7 +115,7 @@ public sealed class Node(string id, string title)
     /// <summary>更换身份时原子替换已加载的附件，正文和未加载分支不变。</summary>
     public async Task RefreshFiles(CancellationToken token)
     {
-        if (OptionalType == null)
+        if (OptionalTypes.Length == 0)
             return;
         if (pending is { IsCompleted: false })
             await pending.WaitAsync(token);
@@ -153,7 +158,7 @@ public sealed class Node(string id, string title)
                 fetched.Clear();
                 pages = 0;
             }
-            if (OptionalType != null)
+            if (OptionalTypes.Length > 0)
             {
                 firstPage ??= loader;
                 fetched.AddRange(incoming);
@@ -197,7 +202,11 @@ public record Options(
     string Container = "",
     string Audio = "",
     string Range = "",
-    string Format = ""
+    string Format = "",
+    decimal FrameRate = 0,
+    long AudioBitrate = 0,
+    string AudioTrack = "",
+    bool EmbedChapters = false
 );
 
 /// <summary>
@@ -223,8 +232,18 @@ public record Availability(
     string[]? Codecs = null,
     string[]? Audio = null,
     string[]? Ranges = null,
-    string? Extension = null
+    string? Extension = null,
+    decimal[]? FrameRates = null,
+    long[]? AudioBitrates = null,
+    MediaTrackChoice[]? AudioTracks = null,
+    bool Estimated = false
 );
+
+/// <summary>可显式选择的音轨。Id 用于再次定位，Label 只用于描述语言、编码或码率。</summary>
+public record MediaTrackChoice(string Id, string Label);
+
+/// <summary>用于选择页预览的内存内容。适配器按文件返回文字或图片字节。</summary>
+public record FilePreview(string? Text = null, byte[]? Image = null);
 
 public record Output(Resource File, string Path, Options Options);
 
@@ -266,8 +285,13 @@ public interface ISite
     string Id { get; }
     string Name { get; }
     bool Matches(string input);
+    /// <summary>从一条分享文案提取本站支持的地址。直接命中的输入无需再次提取。</summary>
+    IEnumerable<string> ExtractInputs(string text) => [];
     Task<Catalog> Resolve(string input, CancellationToken token);
     Task<Availability> Inspect(Resource file, Options options, CancellationToken token);
+    /// <summary>按当前输出选项准备预览。站点在资源上声明 Previewable 时选择页才调用。</summary>
+    Task<FilePreview?> Preview(Resource file, Options options, CancellationToken token) =>
+        Task.FromResult<FilePreview?>(null);
     Task Download(
         Output output,
         string work,

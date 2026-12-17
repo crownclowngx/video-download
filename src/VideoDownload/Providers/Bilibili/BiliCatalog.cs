@@ -1,11 +1,10 @@
-using System.Text.RegularExpressions;
 using System.Web;
 
 namespace VideoDownload.Providers.Bilibili;
 
 /// <summary>
 /// 站点内部使用的稳定定位信息。普通投稿依靠 Aid 和 Cid 定位，剧集还需 Ep 和 Season。
-/// Kind 区分主媒体、封面和字幕。最后一段保留语言标识或去掉查询参数的封面路径。
+/// Kind 标识正文或附件类型。需要二次定位时，最后一段保存字幕轨道标识或去掉查询参数的封面路径。
 /// </summary>
 internal record Part(
     long Aid,
@@ -40,7 +39,7 @@ internal record Part(
 /// <summary>
 /// 将站点入口映射到通用资源树。只决定内容、定位和默认选择，实际下载地址在执行前获取。
 /// </summary>
-public sealed class BiliCatalog(BiliApi api)
+public sealed partial class BiliCatalog(BiliApi api)
 {
     internal static readonly OutputProfile VideoProfile = new(
         "playback",
@@ -49,28 +48,15 @@ public sealed class BiliCatalog(BiliApi api)
         AudioFiles: [
             new("", "自动", "m4a"), new("AAC", "AAC", "m4a"),
             new("FLAC", "FLAC", "flac"), new("E-AC-3", "E-AC-3", "eac3"),
-        ]
+        ],
+        Chapters: true
     );
+    private static readonly OutputProfile SubtitleProfile = new("subtitle",
+        Formats: [new("srt", "SRT", "srt"), new("ass", "ASS", "ass"), new("json", "原始 JSON", "json")]);
+    private static readonly OutputProfile DanmakuProfile = new("danmaku",
+        Formats: [new("xml", "XML", "xml"), new("ass", "ASS", "ass")]);
 
-    private static readonly Regex Id = new(
-        @"^(BV[0-9a-z]{10}|(?:av|ss|ep|md)\d+)$",
-        RegexOptions.IgnoreCase
-    );
-
-    private static bool Host(Uri uri) =>
-        uri.Scheme is "http" or "https"
-        && uri.IsDefaultPort
-        && uri.UserInfo.Length == 0
-        && uri.Host
-            is "www.bilibili.com"
-                or "bilibili.com"
-                or "m.bilibili.com"
-                or "b23.tv"
-                or "www.b23.tv";
-
-    public bool Matches(string text) =>
-        Id.IsMatch(text.Split('?')[0])
-        || Uri.TryCreate(text, UriKind.Absolute, out var u) && Host(u);
+    public bool Matches(string text) => BiliUrlParser.Matches(text);
 
     /// <summary>
     /// 接受编号、视频页、剧集页及短链。每次跟随短链之前检查目标主机，限制重定向次数。
@@ -81,39 +67,44 @@ public sealed class BiliCatalog(BiliApi api)
         var text = input.Trim();
         if (Uri.TryCreate(text, UriKind.Absolute, out var uri))
         {
-            for (var i = 0; i < 5 && uri.Host.EndsWith("b23.tv"); i++)
+            for (var i = 0; i < 5 && BiliUrlParser.IsShort(uri); i++)
             {
-                if (!Host(uri))
+                if (!BiliUrlParser.Host(uri))
                     throw new InvalidOperationException("短链无效。");
                 using var response = await api.Client.GetAsync(
                     new UriBuilder(uri) { Scheme = "https", Port = -1 }.Uri,
                     HttpCompletionOption.ResponseHeadersRead,
                     ct
                 );
+                if ((int)response.StatusCode is < 300 or >= 400)
+                    throw new InvalidOperationException("短链接已失效或暂时无法展开。");
                 uri = new Uri(
                     uri,
                     response.Headers.Location
                         ?? throw new InvalidOperationException("无法展开短链接。")
                 );
             }
-            if (
-                !Host(uri)
-                || !Regex.IsMatch(
-                    uri.AbsolutePath,
-                    "^/(video|bangumi/(play|media))/[^/]+/?$",
-                    RegexOptions.IgnoreCase
-                )
-            )
-                throw new InvalidOperationException("请使用具体视频或剧集的链接。");
-            text = uri.AbsolutePath.TrimEnd('/').Split('/').Last() + uri.Query;
+            if (!BiliUrlParser.Host(uri) || BiliUrlParser.IsShort(uri))
+                throw new InvalidOperationException("短链目标无效或重定向过多。");
+            if (BiliUrlParser.Collection(uri) is { } collection)
+                return await Collection(collection.Owner, collection.List, collection.Series, ct);
+            text = BiliUrlParser.Video(uri) + uri.Query;
         }
         var pieces = text.Split('?', 2);
-        if (!Id.IsMatch(pieces[0]))
+        if (!BiliUrlParser.IsId(pieces[0]))
             throw new InvalidOperationException("视频编号无效。");
         var id = pieces[0];
         var number = pieces.Length == 2 ? HttpUtility.ParseQueryString(pieces[1])["p"] : null;
-        if (number != null && (!int.TryParse(number, out var p) || p <= 0))
-            throw new InvalidOperationException("分 P 编号无效。");
+        if (number != null)
+        {
+            if (!int.TryParse(number, out var page) || page <= 0 || !id.StartsWith("av", StringComparison.OrdinalIgnoreCase)
+                && !id.StartsWith("bv", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("分 P 编号无效。");
+            number = page.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        if (!id.StartsWith("bv", StringComparison.OrdinalIgnoreCase)
+            && (!long.TryParse(id[2..], out var value) || value <= 0))
+            throw new InvalidOperationException("视频编号无效。");
         return id[..2].ToLowerInvariant() switch
         {
             "bv" => await Video("bvid=BV" + id[2..], number, ct),
@@ -156,11 +147,7 @@ public sealed class BiliCatalog(BiliApi api)
                 root.Children.Add(
                     other == aid
                         ? current
-                        : new Node("v" + other, episode.S("title"))
-                        {
-                            Folder = "work",
-                            LoadPage = async token => new ChildPage(Pages(await View("aid=" + other, token))),
-                        }
+                        : CollectionVideo(other, episode.S("title"))
                 );
             }
             if (!root.Children.Contains(current))
@@ -220,7 +207,8 @@ public sealed class BiliCatalog(BiliApi api)
                         "P" + index,
                         pages.Count == 1 ? null : index.ToString("D2"),
                         data.S("pic"),
-                        singleVideo: pages.Count == 1
+                        singleVideo: pages.Count == 1,
+                        description: data.S("desc")
                     );
                 }
             )
@@ -248,33 +236,45 @@ public sealed class BiliCatalog(BiliApi api)
         {
             Folder = "season",
         };
-        var all = data.Rows("episodes")
-            .Concat(data.Rows("section").SelectMany(s => s.Rows("episodes")));
         Node? focus = null;
         var seen = new HashSet<long>();
-        foreach (var row in all)
+        var number = 0;
+        // 先加入正片，再按站点提供的区块顺序加入特别篇。重复剧集保留最先出现的位置。
+        void AddEpisodes(Node parent, IEnumerable<JsonObject> rows)
         {
-            var eid = row.N("ep_id") > 0 ? row.N("ep_id") : row.N("id");
-            if (!seen.Add(eid))
-                continue;
-            var title = row.S("long_title");
-            var part = new Part(
-                row.N("aid"),
-                row.N("cid"),
-                eid,
-                data.N("season_id"),
-                row.N("duration") / 1000
-            );
-            var node = Item(
-                part,
-                title.Length == 0 ? row.S("title") : title,
-                row.S("title"),
-                seen.Count.ToString("D2"),
-                row.S("cover")
-            );
-            root.Children.Add(node);
-            if (ep && eid == num)
-                focus = node;
+            foreach (var row in rows)
+            {
+                var eid = row.N("ep_id") > 0 ? row.N("ep_id") : row.N("id");
+                if (eid <= 0 || !seen.Add(eid))
+                    continue;
+                var title = row.S("long_title");
+                var part = new Part(row.N("aid"), row.N("cid"), eid, data.N("season_id"), row.N("duration") / 1000);
+                var node = Item(
+                    part,
+                    title.Length == 0 ? row.S("title") : title,
+                    row.S("title"),
+                    (++number).ToString("D2"),
+                    row.S("cover"),
+                    description: data.S("evaluate")
+                );
+                parent.Children.Add(node);
+                if (ep && eid == num)
+                    focus = node;
+            }
+        }
+        var sections = data.Rows("section").ToArray();
+        var main = sections.Length == 0 ? root : new Node("season-main", "正片");
+        AddEpisodes(main, data.Rows("episodes"));
+        if (main != root && main.Children.Count > 0)
+            root.Children.Add(main);
+        for (var i = 0; i < sections.Length; i++)
+        {
+            var section = sections[i];
+            var group = new Node("season-extra-" + i, section.S("title") is { Length: > 0 } name
+                ? name : "附加内容");
+            AddEpisodes(group, section.Rows("episodes"));
+            if (group.Children.Count > 0)
+                root.Children.Add(group);
         }
         if (root.Children.Count == 0 || (ep && focus == null))
             throw new InvalidOperationException("没有找到指定剧集。");
@@ -291,6 +291,7 @@ public sealed class BiliCatalog(BiliApi api)
         );
     }
 
+    /// <summary>保留已知图片域上的稳定路径，避免把服务器查询签名写进目录、任务或历史。</summary>
     private static string? Image(string url)
     {
         if (url.Length == 0)
@@ -307,7 +308,7 @@ public sealed class BiliCatalog(BiliApi api)
 
     /// <summary>
     /// 为一个可计数的内容建立最终文件。正文、封面和所有语言的字幕共用计数标识。
-    /// 正文立即可见，封面默认关闭，字幕仅在展开或提交选中范围前查询。
+    /// 正文立即可见。附加文件按类型提供默认开关，字幕和章节共享延迟加载入口。
     /// </summary>
     private Node Item(
         Part part,
@@ -315,7 +316,8 @@ public sealed class BiliCatalog(BiliApi api)
         string label,
         string? number,
         string pic,
-        bool singleVideo = false
+        bool singleVideo = false,
+        string description = ""
     )
     {
         var id = $"{part.Aid}.{part.Cid}.{part.Ep}";
@@ -324,7 +326,7 @@ public sealed class BiliCatalog(BiliApi api)
             Number = number,
             Label = label,
             InlineWithParent = singleVideo,
-            OptionalType = new(new("bili", "subtitle"), "字幕"),
+            OptionalTypes = [new(new("bili", "subtitle"), "字幕"), new(new("bili", "chapters"), "章节", false)],
             LoaderSite = "bili",
             Note =
                 part.Seconds <= 0
@@ -335,7 +337,7 @@ public sealed class BiliCatalog(BiliApi api)
         };
         if (part.Aid <= 0 || part.Cid <= 0)
         {
-            node.Note = "暂不可用";
+            node.Note = part.Ep > 0 ? "尚未提供可播放的正片" : "视频已失效或暂不可用";
             return node;
         }
         var media = new Resource(
@@ -349,6 +351,22 @@ public sealed class BiliCatalog(BiliApi api)
             Media: true
         ) { Profile = VideoProfile };
         node.Children.Add(new Node(id + ".media", title) { File = media });
+        Node Attachment(string kind, string label, string suffix, string name, bool enabled = false,
+            OutputProfile? profile = null, string reference = "", string? detail = null) =>
+            new(id + "." + kind + (reference.Length > 0 ? "." + reference : ""), name)
+            {
+                Label = detail,
+                File = media with
+                {
+                    Key = (part with { Kind = kind, Language = reference }).Key,
+                    Type = label, TypeId = kind, Extension = suffix, Media = false,
+                    Default = enabled, Profile = profile, Previewable = true,
+                },
+            };
+        node.Children.Add(Attachment("danmaku", "弹幕", "xml", title + ".弹幕", profile: DanmakuProfile));
+        node.Children.Add(Attachment("metadata", "视频信息", "json", title + ".视频信息"));
+        if (!string.IsNullOrWhiteSpace(description))
+            node.Children.Add(Attachment("description", "简介", "txt", title + ".简介"));
         if (Image(pic) is { } image)
         {
             var suffix = Path.GetExtension(image).TrimStart('.').ToLowerInvariant();
@@ -365,6 +383,7 @@ public sealed class BiliCatalog(BiliApi api)
                             Extension = suffix,
                             Media = false,
                             Default = false,
+                            Previewable = true,
                         },
                     }
                 );
@@ -372,44 +391,38 @@ public sealed class BiliCatalog(BiliApi api)
         // 字幕地址有时效性。树里只留语言和资源标识，执行时重新查询实际地址。
         node.LoadPage = async token =>
         {
-            var tracks = await Subtitles(part, token);
-            var subtitles = tracks
-                .DistinctBy(s => s.S("lan"))
-                .Select(s =>
-                {
-                    var lang = s.S("lan");
-                    return new Node(
-                        id + ".sub." + lang,
-                        title + (tracks.Count > 1 ? "." + lang : "")
-                    )
-                    {
-                        Label = s.S("lan_doc"),
-                        File = media with
-                        {
-                            Key = (part with { Kind = "srt", Language = lang }).Key,
-                            Type = "字幕",
-                            TypeId = "subtitle",
-                            Profile = null,
-                            Extension = "srt",
-                            Media = false,
-                        },
-                    };
-                })
+            var player = await Player(part, token);
+            var tracks = Subtitles(player);
+            var languages = tracks.ToLookup(s => s.S("lan"), StringComparer.OrdinalIgnoreCase);
+            var additions = tracks.Select(s =>
+                Attachment("subtitle", "字幕", "srt",
+                    title + (tracks.Count <= 1 ? "" : "." + (languages[s.S("lan")].Count() > 1
+                        ? SubtitleKey(s) : s.S("lan"))),
+                    enabled: true, profile: SubtitleProfile, reference: SubtitleKey(s),
+                    detail: s.S("lan_doc") + (s.Flag("ai_type") ? " · AI" : "")))
                 .ToList();
-            return new ChildPage(subtitles);
+            if (BiliAttachments.Chapters(player).Count > 0)
+                additions.Add(Attachment("chapters", "章节", "txt", title + ".章节"));
+            return new ChildPage(additions);
         };
         return node;
     }
 
     /// <summary>
-    /// 获取当前身份下实际能取得的字幕轨道。没有可用地址的条目不加入下载清单。
+    /// 获取当前身份下的播放器快照。字幕地址只在本次查询和执行使用，章节数据可按当前轨道写入成品。
     /// </summary>
-    internal async Task<List<JsonObject>> Subtitles(Part p, CancellationToken ct)
-    {
-        var data = await api.Signed("/x/player/wbi/v2", $"aid={p.Aid}&cid={p.Cid}", ct);
-        return data["subtitle"]
+    internal Task<JsonObject> Player(Part p, CancellationToken ct) =>
+        api.Signed("/x/player/wbi/v2", $"aid={p.Aid}&cid={p.Cid}", ct);
+
+    /// <summary>用语言和服务端轨道标识区分同语言的字幕，地址刷新不会改变这个引用。</summary>
+    internal static string SubtitleKey(JsonObject track) =>
+        track.S("lan") + (track.S("id_str") is { Length: > 0 } id ? "." + id : "");
+
+    /// <summary>从当前播放器快照取出有地址的轨道，并移除重复轨道。</summary>
+    internal static List<JsonObject> Subtitles(JsonObject data) =>
+        data["subtitle"]
             .Rows("subtitles")
-            .Where(n => n.S("subtitle_url").Length > 0)
+            .Where(n => n.S("lan").Length > 0 && n.S("subtitle_url").Length > 0)
+            .DistinctBy(SubtitleKey)
             .ToList();
-    }
 }

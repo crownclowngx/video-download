@@ -24,10 +24,13 @@ public partial class MainWindow
 
     private readonly HashSet<OptionGroup> advanced = [];
     private readonly Dictionary<OptionGroup, (string Node, Options Options, Availability Info)> samples = [];
+    private readonly Dictionary<(string Node, Options Options), Availability> checkedOptions = [];
     private readonly Dictionary<OptionGroup, string> editing = [];
     private string? needsLogin;
     private readonly Queue<Catalog> pending = [];
     private string remainingInput = "";
+    private record ParseFailure(string Input, string Reason, string? LoginSite = null);
+    private List<ParseFailure> parseErrors = [];
 
     /// <summary>
     /// 每行独立路由和解析，成功结果按输入顺序逐个确认，失败的原文留在地址框。
@@ -35,11 +38,20 @@ public partial class MainWindow
     /// </summary>
     private async Task Parse(string raw, IEnumerable<Output>? preferences = null, bool afterLogin = false)
     {
+        if (busy != null)
+            return;
         var lines = raw.Split(
                 ['\n', '\r'],
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
             )
-            .Distinct()
+            .SelectMany(line =>
+            {
+                if (sites.All.Values.Any(site => site.Matches(line)))
+                    return new[] { line };
+                var matches = sites.All.Values.SelectMany(site => site.ExtractInputs(line)).ToArray();
+                return matches.Length == 0 ? [line] : matches;
+            })
+            .Distinct(StringComparer.Ordinal)
             .ToList();
         if (lines.Count == 0)
         {
@@ -47,53 +59,55 @@ public partial class MainWindow
             return;
         }
         pending.Clear();
-        var errors = new List<string>();
-        var failed = new List<string>();
-        var blocked = new List<(string Site, string Text)>();
+        var errors = new List<ParseFailure>();
+        parseErrors = errors;
+        var status = Wrap("");
         await Run(
             "正在解析链接…",
             async ct =>
             {
-                foreach (var line in lines)
+                var resolved = new HashSet<(string Site, string Source)>();
+                for (var i = 0; i < lines.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
+                    var line = lines[i];
+                    status.Text = $"正在解析 {i + 1} / {lines.Count} · 已识别 {resolved.Count} 条";
                     try
                     {
                         var site = sites.Match(line);
                         var catalog = await site.Resolve(line, ct);
-                        pending.Enqueue(catalog);
+                        if (resolved.Add((catalog.Site, catalog.Source)))
+                            pending.Enqueue(catalog);
                     }
                     catch (LoginRequired e)
                     {
-                        blocked.Add((e.Site ?? sites.Match(line).Id, line));
-                        failed.Add(line);
+                        errors.Add(new(line, e.Message, e.Site ?? sites.Match(line).Id));
                     }
                     catch (Exception e) when (!ct.IsCancellationRequested)
                     {
-                        errors.Add(LocalData.Reason(e));
-                        failed.Add(line);
+                        errors.Add(new(line, LocalData.Reason(e)));
                     }
                 }
                 ct.ThrowIfCancellationRequested();
-                remainingInput = string.Join(Environment.NewLine, failed);
+                remainingInput = string.Join(Environment.NewLine, errors.Select(f => f.Input));
                 if (pending.Count > 0)
                     await StartPicker(pending.Dequeue(), preferences, ct);
-                if (errors.Count > 0)
-                    message = string.Join("  ·  ", errors.Distinct().Take(2));
-            }
+            },
+            status
         );
         if (closing)
             return;
-        if (blocked.Count > 0 && selection == null && message == "" && !afterLogin)
+        var blocked = errors.Where(f => f.LoginSite != null).ToArray();
+        if (blocked.Length > 0 && errors.Count == blocked.Length && selection == null && !afterLogin)
         {
-            if (await Login(blocked[0].Site))
+            if (await Login(blocked[0].LoginSite!))
                 await Parse(raw, preferences, true);
         }
-        else if (blocked.Count > 0)
+        else if (blocked.Length > 0)
         {
             message += afterLogin
                 ? "当前身份仍无法访问，请检查权限或更换账号。"
-                : $"  {blocked.Count} 条链接需登录，已保留在输入框。";
+                : $"  {blocked.Length} 条链接需登录，已保留在输入框。";
             Draw();
         }
     }
@@ -113,6 +127,7 @@ public partial class MainWindow
         needsLogin = null;
         saveTo = settings.Directory;
         samples.Clear();
+        checkedOptions.Clear();
         // 沿定位节点和初始范围的祖先路径展开，不假设目标一定在第二层或第三层。
         bool Reveal(Node node)
         {
@@ -136,10 +151,11 @@ public partial class MainWindow
     private async Task Probe(Selection s, CancellationToken ct)
     {
         samples.Clear();
+        checkedOptions.Clear();
         needsLogin = null;
         var flags = s.Effective();
         var target = s.Nodes.FirstOrDefault(n =>
-            flags[n.Id] && s.NeedsLoad(n) && n.OptionalType != null && n.Children.Count > 0
+            flags[n.Id] && s.NeedsLoad(n) && n.OptionalTypes.Length > 0 && n.Children.Count > 0
         );
         if (target != null)
         {
@@ -151,10 +167,10 @@ public partial class MainWindow
             {
                 needsLogin = e.Site ?? s.Catalog.Site;
             }
-            catch (Exception e) when (target.OptionalType != null && !ct.IsCancellationRequested)
+            catch (Exception e) when (!ct.IsCancellationRequested)
             {
                 message =
-                    $"{target.OptionalType.Label}列表暂不可用，可重试或取消此类型。{LocalData.Reason(e)}";
+                    $"附件列表暂不可用，可重试或取消相关类型。{LocalData.Reason(e)}";
             }
         }
         foreach (var group in s.Plan(saveTo).Where(p => p.Output.File.Profile != null)
@@ -169,6 +185,17 @@ public partial class MainWindow
 
     private async Task InspectSample(Selection s, Node node, Options options, CancellationToken ct)
     {
+        var info = await InspectNode(s, node, options, ct);
+        if (selection == s)
+            samples[OptionGroup.For(node.File!)] = (node.Id, options, info);
+    }
+
+    /// <summary>
+    /// 将一次结果绑定到节点与有效配置，供样本选项、逐项覆盖计数和保存清单复用。
+    /// 会话变化或取消后忽略结果。临时失败显示为待核对，真实身份阻塞保留登录入口。
+    /// </summary>
+    private async Task<Availability> InspectNode(Selection s, Node node, Options options, CancellationToken ct)
+    {
         var file = node.File!;
         Availability info;
         try
@@ -178,8 +205,7 @@ public partial class MainWindow
         catch (LoginRequired e)
         {
             needsLogin = e.Site ?? file.Site;
-            samples.Remove(OptionGroup.For(file));
-            return;
+            info = new(Access.Required, e.Message);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
@@ -187,7 +213,8 @@ public partial class MainWindow
         }
         ct.ThrowIfCancellationRequested();
         if (selection == s)
-            samples[OptionGroup.For(file)] = (node.Id, options, info);
+            checkedOptions[(node.Id, options)] = info;
+        return info;
     }
 
     private Task LoadBranch(Selection s, Func<CancellationToken, Task> action) =>
@@ -243,7 +270,7 @@ public partial class MainWindow
         var subtitle =
             site.Name
             + "   ·   "
-            + (s.Nodes.Any(n => n.HasMore && n.OptionalType == null) ? "已发现 " : "")
+            + (s.Nodes.Any(n => n.HasMore && n.OptionalTypes.Length == 0) ? "已发现 " : "")
             + string.Join("  ", stats)
             + (focused?.Label != null ? $"   ·   链接指向 {focused.Label}" : "")
             + (pending.Count > 0 ? $"   ·   还有 {pending.Count} 条链接待选择" : "");
@@ -461,6 +488,12 @@ public partial class MainWindow
             var trailing = H(9);
             if (current)
                 trailing.Children.Add(T("当前", 12, "Accent"));
+            if (file?.Previewable == true)
+            {
+                var preview = B("预览", () => _ = ShowFilePreview(s, node), "", "muted");
+                Avalonia.Automation.AutomationProperties.SetName(preview, $"预览 {node.Title} {file.Type}");
+                trailing.Children.Add(preview);
+            }
             trailing.Children.Add(T(note, 12, "SecondaryText"));
             var row = Col("Auto,*,Auto", lead, caption, Pad(trailing, 8));
             row.MinHeight =
@@ -581,5 +614,74 @@ public partial class MainWindow
             main,
             Line(Col("*,Auto", counts, actions), true)
         );
+    }
+
+    /// <summary>
+    /// 请求当前站点按本次所选格式预览这份附件。对长文本限制弹层显示长度，
+    /// 图片随弹层释放，完整附件仍由独立队列任务交付。
+    /// </summary>
+    private async Task ShowFilePreview(Selection s, Node node)
+    {
+        var file = node.File!;
+        FilePreview? preview = null;
+        await Run("正在读取附件…", async ct =>
+            preview = await sites.All[file.Site].Preview(file, s.For(node), ct));
+        if (preview?.Image is { } bytes)
+        {
+            using var stream = new MemoryStream(bytes);
+            try
+            {
+                using var bitmap = new Avalonia.Media.Imaging.Bitmap(stream);
+                await Dialog(node.Title, new Image { Source = bitmap, MaxHeight = 360, Stretch = Stretch.Uniform });
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                await Tell("无法预览图片", LocalData.Reason(ex));
+            }
+        }
+        else if (preview?.Text is { } content)
+            await Dialog(node.Title, Wrap(content.Length <= 4000 ? content : content[..4000] + "\n…"));
+    }
+
+    /// <summary>展示每条失败地址及对应操作。重试单条链接时保留当前选择和已有成功结果。</summary>
+    private Task<bool> ShowParseDetails()
+    {
+        var panel = V(12);
+        foreach (var failure in parseErrors)
+        {
+            panel.Children.Add(Col("*,Auto",
+                Wrap(failure.Input + "\n" + failure.Reason),
+                B(failure.LoginSite == null ? "重试" : "登录后重试", () =>
+                {
+                    dismiss?.Invoke();
+                    _ = RetryInput(failure);
+                }, "", "accent")));
+        }
+        return Dialog("链接解析", panel);
+    }
+
+    /// <summary>
+    /// 仅重新解析所选的失败地址。成功后进入待选择列表或直接打开结果，
+    /// 并更新返回地址框时保留的失败清单。
+    /// </summary>
+    private async Task RetryInput(ParseFailure failure)
+    {
+        if (failure.LoginSite is { } login && !await Login(login))
+            return;
+        await Run("正在重新解析链接…", async ct =>
+        {
+            var site = sites.Match(failure.Input);
+            var result = await site.Resolve(failure.Input, ct);
+            ct.ThrowIfCancellationRequested();
+            parseErrors.Remove(failure);
+            var before = remainingInput;
+            remainingInput = string.Join(Environment.NewLine, parseErrors.Select(f => f.Input));
+            if (input == before)
+                input = remainingInput;
+            if (selection == null)
+                await StartPicker(result, null, ct);
+            else if (selection.Catalog.Source != result.Source && pending.All(p => p.Source != result.Source))
+                pending.Enqueue(result);
+        });
     }
 }

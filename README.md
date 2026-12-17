@@ -15,10 +15,12 @@ dotnet run --project src/VideoDownload
 
 ## 首次下载
 
-1. 在下载队列粘贴视频或剧集链接，按 Enter。支持 BV、AV、EP、SS、MD、指定分 P 和 b23.tv 短链。多行输入时逐条确认。
-2. 在左侧切换下载范围或勾选具体内容，右侧选择输出形式、附件、文件整理方式和目录。相同来源、类型和能力的文件可统一设置，也可以选择某个文件单独调整。选择页按组查询样本，加入队列前逐文件核对。若部分文件不可用，可先提交可用项。
+1. 在下载队列粘贴视频、剧集、合集或系列链接，按 Enter。支持 BV、AV、EP、SS、MD、指定分 P、移动页和 b23.tv 短链。可批量贴入链接或分享文案。成功项按顺序选择，失败项可以单独重试。
+2. 在左侧切换范围或勾选具体文件，在右侧设置保存目录、媒体规格和附件格式。可按组设置，也可调整单个文件。打开「更多媒体选项」可按站点实际候选选择编码、动态范围、帧率、音轨和码率。通过「逐项核对」查看批量规格覆盖数量，或点「全部文件」检查保存路径。部分文件受限时可先提交可用项。
 3. 访客可直接下载公开内容。如需验证账号，在选择页或设置中扫码。登录后保留选择，重新检查权限与规格。仅下载有权访问和保存的内容。
 4. 在队列中查看进度。暂停后能否接着写取决于站点与服务器响应。遇到版本变化等无法验证的情况，程序会请求确认重下。完成后从历史记录查看结果。资源库可保存和重新打开来源链接，远程订阅和交换格式仍待设计。
+
+字幕可选 SRT、ASS 或原始 JSON，按语言分别勾选。弹幕支持站点当前返回的 XML 池或转换后的 ASS。封面、简介、章节和视频信息可各自勾选和预览。站点提供章节时，可选择保存独立文件或将章节写入 MP4、MKV。
 
 在队列点任务名或「…」查看文件明细。按保存目录展开文件，点「定位当前」跳到正在下载的文件，点文件旁的文件夹按钮打开所在目录。历史记录也可查看同一棵目录树。
 
@@ -29,6 +31,8 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 ## 开发验证
 
 以下三个 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
+
+测试实际媒体封装时可将 `SHILIU_FFMPEG_DIR` 指向 FFmpeg 与 FFprobe 所在目录。存在已安装的 Windows 工具缓存时自动使用该目录。工具缺失时回归会标记媒体工具用例为跳过。
 
 ```powershell
 dotnet build -c Release
@@ -65,5 +69,5 @@ dotnet run --file tests/Desktop.cs
 | 配置文件类型、分页、批量与单文件输出 | [通用下载契约](docs/protocol-evolution.md) |
 | 接入站点登录 | [通用登录能力与站点策略](docs/authentication.md) · [账号交互](design/accounts.md) |
 | 新增平台、资源类型或登录方式 | [资源选择规则](design/flows.md) · [站点登录](design/accounts.md) |
-| 开发 B 站下载适配器 | [阶段 A 实施计划](docs/bilibili/phase-a-implementation-plan.md) · [首版适配与阶段 0 记录](docs/bilibili/bilibili-download-adapter.md) |
+| 开发 B 站下载适配器 | [阶段 A 实施计划](docs/bilibili/phase-a-implementation-plan.md) · [阶段 A 验收记录](docs/bilibili/phase-a-verification.md) · [首版与阶段 0 记录](docs/bilibili/bilibili-download-adapter.md) |
 | 核对改动 | [验收用例](design/acceptance.md) |

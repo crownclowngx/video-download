@@ -12,7 +12,8 @@ public record OutputProfile(
     MediaMode[]? Modes = null,
     OutputChoice[]? Containers = null,
     OutputChoice[]? AudioFiles = null,
-    OutputChoice[]? Formats = null
+    OutputChoice[]? Formats = null,
+    bool Chapters = false
 )
 {
     public Options Defaults => new(
@@ -31,9 +32,11 @@ public record OutputProfile(
             value = value with { Container = Defaults.Container };
         return value.Mode switch
         {
-            MediaMode.Audio => new(Mode: value.Mode, Container: "", Audio: value.Audio),
-            MediaMode.Video => value with { Audio = "", Format = "" },
-            _ => value with { Format = "" },
+            MediaMode.Audio => new(Mode: value.Mode, Audio: value.Audio, AudioBitrate: value.AudioBitrate,
+                AudioTrack: value.AudioTrack),
+            MediaMode.Video => value with { Audio = "", AudioBitrate = 0, AudioTrack = "", Format = "",
+                EmbedChapters = Chapters && value.EmbedChapters },
+            _ => value with { Format = "", EmbedChapters = Chapters && value.EmbedChapters },
         };
     }
 

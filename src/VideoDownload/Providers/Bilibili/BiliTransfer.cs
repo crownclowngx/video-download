@@ -22,11 +22,45 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
     }
 
     /// <summary>
-    /// 下载一条独立轨道或一个有序片段。identity 由资源标识和本次选中的媒体规格共同构成。
+    /// 下载一条独立轨道或一个有序片段。在短暂连接故障或服务器错误时重新读取断点并有限重试。
+    /// identity 由资源标识和本次选中的媒体规格共同构成。
     /// expected 为零表示调用方没有精确长度，不能把码率估算当成硬性校验值。
     /// restart 仅在用户已确认时允许丢弃无法复用的片段，仍会优先复用完整数据。
     /// </summary>
     public async Task Fetch(
+        Uri[] urls,
+        string path,
+        string identity,
+        long expected,
+        bool restart,
+        Action<long, long?, Recovery, double> report,
+        CancellationToken ct
+    )
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                // 自动重试只使用安全断点。用户授权的重下仅覆盖第一次尝试。
+                await FetchAttempt(urls, path, identity, expected, restart && attempt == 0, report, ct);
+                return;
+            }
+            catch (HttpRequestException e) when (attempt < 2 && !ct.IsCancellationRequested
+                && (e.StatusCode >= HttpStatusCode.InternalServerError
+                    || e.StatusCode == HttpStatusCode.RequestTimeout
+                    || e.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded
+                        or HttpRequestError.NameResolutionError))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(350 * (attempt + 1)), ct);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 从磁盘读取本轮可用的检查点，再选择完整复用、续传或从零开始。
+    /// 追加数据前校验服务器版本、总长和返回范围。主地址在写入前失败时尝试同资源的备用地址。
+    /// </summary>
+    private async Task FetchAttempt(
         Uri[] urls,
         string path,
         string identity,
@@ -55,6 +89,7 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
             offset > 0
             && saved?.Identity == identity
             && saved.Length == offset
+            && (expected <= 0 || expected == offset)
             && saved.Digest != null
             && await Digest(path, ct) == saved.Digest
         )
@@ -104,11 +139,16 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                 req.Headers.IfRange = new RangeConditionHeaderValue(
                     EntityTagHeaderValue.Parse(saved!.ETag!)
                 );
-            using var res = await api.Client.SendAsync(
-                req,
-                HttpCompletionOption.ResponseHeadersRead,
-                ct
-            );
+            HttpResponseMessage response;
+            try
+            {
+                response = await api.Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            }
+            catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+            {
+                throw new HttpRequestException(HttpRequestError.ConnectionError, "连接媒体服务器超时。", e);
+            }
+            using var res = response;
             var partial = res.StatusCode == HttpStatusCode.PartialContent;
             var range = res.Content.Headers.ContentRange;
             var length = partial ? range?.Length : res.Content.Headers.ContentLength;
@@ -126,6 +166,7 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                 if (!restart)
                     throw new RestartRequired("来源已变化或不再支持续传，需要重下当前片段。");
                 offset = 0;
+                res.Dispose();
                 await Request(uri);
                 return;
             }
@@ -178,7 +219,19 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                 {
                     // 只限制单次网络读取等待时间。带宽限速引起的主动等待不消耗网络超时预算。
                     timeout.CancelAfter(TimeSpan.FromSeconds(35));
-                    var n = await input.ReadAsync(buffer.AsMemory(), timeout.Token);
+                    int n;
+                    try
+                    {
+                        n = await input.ReadAsync(buffer.AsMemory(), timeout.Token);
+                    }
+                    catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+                    {
+                        throw new HttpRequestException(HttpRequestError.ConnectionError, "等待媒体数据超时。", e);
+                    }
+                    catch (IOException e)
+                    {
+                        throw new HttpRequestException(HttpRequestError.ResponseEnded, "媒体连接中断。", e);
+                    }
                     timeout.CancelAfter(Timeout.Infinite);
                     if (n == 0)
                         break;
@@ -200,7 +253,7 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                     }
                 }
                 if (position == 0 || length.HasValue && position != length)
-                    throw new IOException("媒体传输不完整。");
+                    throw new HttpRequestException(HttpRequestError.ResponseEnded, "媒体传输不完整。");
                 file.Flush(true);
             }
             // 完整流已关闭，再计算本地摘要。后续重试合并时可复用此片段，无需重新下载。

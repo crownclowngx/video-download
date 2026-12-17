@@ -413,7 +413,7 @@ public partial class MainWindow : Window
     /// 一次只允许一个前台解析或预检操作。用户关闭等待框时传递取消信号，
     /// 后台队列不受影响。退出时只清理本操作拥有的弹层。
     /// </summary>
-    private async Task Run(string label, Func<CancellationToken, Task> operation)
+    private async Task Run(string label, Func<CancellationToken, Task> operation, TextBlock? details = null)
     {
         if (busy != null)
             return;
@@ -425,6 +425,7 @@ public partial class MainWindow : Window
             V(
                 12,
                 new ProgressBar { IsIndeterminate = true, Height = 4 },
+                details ?? new TextBlock { IsVisible = false },
                 T("可按 Esc 取消", 13, "SecondaryText")
             ),
             null,
