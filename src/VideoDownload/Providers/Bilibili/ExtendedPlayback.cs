@@ -82,23 +82,25 @@ public sealed partial class BiliSite
         return candidates.DistinctBy(t => t.Id).ToList();
     }
 
-    private static Track SelectMusic(List<Track> tracks, Options options) => tracks
+    private static Track SelectMusic(List<Track> tracks, MediaOptions options) => tracks
         .Where(t => (options.Audio.Length == 0 || t.Codec == options.Audio)
             && (options.AudioBitrate <= 0 || t.Bitrate == options.AudioBitrate)
             && (options.AudioTrack.Length == 0 || t.Id == options.AudioTrack))
         .OrderByDescending(t => t.Codec == "FLAC").ThenByDescending(t => t.Bitrate).FirstOrDefault()
         ?? throw new InvalidOperationException("所选音质或音轨当前不可用。");
 
-    private async Task<Availability> InspectMusic(Part part, Options options, CancellationToken ct)
+    private async Task<Availability> InspectMusic(Part part, MediaOptions options, CancellationToken ct)
     {
         var tracks = await MusicTracks(part, ct);
         var chosen = SelectMusic(tracks, options);
         return new(Bytes: chosen.Size > 0 ? chosen.Size : null,
-            Audio: tracks.Select(t => t.Codec).Distinct().ToArray(),
             Extension: Playback.AudioExtension(chosen.Codec),
-            AudioBitrates: tracks.Select(t => t.Bitrate).Where(n => n > 0).Distinct().ToArray(),
-            AudioTracks: tracks.Select(t => new MediaTrackChoice(t.Id, t.Bitrate > 0
-                ? $"{t.Codec} · {t.Bitrate / 1000} kb/s" : t.Codec)).ToArray());
+            TemporaryBytes: Math.Max(0, chosen.Size),
+            Media: new(
+                Audio: tracks.Select(t => t.Codec).Distinct().ToArray(),
+                AudioBitrates: tracks.Select(t => t.Bitrate).Where(n => n > 0).Distinct().ToArray(),
+                AudioTracks: tracks.Select(t => new MediaTrackChoice(t.Id, t.Bitrate > 0
+                    ? $"{t.Codec} · {t.Bitrate / 1000} kb/s" : t.Codec)).ToArray()));
     }
 
     private async Task DownloadMusic(Part part, Output output, string work, MediaSession session, bool restart,
@@ -106,7 +108,7 @@ public sealed partial class BiliSite
     {
         for (var attempt = 0; ; attempt++)
         {
-            var track = SelectMusic(await MusicTracks(part, ct), output.Options);
+            var track = SelectMusic(await MusicTracks(part, ct), output.Options.Media!);
             if (Path.GetExtension(output.Path) != "." + Playback.AudioExtension(track.Codec))
                 throw new InvalidOperationException("可用音轨的输出后缀已变化，请重新确认保存清单。");
             try
@@ -135,18 +137,18 @@ public sealed partial class BiliSite
                 progress.Report(new("正在下载媒体", count, total, mode, speed));
             }, ct);
         void Verify() => progress.Report(new("正在校验成品", done, done, Recovery.Step));
-        if (output.Options.Mode is MediaMode.Audio or MediaMode.VideoAndAudio)
+        if (output.Options.Media!.Mode is MediaMode.Audio or MediaMode.VideoAndAudio)
         {
             try
             {
                 Verify();
-                await session.Validate(path, output.Path, output.Options, part.Seconds, expected, ct);
+                await session.Validate(path, output.Path, output.Options.Media!, part.Seconds, expected, ct);
                 File.Copy(path, output.Path, true);
                 return;
             }
             catch (InvalidDataException) { }
         }
         progress.Report(new("正在封装媒体", done, done, Recovery.Step));
-        await session.Mux([path], false, output.Path, output.Options, part.Seconds, ct, expected, verifying: Verify);
+        await session.Mux([path], false, output.Path, output.Options.Media!, part.Seconds, ct, expected, verifying: Verify);
     }
 }

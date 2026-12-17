@@ -48,7 +48,9 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 按[通用下载契约](protocol-evolution.md)声明类型标识、可选分页和输出规格。每个文件显式声明类型标识，固定格式文件提供扩展名即可省略输出选项。不同类型可按组设置，单个文件可以覆盖。来源声明可选格式和成品后缀，选择器统一生成预览。预检返回的后缀改变时，返回选择页重新确认。公共层不推断编码与后缀的对应关系。
 
-节点可用 `LoadOnlyOnDemand` 明确标记只能由用户展开或直接选中的延迟子目录。该标记用于逐步探索的分支，避免继承勾选和「展开全部」请求整张图。已加载的内容仍参与普通选择和提交。媒体成品按扩展名核验实际容器与轨道，纯音频可校验 MP3。
+节点可用 `LoadOnlyOnDemand` 明确标记只能由用户展开或直接选中的延迟子目录。该标记用于逐步探索的分支，避免继承勾选和「展开全部」请求整张图。已加载的内容仍参与普通选择和提交。[NodePages](../src/VideoDownload/Core/NodePages.cs) 管理游标、并发请求和身份失效。手动展开使用 `Selection.CanExpand`，补全、清单、提交按钮和预检统一使用 `Selection.NeedsResolution` 的判定。身份相关的延迟目录须显式设置 `RefreshOnIdentityChange`，与类型过滤独立。
+
+文件格式使用 `Options.Format`。媒体能力集中在 [MediaProfile](../src/VideoDownload/Core/MediaProfile.cs)，分别由 `OutputProfile.Media` 声明静态能力、`Availability.Media` 返回当前候选、`Options.Media` 保存有效选择。站点声明成品编码与额外暂存空间。共享工具核验容器与轨道，按 `MediaExpectation` 核对编码。预检只汇总可提交文件的成品和额外暂存字节，直接保存的文件无需预留双份。
 
 ### 登录与权限
 

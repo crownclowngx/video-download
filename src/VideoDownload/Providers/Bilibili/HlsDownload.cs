@@ -18,7 +18,7 @@ public sealed partial class BiliSite
         return HlsPlaylist.Parse(finalUri, Decode(bytes));
     }
 
-    private async Task<HlsSelection> SelectHls(Uri uri, Options options, CancellationToken ct)
+    private async Task<HlsSelection> SelectHls(Uri uri, MediaOptions options, CancellationToken ct)
     {
         var list = await ReadHls(uri, ct);
         if (list.Media is { } single)
@@ -97,27 +97,28 @@ public sealed partial class BiliSite
             throw new InvalidOperationException("HLS 播放列表时长与来源不符，请重新核对该媒体。");
     }
 
-    private async Task<Availability> InspectHls(Uri uri, Part p, Options options, CancellationToken ct)
+    private async Task<Availability> InspectHls(Uri uri, Part p, MediaOptions options, CancellationToken ct)
     {
         var picked = await SelectHls(uri, options, ct);
         ValidateHlsDuration(picked, p);
         var bytes = picked.Variant?.Rate is > 0 and var rate && picked.Seconds > 0
             && rate < long.MaxValue / picked.Seconds ? (long?)(rate * picked.Seconds / 8) : null;
         return new(Access.Allowed, p.Source == BiliSource.CoursePreview ? "仅保存当前授权的试看内容。" : "", bytes,
-            picked.Variants.Select(v => Math.Min(v.Width, v.Height)).Where(h => h > 0).Distinct().ToArray(),
-            picked.Variants.Select(VideoCodec).Where(c => c.Length > 0).Distinct().ToArray(),
-            picked.Variants.Select(AudioCodec).Where(c => c.Length > 0).Distinct().ToArray(),
-            picked.Variants.Select(v => v.Range).Distinct().ToArray(),
             options.Mode == MediaMode.Audio ? Playback.AudioExtension(AudioCodec(picked.Variant)) : options.Container.ToLowerInvariant(),
-            picked.Variants.Select(v => v.Frames).Where(f => f > 0).Distinct().ToArray(),
-            AudioTracks: picked.Audios.Select(a => new MediaTrackChoice(a.Id, a.Name)).DistinctBy(a => a.Id).ToArray(),
-            Estimated: bytes.HasValue);
+            Estimated: bytes.HasValue, TemporaryBytes: bytes ?? 0,
+            Media: new(
+                picked.Variants.Select(v => Math.Min(v.Width, v.Height)).Where(h => h > 0).Distinct().ToArray(),
+                picked.Variants.Select(VideoCodec).Where(c => c.Length > 0).Distinct().ToArray(),
+                picked.Variants.Select(AudioCodec).Where(c => c.Length > 0).Distinct().ToArray(),
+                picked.Variants.Select(v => v.Range).Distinct().ToArray(),
+                picked.Variants.Select(v => v.Frames).Where(f => f > 0).Distinct().ToArray(),
+                AudioTracks: picked.Audios.Select(a => new MediaTrackChoice(a.Id, a.Name)).DistinctBy(a => a.Id).ToArray()));
     }
 
     private async Task DownloadHls(Uri uri, Part p, Output output, string work, MediaSession session,
         bool restart, IReadOnlyList<MediaChapter> chapters, IProgress<Transfer> progress, CancellationToken ct)
     {
-        var options = output.Options;
+        var options = output.Options.Media!;
         var picked = await SelectHls(uri, options, ct);
         ValidateHlsDuration(picked, p);
         if (options.Mode == MediaMode.Audio && Path.GetExtension(output.Path) != "." + Playback.AudioExtension(AudioCodec(picked.Variant)))
@@ -129,8 +130,12 @@ public sealed partial class BiliSite
         if (picked.Second != null)
             inputs.Add(await LocalList("hls1", picked.Second));
         progress.Report(new("正在合并媒体", done, done, Recovery.Step));
-        var expected = new MediaExpectation(picked.Variant == null ? "" : ProbeCodec(VideoCodec(picked.Variant)),
-            options.Mode == MediaMode.Video ? "" : ProbeCodec(AudioCodec(picked.Variant)),
+        var audioCodec = ProbeCodec(AudioCodec(picked.Variant));
+        if (audioCodec == "" && (options.Mode == MediaMode.Audio || options.Audio == "AAC"))
+            audioCodec = "aac";
+        var expected = new MediaExpectation(
+            options.Mode == MediaMode.Audio || picked.Variant == null ? "" : ProbeCodec(VideoCodec(picked.Variant)),
+            options.Mode == MediaMode.Video ? "" : audioCodec,
             picked.Variant?.Width ?? 0, picked.Variant?.Height ?? 0, options.FrameRate, chapters.Count);
         await session.Mux(inputs.ToArray(), false, output.Path, options, picked.Seconds, ct, expected, chapters,
             () => progress.Report(new("正在校验成品", done, done, Recovery.Step)));

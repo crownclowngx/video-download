@@ -179,7 +179,7 @@ public sealed class MediaSession(string directory)
         string[] inputs,
         bool segmented,
         string output,
-        Options options,
+        MediaOptions options,
         long seconds,
         CancellationToken ct,
         MediaExpectation? expected = null,
@@ -233,7 +233,7 @@ public sealed class MediaSession(string directory)
     /// target 提供用户确认的扩展名和预期容器。校验失败抛出 InvalidDataException，
     /// 让调用方保留原始输入供重新封装或继续排障。
     /// </summary>
-    public async Task Validate(string input, string target, Options options, long seconds,
+    public async Task Validate(string input, string target, MediaOptions options, long seconds,
         MediaExpectation expected, CancellationToken ct)
     {
         var json = await Run(
@@ -281,7 +281,7 @@ public sealed class MediaSession(string directory)
             throw new InvalidDataException("成品大小、容器或轨道数量与预期不符，已保留源文件。");
         var videoCodec = video.Length == 0 ? "" : Field(video[0], "codec_name");
         var audioCodec = audio.Length == 0 ? "" : Field(audio[0], "codec_name");
-        var requiredAudio = ext switch { ".m4a" => "aac", ".eac3" => "eac3", ".flac" => "flac", ".mp3" => "mp3", _ => expected.AudioCodec };
+        var requiredAudio = expected.AudioCodec;
         if (expected.VideoCodec.Length > 0 && expected.VideoCodec != videoCodec
             || requiredAudio.Length > 0 && requiredAudio != audioCodec)
             throw new InvalidDataException("成品编码与所选规格不符，已保留源文件。");

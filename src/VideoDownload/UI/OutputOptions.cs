@@ -30,10 +30,10 @@ public partial class MainWindow
         if (nodes.Length == 1 && s.HasOverride(first))
             target = first;
         var sample = target ?? nodes.FirstOrDefault(n => !s.HasOverride(n)) ?? first;
-        var o = target != null ? s.For(target) : s.Batch(file);
+        var intent = target != null ? s.For(target) : s.Batch(file);
         samples.TryGetValue(key, out var cached);
-        var info = target == null || cached.Node == sample.Id ? cached.Info : null;
-        var current = cached.Node == sample.Id && cached.Options == profile.Effective(o);
+        var info = cached.Node == sample.Id ? cached.Info : null;
+        var current = cached.Node == sample.Id && cached.Options == profile.Effective(intent);
         void Inspect(Options value) =>
             _ = Run("正在核对可用选项…", ct => InspectSample(s, sample, profile.Effective(value), ct));
         void Change(Options value)
@@ -45,6 +45,7 @@ public partial class MainWindow
             message = "";
             Inspect(value);
         }
+        void ChangeMedia(MediaOptions media) => Change(new(Media: media));
         void Row(string label, Control value) => rows.Add(Col("*,Auto", T(label), value));
         ComboBox Formats(OutputChoice[] choices, string value, Action<string> apply) =>
             Pick(choices.Select(f => f.Id), value,
@@ -57,8 +58,8 @@ public partial class MainWindow
 
         if (profile.Formats is { Length: > 0 } formats)
             rows.Add(Col("*,Auto", title,
-                Formats(formats, o.Format, id => Change(o with { Format = id }))));
-        else if (profile.Modes is { Length: > 0 } modes)
+                Formats(formats, intent.Format, id => Change(intent with { Format = id }))));
+        else if (profile.Media is { Modes: { Length: > 0 } modes } media && intent.Media is { } currentMedia)
         {
             static string Name(MediaMode m) => m switch
             {
@@ -66,22 +67,9 @@ public partial class MainWindow
                 MediaMode.Video => "仅视频",
                 _ => "视频 + 音频",
             };
-            rows.Add(Col("*,Auto", title, modes.Length == 1 && modes.Contains(o.Mode)
-                ? T(Name(o.Mode), 13, "SecondaryText")
-                : Pick(modes, o.Mode, Name, mode => Change(o with
-                {
-                    Mode = mode,
-                    Container = o.Container == "" ? profile.Defaults.Container : o.Container,
-                    Codec = mode == MediaMode.Audio ? "" : o.Codec,
-                    Range = mode == MediaMode.Audio ? "" : o.Range,
-                    FrameRate = mode == MediaMode.Audio ? 0 : o.FrameRate,
-                    Audio = mode == MediaMode.Video ? ""
-                        : mode == MediaMode.Audio && o.Audio == "" ? profile.AudioFiles?.FirstOrDefault()?.Id ?? ""
-                        : o.Audio,
-                    AudioTrack = mode == MediaMode.Video ? "" : o.AudioTrack,
-                    AudioBitrate = mode == MediaMode.Video ? 0 : o.AudioBitrate,
-                    EmbedChapters = mode != MediaMode.Audio && o.EmbedChapters,
-                }))));
+            rows.Add(Col("*,Auto", title, modes.Length == 1 && modes.Contains(currentMedia.Mode)
+                ? T(Name(currentMedia.Mode), 13, "SecondaryText")
+                : Pick(modes, currentMedia.Mode, Name, mode => ChangeMedia(media.ChangeMode(currentMedia, mode)))));
         }
         if (nodes.Length > 1)
         {
@@ -100,7 +88,7 @@ public partial class MainWindow
                         var value = next == null ? profile.Effective(s.Batch(file)) : s.For(next);
                         _ = Run("正在核对可用选项…", ct => InspectSample(s, probe, value, ct));
                     }));
-            if (profile.Modes != null && target == null)
+            if (profile.Media != null && target == null)
             {
                 var counts = nodes.Select(n => checkedOptions.GetValueOrDefault((n.Id, s.For(n)))).ToArray();
                 var supports = counts.Count(v => v?.Access is Access.Allowed or Access.Suggested);
@@ -123,14 +111,15 @@ public partial class MainWindow
                 Inspect(s.Batch(file));
             }, "", "accent"));
 
-        if (profile.Modes != null)
+        if (profile.Media is { } capabilities && intent.Media is { } o)
         {
+            var choices = info?.Media;
             if (o.Mode != MediaMode.Audio)
             {
-                var heights = (info?.Heights ?? []).Where(h => h > 0).Distinct().OrderDescending();
+                var heights = (choices?.Heights ?? []).Where(h => h > 0).Distinct().OrderDescending();
                 if (heights.Any() || o.MaxHeight > 0)
                     Row("视频清晰度", Pick(heights.Prepend(0), o.MaxHeight,
-                        h => h == 0 ? "最佳可用" : $"最高 {h}p", h => Change(o with { MaxHeight = h })));
+                        h => h == 0 ? "最佳可用" : $"最高 {h}p", h => ChangeMedia(o with { MaxHeight = h })));
             }
             var expanded = advanced.Contains(key);
             rows.Add(B("更多媒体选项", () =>
@@ -143,49 +132,50 @@ public partial class MainWindow
             {
                 if (o.Mode != MediaMode.Audio)
                 {
-                    if (profile.Containers is { Length: > 0 } containers)
-                        Row("输出容器", Formats(containers, o.Container, v => Change(o with { Container = v })));
-                    Spec("视频编码", info?.Codecs, o.Codec, v => Change(o with { Codec = v }));
-                    Spec("动态范围", info?.Ranges, o.Range, v => Change(o with { Range = v }));
-                    if (info?.FrameRates is { Length: > 0 } || o.FrameRate > 0)
-                        Row("帧率", Pick((info?.FrameRates ?? []).Prepend(0), o.FrameRate,
-                            v => v == 0 ? "自动" : $"{v:0.###} fps", v => Change(o with { FrameRate = v })));
-                    if (profile.Chapters)
-                        rows.Add(Check("写入章节", o.EmbedChapters, value => Change(o with { EmbedChapters = value })));
+                    if (capabilities.Containers is { Length: > 0 } containers)
+                        Row("输出容器", Formats(containers, o.Container, v => ChangeMedia(o with { Container = v })));
+                    Spec("视频编码", choices?.Codecs, o.Codec, v => ChangeMedia(o with { Codec = v }));
+                    Spec("动态范围", choices?.Ranges, o.Range, v => ChangeMedia(o with { Range = v }));
+                    if (choices?.FrameRates is { Length: > 0 } || o.FrameRate > 0)
+                        Row("帧率", Pick((choices?.FrameRates ?? []).Prepend(0), o.FrameRate,
+                            v => v == 0 ? "自动" : $"{v:0.###} fps", v => ChangeMedia(o with { FrameRate = v })));
+                    if (capabilities.Chapters)
+                        rows.Add(Check("写入章节", o.EmbedChapters, value => ChangeMedia(o with { EmbedChapters = value })));
                 }
                 if (o.Mode != MediaMode.Video)
                 {
-                    if (o.Mode == MediaMode.Audio && profile.AudioFiles is { } audio)
+                    if (o.Mode == MediaMode.Audio && capabilities.AudioFiles is { } audio)
                     {
-                        var available = audio.Where(f => f.Id == "" || info?.Audio == null
-                            || info.Audio.Contains(f.Id)).ToArray();
-                        Row("音频编码", Formats(available, o.Audio, v => Change(o with { Audio = v })));
+                        var available = audio.Where(f => f.Id == "" || choices?.Audio == null
+                            || choices.Audio.Contains(f.Id)).ToArray();
+                        Row("音频编码", Formats(available, o.Audio, v => ChangeMedia(o with { Audio = v })));
                     }
                     else
-                        Spec("音频编码", info?.Audio, o.Audio, v => Change(o with { Audio = v }));
-                    if (info?.AudioBitrates is { Length: > 0 } || o.AudioBitrate > 0)
-                        Row("音频码率", Pick((info?.AudioBitrates ?? []).Prepend(0), o.AudioBitrate,
+                        Spec("音频编码", choices?.Audio, o.Audio, v => ChangeMedia(o with { Audio = v }));
+                    if (choices?.AudioBitrates is { Length: > 0 } || o.AudioBitrate > 0)
+                        Row("音频码率", Pick((choices?.AudioBitrates ?? []).Prepend(0), o.AudioBitrate,
                             v => v == 0 ? "自动" : $"{v / 1000m:0.#} kb/s",
-                            v => Change(o with { AudioBitrate = v })));
-                    if (info?.AudioTracks is { Length: > 1 } || o.AudioTrack != "")
+                            v => ChangeMedia(o with { AudioBitrate = v })));
+                    if (choices?.AudioTracks is { Length: > 1 } || o.AudioTrack != "")
                     {
-                        var tracks = info?.AudioTracks ?? [];
+                        var tracks = choices?.AudioTracks ?? [];
                         Row("音轨", Pick(tracks.Select(t => t.Id).Prepend(""), o.AudioTrack,
                             v => v == "" ? "自动" : tracks.FirstOrDefault(t => t.Id == v)?.Label ?? v,
-                            v => Change(o with { AudioTrack = v })));
+                            v => ChangeMedia(o with { AudioTrack = v })));
                     }
                 }
             }
         }
         if (!current || info?.Access == Access.Unknown)
-            rows.Add(B("核对可用选项", () => Inspect(o), "", "accent"));
+            rows.Add(B("核对可用选项", () => Inspect(intent), "", "accent"));
         if (!current || info == null)
             return;
         if (info.Bytes is long bytes)
             rows.Add(T((info.Estimated ? "样本约 " : "样本 ") + Bytes(bytes), 12, "SecondaryText"));
-        if (info.Access is Access.Required or Access.Suggested && sites.Accounts.ContainsKey(file.Site))
+        if (info.Access is Access.Required or Access.Suggested && info.LoginSite is { } loginSite
+            && sites.Accounts.ContainsKey(loginSite))
             rows.Add(Col("*,Auto", Wrap(info.Message, "SecondaryText", 12),
-                B("登录", () => _ = Login(file.Site), "", "accent")));
+                B("登录", () => _ = Login(loginSite), "", "accent")));
         else if (info.Access is Access.Unknown or Access.Denied or Access.Required)
             rows.Add(Wrap(info.Message, "Error"));
     }

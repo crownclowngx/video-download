@@ -1,3 +1,5 @@
+using System.Runtime.ExceptionServices;
+
 namespace VideoDownload.Core;
 
 /// <summary>
@@ -44,6 +46,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         ];
         foreach (var candidate in candidates.OfType<Options>())
         {
+            if ((profile.Media != null) != (candidate.Media != null))
+                continue;
             var effective = profile.Effective(candidate);
             if (profile.Supports(effective))
                 return grouped[group] = effective;
@@ -163,24 +167,67 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     /// <summary>
     /// 只有明确标记为可选类型的加载器才能按类型跳过，普通目录始终需要展开核对。
     /// </summary>
-    public bool NeedsLoad(Node n) =>
+    public bool CanExpand(Node n) =>
         n.HasMore && (n.OptionalTypes.Length == 0 || n.OptionalTypes.Any(hint => Enabled(hint.Key, hint.Enabled)));
 
-    /// <summary>
-    /// 每批结果可能增加新的待展开分支，持续检查到已选范围完整。
-    /// 任何无法解析的分支都会阻止本次核对完成，避免悄悄提交残缺的清单。
-    /// </summary>
+    // 可展开不代表阻止提交。未探索的按需分支只响应显式选择。
+    // 失效加载器还要覆盖单独勾选的文件，不能只看父目录是否选中。
+    public bool NeedsResolution(Node node, Dictionary<string, bool> flags)
+    {
+        if (!CanExpand(node))
+            return false;
+        if (flags[node.Id] && (!node.LoadOnlyOnDemand || branches.GetValueOrDefault(node.Id)))
+            return true;
+        return node.RefreshPending && node.LoadedNodes.Any(child => Picked(child, flags));
+    }
+
+    internal IEnumerable<Node> PendingResolution()
+    {
+        var flags = Effective();
+        return Nodes.Where(node => NeedsResolution(node, flags));
+    }
+
+    public bool HasPendingResolution() => PendingResolution().Any();
+
+    public bool HasFailedRefresh() => PendingResolution().Any(n => n.RefreshPending && n.State == LoadState.Failed);
+
+    public async Task RefreshIdentity(string site, CancellationToken token)
+    {
+        // 先标记所有相关目录，再发请求。即使中途取消，其余旧内容也不能直接提交。
+        var affected = Nodes.Where(n => n.RefreshOnIdentityChange
+            && (n.LoaderSite ?? n.File?.Site ?? Catalog.Site) == site).ToArray();
+        foreach (var node in affected)
+            node.InvalidateFiles();
+
+        var flags = Effective();
+        var replaced = new HashSet<Node>();
+        ExceptionDispatchInfo? failure = null;
+        foreach (var node in affected)
+        {
+            token.ThrowIfCancellationRequested();
+            if (replaced.Contains(node) || !node.RefreshPending || !NeedsResolution(node, flags))
+                continue;
+            // 父加载器的旧子树即将被替换，不再向其中的嵌套加载器发请求。
+            replaced.UnionWith(node.LoadedNodes);
+            try
+            {
+                while (node.RefreshPending)
+                    await node.Expand(token);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                // 保留失败供用户重试，同时刷新其余互相独立的目录。
+                failure ??= ExceptionDispatchInfo.Capture(e);
+            }
+        }
+        failure?.Throw();
+    }
+
+    /// <summary>每批结果可能增加新的待展开分支，持续检查到已选范围完整。</summary>
     public async Task ResolveSelected(CancellationToken token)
     {
-        while (true)
-        {
-            var flags = Effective();
-            var next = Nodes.FirstOrDefault(n => NeedsLoad(n) && flags[n.Id]
-                && (!n.LoadOnlyOnDemand || branches.GetValueOrDefault(n.Id)));
-            if (next == null)
-                return;
+        while (PendingResolution().FirstOrDefault() is { } next)
             await next.Expand(token);
-        }
     }
 
     /// <summary>

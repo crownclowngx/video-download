@@ -212,7 +212,7 @@ internal record Playback(
     /// 给出当前模式和容器能使用的音频候选。MP4 路径允许 AAC 与 E-AC-3，
     /// FLAC 可封装到 MKV，也可以作为独立音频保存。
     /// </summary>
-    public IEnumerable<Track> AvailableAudio(Options options) =>
+    public IEnumerable<Track> AvailableAudio(MediaOptions options) =>
         Audio.Where(t => t.Urls.Length > 0
             && t.Codec is "AAC" or "FLAC" or "E-AC-3"
             && (options.Mode == MediaMode.Audio || options.Container == "MKV" || t.Codec != "FLAC"));
@@ -235,7 +235,7 @@ internal record Playback(
     /// 合并音视频时自动音频优先 AAC，独立音频按可用码率排序。显式参数生效后无匹配项时，
     /// 抛出可展示的错误，由选择器允许调整或跳过。分段模式返回从首段开始的完整有序清单。
     /// </summary>
-    public List<Track> Select(Options o)
+    public List<Track> Select(MediaOptions o)
     {
         if (Segments.Count > 0)
         {

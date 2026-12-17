@@ -3,9 +3,9 @@ namespace VideoDownload.Providers.Bilibili;
 public sealed partial class BiliCatalog
 {
     internal static readonly OutputProfile MusicProfile = new("music",
-        Modes: [MediaMode.Audio],
-        AudioFiles: [new("", "自动", "m4a"), new("AAC", "AAC", "m4a"), new("MP3", "MP3", "mp3"),
-            new("FLAC", "FLAC", "flac")]);
+        Media: new(Modes: [MediaMode.Audio],
+            AudioFiles: [new("", "自动", "m4a"), new("AAC", "AAC", "m4a"), new("MP3", "MP3", "mp3"),
+                new("FLAC", "FLAC", "flac")]));
 
     internal static Uri MusicPage(long id, bool menu = false) =>
         new("https://www.bilibili.com/audio/" + (menu ? "am" : "au") + id);
@@ -117,6 +117,7 @@ public sealed partial class BiliCatalog
             Number = number,
             Note = removed ? "曲目已下架" : data.Flag("is_locked") ? "当前曲目可能需要授权" : null,
             LoaderSite = "bili",
+            RefreshOnIdentityChange = true,
             OptionalTypes = [new(new("bili", "lyrics"), "歌词", false)],
         };
         if (removed)

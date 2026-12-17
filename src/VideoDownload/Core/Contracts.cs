@@ -77,7 +77,11 @@ public sealed class Node(string id, string title)
     public string? Note { get; set; }
     public Resource? File { get; init; }
     public List<Node> Children { get; } = [];
-    public PageLoader? LoadPage { get; set; }
+    public PageLoader? LoadPage
+    {
+        get => pages?.Next;
+        set => (pages ??= new NodePages(this)).Next = value;
+    }
     /// <summary>仅手动展开或直接选中时加载，例如分支的下一步选项。</summary>
     public bool LoadOnlyOnDemand { get; init; }
     /// <summary>
@@ -86,130 +90,21 @@ public sealed class Node(string id, string title)
     /// </summary>
     public TypeHint[] OptionalTypes { get; init; } = [];
     public string? LoaderSite { get; init; }
-    // 身份切换后的刷新失败时也保留待核对状态，避免提交旧身份的附件。
-    public bool HasMore => refreshPending || LoadPage != null;
-    public LoadState State => loading ? LoadState.Loading : failed ? LoadState.Failed
-        : !HasMore ? LoadState.Complete : pages > 0 ? LoadState.Partial : LoadState.Unloaded;
-    private bool loading, failed, refreshPending;
-    private Task? pending;
-    private int pages;
-    private PageLoader? firstPage;
-    private readonly List<Node> fetched = [];
-
+    /// <summary>身份变化后重新发现该加载器已返回的内容，与文件类型和分页方式无关。</summary>
+    public bool RefreshOnIdentityChange { get; init; }
+    private NodePages? pages;
+    public bool HasMore => pages?.HasMore == true;
+    public LoadState State => pages?.State ?? LoadState.Complete;
+    internal bool RefreshPending => pages?.RefreshPending == true;
+    internal IEnumerable<Node> LoadedNodes => pages?.LoadedNodes ?? [];
     public IEnumerable<Node> Walk() => Children.SelectMany(n => n.Walk()).Prepend(this);
 
-    /// <summary>每次只提交完整的一页。保留失败前的游标，允许原地重试。</summary>
-    public Task Expand(CancellationToken token)
-    {
-        if (pending is { IsCompleted: false })
-            return pending.WaitAsync(token);
-        pending = ReadPage(refreshPending, token);
-        return pending;
-    }
-
-    /// <summary>标记旧身份查到的附件。关闭的类型可以等到重新启用后再查询。</summary>
-    public void InvalidateFiles()
-    {
-        if (firstPage != null)
-            refreshPending = true;
-    }
-
-    /// <summary>更换身份时原子替换已加载的附件，正文和未加载分支不变。</summary>
-    public async Task RefreshFiles(CancellationToken token)
-    {
-        if (OptionalTypes.Length == 0)
-            return;
-        if (pending is { IsCompleted: false })
-            await pending.WaitAsync(token);
-        if (firstPage != null)
-        {
-            refreshPending = true;
-            pending = ReadPage(true, token);
-            await pending;
-        }
-    }
-
-    private async Task ReadPage(bool refresh, CancellationToken token)
-    {
-        var loader = refresh ? firstPage : LoadPage;
-        if (loading || loader == null)
-            return;
-        loading = true;
-        try
-        {
-            // 刷新到原来的页数。任意一页失败都不替换已展示的文件。
-            var incoming = new List<Node>();
-            var count = 0;
-            var next = loader;
-            do
-            {
-                token.ThrowIfCancellationRequested();
-                var page = await next(token);
-                token.ThrowIfCancellationRequested();
-                incoming.AddRange(page.Items);
-                next = page.Next;
-                count++;
-            } while (refresh && next != null && count < pages);
-            var retained = refresh ? Children.Except(fetched) : Children;
-            var ids = retained.Select(n => n.Id).ToHashSet();
-            if (incoming.Any(n => !ids.Add(n.Id)))
-                throw new InvalidDataException("目录中存在重复节点，请重新解析。");
-            if (refresh)
-            {
-                Children.RemoveAll(fetched.Contains);
-                fetched.Clear();
-                pages = 0;
-            }
-            if (OptionalTypes.Length > 0)
-            {
-                firstPage ??= loader;
-                fetched.AddRange(incoming);
-            }
-            Children.AddRange(incoming);
-            pages += count;
-            LoadPage = next;
-            refreshPending = false;
-            failed = false;
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (LoginRequired e) when (e.Site == null)
-        {
-            failed = true;
-            throw new LoginRequired(e.Message, LoaderSite ?? File?.Site);
-        }
-        catch
-        {
-            failed = true;
-            throw;
-        }
-        finally { loading = false; }
-    }
+    public Task Expand(CancellationToken token) => pages?.Expand(token) ?? Task.CompletedTask;
+    public void InvalidateFiles() => pages?.InvalidateFiles();
 }
 
-public enum MediaMode
-{
-    VideoAndAudio,
-    Video,
-    Audio,
-}
-
-/// <summary>
-/// 提交时冻结的输出意图。MaxHeight 为零表示最佳可用，非零是上限。
-/// 编码、音频和动态范围的空值表示自动匹配，具体可用组合由处理方复查。
-/// </summary>
-public record Options(
-    MediaMode Mode = MediaMode.VideoAndAudio,
-    int MaxHeight = 0,
-    string Codec = "",
-    string Container = "",
-    string Audio = "",
-    string Range = "",
-    string Format = "",
-    decimal FrameRate = 0,
-    long AudioBitrate = 0,
-    string AudioTrack = "",
-    bool EmbedChapters = false
-);
+/// <summary>只持久化影响成品的选项。固定文件不携带媒体配置。</summary>
+public record Options(string Format = "", MediaOptions? Media = null);
 
 /// <summary>
 /// 描述一次操作的可用性，和账号是否已登录分别判断。Suggested 可直接提交，Required 才阻塞。
@@ -224,25 +119,18 @@ public enum Access
 }
 
 /// <summary>
-/// 当前资源的可选规格和预估字节数。Bytes 可能未知，仅用于预检，不用于断点校验。
+/// 当前资源的可选规格和预估字节数。Bytes 是成品估算，TemporaryBytes 是同时存在的额外暂存开销。
 /// </summary>
 public record Availability(
     Access Access = Access.Allowed,
     string Message = "",
     long? Bytes = null,
-    int[]? Heights = null,
-    string[]? Codecs = null,
-    string[]? Audio = null,
-    string[]? Ranges = null,
     string? Extension = null,
-    decimal[]? FrameRates = null,
-    long[]? AudioBitrates = null,
-    MediaTrackChoice[]? AudioTracks = null,
-    bool Estimated = false
+    bool Estimated = false,
+    string? LoginSite = null,
+    long TemporaryBytes = 0,
+    MediaAvailability? Media = null
 );
-
-/// <summary>可显式选择的音轨。Id 用于再次定位，Label 只用于描述语言、编码或码率。</summary>
-public record MediaTrackChoice(string Id, string Label);
 
 /// <summary>用于选择页预览的内存内容。适配器按文件返回文字或图片字节。</summary>
 public record FilePreview(string? Text = null, byte[]? Image = null);
@@ -326,6 +214,28 @@ public sealed class Sites(IEnumerable<ISite> sites, IEnumerable<IAuthProvider> a
 {
     public readonly Dictionary<string, ISite> All = sites.ToDictionary(s => s.Id);
     public readonly Dictionary<string, IAuthProvider> Accounts = accounts.ToDictionary(a => a.Site);
+
+    /// <summary>样本、逐项核对和预检共用同一身份来源和失败分类。</summary>
+    public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
+    {
+        Availability info;
+        try
+        {
+            info = await All[file.Site].Inspect(file, options, token);
+        }
+        catch (LoginRequired e)
+        {
+            info = new(Access.Required, e.Message, LoginSite: e.Site);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            info = new(Access.Unknown, LocalData.Reason(e));
+        }
+        token.ThrowIfCancellationRequested();
+        return info.Access is Access.Required or Access.Suggested
+            ? info with { LoginSite = info.LoginSite ?? file.Site }
+            : info;
+    }
 
     public ISite Match(string input) =>
         All.Values.FirstOrDefault(s => s.Matches(input))

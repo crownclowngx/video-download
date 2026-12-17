@@ -109,20 +109,21 @@ Check(categorized.Root.Children.Select(n => n.Title).SequenceEqual(["正片", "�
     && new Selection(categorized).Plan(dir).Single().Node.Title == "特别篇"
     && categorized.Root.Children[2].Walk().All(n => n.File == null), "剧集分类、特别篇定位与未发布");
 var media = selected.Plan(dir)[0].Output.File;
-Check((await site.Inspect(media, new(), default)).Bytes == 12, "多段媒体");
+Check((await site.Inspect(media, new(), default)) is { Bytes: 12, TemporaryBytes: 12 },
+    "多段媒体由策略声明合并暂存空间");
 var firstMedia = selected.Plan(dir)[0].Node;
-selected.SetBatch(media, new(Container: "MKV"));
-selected.Override(firstMedia, new(Mode: MediaMode.Audio, Audio: "FLAC", MaxHeight: 720));
+selected.SetBatch(media, new(Media: new(Container: "MKV")));
+selected.Override(firstMedia, new(Media: new(Mode: MediaMode.Audio, Audio: "FLAC", MaxHeight: 720)));
 var biliPlan = selected.Plan(dir);
-Check(biliPlan[0].Output.Path.EndsWith(".flac") && biliPlan[0].Output.Options.MaxHeight == 0
+Check(biliPlan[0].Output.Path.EndsWith(".flac") && biliPlan[0].Output.Options.Media!.MaxHeight == 0
     && biliPlan.Skip(1).All(p => p.Output.Path.EndsWith(".mkv")), "B 站批量 MKV 与单文件 FLAC");
 selected.Override(firstMedia, null);
 foreach (var (codec, ext) in new[] { ("", "m4a"), ("AAC", "m4a"), ("E-AC-3", "eac3") })
 {
-    selected.SetBatch(media, new(MediaMode.Audio, Audio: codec));
+    selected.SetBatch(media, new(Media: new(MediaMode.Audio, Audio: codec)));
     Check(selected.Plan(dir).All(p => p.Output.Path.EndsWith("." + ext)), "B 站音频后缀 " + ext);
 }
-Check((await site.Inspect(media, new(Container: "unknown"), default)).Access == Access.Denied,
+Check((await site.Inspect(media, new(Media: new(Container: "unknown")), default)).Access == Access.Denied,
     "拒绝不支持的容器");
 handler.Preview = true;
 Check((await site.Inspect(media, new(), default)).Access == Access.Denied, "拒绝试看");
@@ -144,18 +145,18 @@ handler.ServiceError = -101;
 Check((await site.Inspect(media, new(), default)).Access == Access.Required, "显式登录返回进入待授权");
 handler.ServiceError = 0;
 handler.PhaseA = true;
-var rate = await site.Inspect(media, new(FrameRate: 29.97m), default);
-Check(rate.Access == Access.Allowed && rate.Estimated && rate.FrameRates!.Contains(60)
-    && rate.AudioTracks!.Length == 2 && rate.AudioBitrates!.Contains(128000), "通用帧率、码率与音轨能力");
-var english = rate.AudioTracks!.Single(t => t.Label.StartsWith("en")).Id;
-var audioResult = await site.Inspect(media, new(Mode: MediaMode.Audio, AudioTrack: english), default);
+var rate = await site.Inspect(media, new(Media: new(FrameRate: 29.97m)), default);
+Check(rate.Access == Access.Allowed && rate.Estimated && rate.Media!.FrameRates!.Contains(60)
+    && rate.Media!.AudioTracks!.Length == 2 && rate.Media!.AudioBitrates!.Contains(128000), "通用帧率、码率与音轨能力");
+var english = rate.Media!.AudioTracks!.Single(t => t.Label.StartsWith("en")).Id;
+var audioResult = await site.Inspect(media, new(Media: new(Mode: MediaMode.Audio, AudioTrack: english)), default);
 Check(audioResult.Access == Access.Allowed && audioResult.Extension == "m4a"
     && audioResult.Bytes == 160000, "按稳定标识选择音轨");
-Check((await site.Inspect(media, new(FrameRate: 24), default)).Access == Access.Denied
-    && (await site.Inspect(media, new(Audio: "FLAC"), default)).Access == Access.Denied
-    && (await site.Inspect(media, new(Container: "MKV", Audio: "FLAC"), default)).Access != Access.Denied,
+Check((await site.Inspect(media, new(Media: new(FrameRate: 24)), default)).Access == Access.Denied
+    && (await site.Inspect(media, new(Media: new(Audio: "FLAC")), default)).Access == Access.Denied
+    && (await site.Inspect(media, new(Media: new(Container: "MKV", Audio: "FLAC")), default)).Access != Access.Denied,
     "明确帧率与容器组合校验");
-Check((await site.Inspect(media, new(Mode: MediaMode.Audio), default)).Extension == "flac",
+Check((await site.Inspect(media, new(Media: new(Mode: MediaMode.Audio)), default)).Extension == "flac",
     "自动音频按实际音轨返回独立后缀");
 var attachments = new Selection(await site.Resolve("av1?p=2", default));
 await attachments.ResolveSelected(default);
@@ -351,9 +352,9 @@ var songFile = song.Root.Children.Single(n => n.File?.Media == true).File!;
 var songOptions = songFile.Profile!.Defaults;
 var songInfo = await extended.Inspect(songFile, songOptions, default);
 var lyrics = song.Root.Children.Single(n => n.File?.TypeId == "lyrics").File!;
-Check(songInfo.Extension == "m4a" && songInfo.AudioBitrates?.Single() == 192000
+Check(songInfo.Extension == "m4a" && songInfo.Media!.AudioBitrates?.Single() == 192000
     && (await extended.Preview(lyrics, new(), default))?.Text?.Contains("示例歌词") == true
-    && (await extended.Inspect(songFile, songOptions with { Audio = "FLAC" }, default)).Access == Access.Denied,
+    && (await extended.Inspect(songFile, new(Media: songOptions.Media! with { Audio = "FLAC" }), default)).Access == Access.Denied,
     "原生音频规格、独立歌词预览及不可用的音质");
 var menu = await extended.Resolve("am55", default);
 Check(menu.Root.HasMore, "音频列表只加载首页");
@@ -455,8 +456,19 @@ if (MediaTools.HasPair(toolDir))
     string[] audioInput = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"];
     await Encode([.. videoInput, "-t", "3", "-c:v", "libx264", Work("video.mp4")]);
     await Encode([.. audioInput, "-t", "3", "-c:a", "aac", Work("sound.m4a")]);
+    try
+    {
+        await session.Validate(Work("sound.m4a"), Work("verified.m4a"), new(Mode: MediaMode.Audio), 3,
+            new(AudioCodec: "alac"), ct);
+        throw new Exception("后缀不能覆盖来源声明的 ALAC 编码");
+    }
+    catch (InvalidDataException) { }
+    await Encode([.. audioInput, "-t", "3", "-c:a", "alac", Work("lossless.m4a")]);
+    await session.Validate(Work("lossless.m4a"), Work("verified.m4a"), new(Mode: MediaMode.Audio), 3,
+        new(AudioCodec: "alac"), ct);
+    Console.WriteLine("PASS 同一 M4A 容器按声明校验 AAC 与 ALAC");
     var expected = new MediaExpectation("h264", "aac", 320, 180, 24);
-    var a = new Options(Container: "MP4", FrameRate: 24);
+    var a = new MediaOptions(Container: "MP4", FrameRate: 24);
     await session.Mux([Work("video.mp4"), Work("sound.m4a")], false, Work("out.mp4"), a, 3, ct,
         expected with { Chapters = 1 }, [new(0, 3000, "章节#一")]);
     Check(File.Exists(Work("out.mp4")), "FFmpeg DASH 原流合并与章节写入、FFprobe 核验");
@@ -525,11 +537,11 @@ if (MediaTools.HasPair(toolDir))
         picture/source.m3u8
         """;
     var multiTrack = await extended.Inspect(replayFile, replayOptions, ct);
-    var explicitHls = replayOptions with { MaxHeight = 180, Codec = "AVC", AudioTrack = "audio:普通话", FrameRate = 24 };
+    var explicitHls = new Options(Media: replayOptions.Media! with { MaxHeight = 180, Codec = "AVC", AudioTrack = "audio:普通话", FrameRate = 24 });
     var separateWork = Directory.CreateDirectory(Work("separate")).FullName;
     var separate = Path.Combine(separateWork, "verified.mp4");
     await extended.Download(new(replayFile, separate, explicitHls), separateWork, false, new Progress<Transfer>(), ct);
-    Check(multiTrack.AudioTracks?.Single().Id == "audio:普通话" && File.Exists(separate),
+    Check(multiTrack.Media!.AudioTracks?.Single().Id == "audio:普通话" && File.Exists(separate),
         "真实 fMP4 初始化段、独立音轨、规格选择、封装与 FFprobe 核验");
     Check(!phaseB.CookieOnAssets, "登录不会将凭据写入媒体及清单请求");
     await session.Validate(Work("out.mp4"), Work("direct.mp4"), a, 3, expected, ct);
@@ -537,7 +549,7 @@ if (MediaTools.HasPair(toolDir))
     var downloaded = Work("bilibili-direct.mp4");
     var stages = new List<string>();
     var liveSite = new BiliSite(api, new BiliCatalog(api), transfer, new MediaTools(local, restored));
-    await liveSite.Download(new(media, downloaded, a with { FrameRate = 0 }), dir, false,
+    await liveSite.Download(new(media, downloaded, new(Media: a with { FrameRate = 0 })), dir, false,
         new DownloadProgress(update => stages.Add(update.Stage)), ct);
     Check(stages.Contains("正在刷新下载地址") && !stages.Contains("正在合并媒体")
         && handler.UsedBackup && File.ReadAllBytes(downloaded).SequenceEqual(handler.DirectMedia),

@@ -26,7 +26,8 @@ var playback = new PlaybackResponses();
 using var api = new BiliApi(playback);
 var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth()),
     new MediaTools(local, workspace));
-var sites = new Sites([new FixtureSite(), bili], [auth]);
+var partner = new FixtureAuth("partner");
+var sites = new Sites([new FixtureSite(), new FixtureSite("partner"), bili], [auth, partner]);
 var queue = new DownloadQueue(sites, workspace, new Bandwidth());
 var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace));
 window.Show();
@@ -167,6 +168,17 @@ if (batch.Finished == null || !batch.Files.All(f => File.Exists(f.Output.Path))
     || batch.Files.Count(f => f.Output.Options.Format == "json") != 2)
     throw new Exception("实际文件与预览不一致");
 Console.WriteLine("PASS 混合格式从选择到逐文件发布");
+Controls<TextBox>().First().Text = "cross";
+Click("解析链接");
+Expect("请授权共享讲义");
+Click("登录");
+Expect("等待合作站点确认");
+Click("稍后再说");
+Click("加入队列");
+Expect("登录 合作站点");
+Click("返回修改");
+Click("返回");
+Console.WriteLine("PASS 样本与预检使用同一授权站点，继承勾选不阻塞提交");
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
 var phaseScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
 if (!string.IsNullOrWhiteSpace(phaseScreens))
@@ -266,9 +278,9 @@ Directory.Delete(dir, true);
 /// <summary>
 /// 测试只模拟站点确认事件，无需二维码或外部账号。界面仍使用生产环境的登录协调流程。
 /// </summary>
-sealed class FixtureAuth : IAuthProvider
+sealed class FixtureAuth(string site = "test") : IAuthProvider
 {
-    public string Site => "test";
+    public string Site => site;
     public string Method => "站点授权";
     public string? Account { get; private set; }
     private readonly TaskCompletionSource approved = new(
@@ -279,7 +291,7 @@ sealed class FixtureAuth : IAuthProvider
 
     public async Task Login(IProgress<LoginStep> steps, CancellationToken ct)
     {
-        steps.Report(new LoginStep("等待确认"));
+        steps.Report(new LoginStep(Site == "partner" ? "等待合作站点确认" : "等待确认"));
         await approved.Task.WaitAsync(ct);
         Account = "演示账号";
     }
@@ -289,15 +301,30 @@ sealed class FixtureAuth : IAuthProvider
     public void Logout() => Account = null;
 }
 
-sealed class FixtureSite : ISite
+sealed class FixtureSite(string site = "test") : ISite
 {
-    public string Id => "test";
-    public string Name => "测试站点";
+    public string Id => site;
+    public string Name => Id == "partner" ? "合作站点" : "测试站点";
 
-    public bool Matches(string input) => input is "sample" or "mixed";
+    public bool Matches(string input) => Id == "test" && input is "sample" or "mixed" or "cross";
 
     public Task<Catalog> Resolve(string input, CancellationToken ct)
     {
+        if (input == "cross")
+        {
+            var rootNode = new Node("archive", "跨站资料");
+            rootNode.Children.Add(new("remote", "共享讲义")
+            {
+                File = new Resource(Id, "remote", "讲义", "txt", "", "", "data")
+                    { Profile = new("remote", Formats: [new("txt", "文本", "txt")]) },
+            });
+            rootNode.Children.Add(new("explore", "可选路径")
+            {
+                LoadOnlyOnDemand = true,
+                LoadPage = _ => throw new Exception("不应请求未探索路径"),
+            });
+            return Task.FromResult(new Catalog(Id, rootNode.Title, input, null, rootNode, null, ["archive"], [], []));
+        }
         if (input == "mixed")
         {
             var group = new Node("group", "学术会议 · 公开资料");
@@ -307,8 +334,8 @@ sealed class FixtureSite : ISite
             };
             var sound = new Resource(Id, "record", "录音", "m4a", "1", "场", TypeId: "audio", Media: true)
             {
-                Profile = new("audio", Modes: [MediaMode.Audio],
-                    AudioFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "FLAC", "flac")]),
+                Profile = new("audio", Media: new(Modes: [MediaMode.Audio],
+                        AudioFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "FLAC", "flac")])),
             };
             group.Children.AddRange([
                 new("record", "访谈录音") { File = sound },
@@ -355,7 +382,8 @@ sealed class FixtureSite : ISite
     }
 
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct) =>
-        Task.FromResult(new Availability());
+        file.Key == "remote" ? throw new LoginRequired("请授权共享讲义", "partner")
+            : Task.FromResult(new Availability());
 
     public Task Download(
         Output output,

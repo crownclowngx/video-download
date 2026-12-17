@@ -64,14 +64,13 @@ public sealed partial class BiliCatalog(BiliApi api)
 {
     internal static readonly OutputProfile VideoProfile = new(
         "playback",
-        Modes: [MediaMode.VideoAndAudio, MediaMode.Video, MediaMode.Audio],
-        Containers: [new("MP4", "MP4", "mp4"), new("MKV", "MKV", "mkv")],
-        AudioFiles: [
-            new("", "自动", "m4a"), new("AAC", "AAC", "m4a"),
-            new("FLAC", "FLAC", "flac"), new("E-AC-3", "E-AC-3", "eac3"),
-        ],
-        Chapters: true
-    );
+        Media: new(Modes: [MediaMode.VideoAndAudio, MediaMode.Video, MediaMode.Audio],
+            Containers: [new("MP4", "MP4", "mp4"), new("MKV", "MKV", "mkv")],
+            AudioFiles: [
+                new("", "自动", "m4a"), new("AAC", "AAC", "m4a"),
+                new("FLAC", "FLAC", "flac"), new("E-AC-3", "E-AC-3", "eac3"),
+            ],
+            Chapters: true));
     private static readonly OutputProfile SubtitleProfile = new("subtitle",
         Formats: [new("srt", "SRT", "srt"), new("ass", "ASS", "ass"), new("json", "原始 JSON", "json")]);
     private static readonly OutputProfile DanmakuProfile = new("danmaku",
@@ -355,6 +354,7 @@ public sealed partial class BiliCatalog(BiliApi api)
             Number = number,
             Label = label,
             InlineWithParent = singleVideo,
+            RefreshOnIdentityChange = true,
             OptionalTypes = [new(new("bili", "subtitle"), "字幕"), new(new("bili", "chapters"), "章节", false)],
             LoaderSite = "bili",
             Note =

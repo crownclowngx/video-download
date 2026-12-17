@@ -112,7 +112,7 @@ public sealed class Workspace
         try
         {
             Data = File.Exists(state)
-                ? JsonSerializer.Deserialize<Settings>(File.ReadAllBytes(state)) ?? new()
+                ? ReadSettings(File.ReadAllBytes(state))
                 : new();
         }
         // 保留无法解析的原文件，便于人工恢复。新状态不能直接覆盖损坏的旧快照。
@@ -124,6 +124,40 @@ public sealed class Workspace
         // 进程退出后原运行实例已经消失。等待用户继续，恢复时由站点重新核对断点。
         foreach (var f in Data.Jobs.SelectMany(j => j.Files).Where(e => e.State == Status.Running))
             f.State = Status.Paused;
+    }
+
+    // 上一版的媒体字段平铺在 Options 内，普通文件也带 Mode 的默认值。
+    // 只转换已知的选项位置，任务凭文件类型区分，避免给普通文件引入额外判重字段。
+    private static Settings ReadSettings(byte[] bytes)
+    {
+        var root = JsonNode.Parse(bytes);
+        if (root is not JsonObject settings)
+            return root?.Deserialize<Settings>() ?? new();
+
+        static void Upgrade(JsonNode? node, bool? mediaFile = null)
+        {
+            if (node is not JsonObject options || !options.ContainsKey("Mode") || options.ContainsKey("Media"))
+                return;
+            var format = options["Format"]?.Deserialize<string>() ?? "";
+            var media = mediaFile ?? (format == "");
+            var value = media ? options.Deserialize<MediaOptions>() : null;
+            options.Clear();
+            options["Format"] = format;
+            if (value != null)
+                options["Media"] = JsonSerializer.SerializeToNode(value);
+        }
+
+        Upgrade(settings["DefaultOptions"]);
+        if (settings["ProfilePreferences"] is JsonObject preferences)
+            foreach (var pair in preferences)
+                Upgrade(pair.Value);
+        if (settings["Jobs"] is JsonArray jobs)
+            foreach (var job in jobs.OfType<JsonObject>())
+                if (job["Files"] is JsonArray files)
+                    foreach (var entry in files.OfType<JsonObject>())
+                        if (entry["Output"] is JsonObject output && output["File"] is JsonObject file)
+                            Upgrade(output["Options"], file["Media"]?.Deserialize<bool>() ?? false);
+        return settings.Deserialize<Settings>() ?? new();
     }
 
     public void Save() => LocalData.Atomic(state, JsonSerializer.SerializeToUtf8Bytes(Data));

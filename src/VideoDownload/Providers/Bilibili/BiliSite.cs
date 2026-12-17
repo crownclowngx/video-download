@@ -41,7 +41,7 @@ public sealed partial class BiliSite(
     /// <summary>
     /// 将用户选择的上限映射到站点的画质参数。返回后仍需验证可用轨道，不假设服务器一定满足请求。
     /// </summary>
-    private async Task<PlaybackSource> Play(Part p, Options o, CancellationToken ct)
+    private async Task<PlaybackSource> Play(Part p, MediaOptions o, CancellationToken ct)
     {
         if (p.Source is BiliSource.Replay or BiliSource.ReplaySlice)
             return await ReplayPlayback(p, ct);
@@ -86,7 +86,7 @@ public sealed partial class BiliSite(
     /// 预检使用当前身份读取候选规格。建议登录不会阻止提交，明确缺少权限则单独报告。
     /// 这里只返回可展示能力与预估大小，不把临时下载地址带进队列。
     /// </summary>
-    public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
+    public async Task<Availability> Inspect(Resource file, Options requested, CancellationToken token)
     {
         var part = Part.Read(file.Key);
         if (!file.Media)
@@ -102,9 +102,10 @@ public sealed partial class BiliSite(
             return new();
         }
         var profile = Profile(part);
-        options = profile.Effective(options);
-        if (!profile.Supports(options))
+        var effective = profile.Effective(requested);
+        if (!profile.Supports(effective))
             return new(Access.Denied, "当前媒体不支持所选的输出格式。");
+        var options = effective.Media!;
         try
         {
             if (part.Source == BiliSource.Music)
@@ -125,7 +126,7 @@ public sealed partial class BiliSite(
                 && options.Mode != MediaMode.Audio
                 && (media.LoginQuality || media.VipQuality);
             long? size = null;
-            string? extension = profile.Choice(options)?.Extension;
+            string? extension = profile.Choice(effective)?.Extension;
             bool estimated = false;
             string message = suggest ? media.VipQuality
                 ? "访客可直接下载，部分规格需要会员权限。登录后可重新核对。"
@@ -152,25 +153,27 @@ public sealed partial class BiliSite(
                 access,
                 message,
                 size,
-                media.Video.Concat(media.Segments).Select(v => v.Height).Distinct().ToArray(),
-                media.Video.Select(t => t.Codec).Distinct().ToArray(),
-                media.AvailableAudio(options).Select(t => t.Codec).Distinct().ToArray(),
-                media.Video.Select(t => t.Range).Distinct().ToArray(),
                 extension,
-                media.Video.Where(t => t.Urls.Length > 0 && t.FrameRate > 0)
-                    .Select(t => t.FrameRate).Distinct().OrderDescending().ToArray(),
-                media.AvailableAudio(options).Where(t => t.Bitrate > 0).Select(t => t.Bitrate)
-                    .Distinct().OrderDescending().ToArray(),
-                media.AvailableAudio(options).DistinctBy(t => t.Id)
-                    .Select(t => new MediaTrackChoice(t.Id, t.Label.Length > 0
-                        ? $"{t.Label} · {t.Codec} · {t.Bitrate / 1000m:0.#} kb/s"
-                        : $"{t.Codec} · {t.Bitrate / 1000m:0.#} kb/s")).ToArray(),
-                estimated
+                estimated,
+                TemporaryBytes: size ?? 0,
+                Media: new(
+                    media.Video.Concat(media.Segments).Select(v => v.Height).Distinct().ToArray(),
+                    media.Video.Select(t => t.Codec).Distinct().ToArray(),
+                    media.AvailableAudio(options).Select(t => t.Codec).Distinct().ToArray(),
+                    media.Video.Select(t => t.Range).Distinct().ToArray(),
+                    media.Video.Where(t => t.Urls.Length > 0 && t.FrameRate > 0)
+                        .Select(t => t.FrameRate).Distinct().OrderDescending().ToArray(),
+                    media.AvailableAudio(options).Where(t => t.Bitrate > 0).Select(t => t.Bitrate)
+                        .Distinct().OrderDescending().ToArray(),
+                    media.AvailableAudio(options).DistinctBy(t => t.Id)
+                        .Select(t => new MediaTrackChoice(t.Id, t.Label.Length > 0
+                            ? $"{t.Label} · {t.Codec} · {t.Bitrate / 1000m:0.#} kb/s"
+                            : $"{t.Codec} · {t.Bitrate / 1000m:0.#} kb/s")).ToArray())
             );
         }
         catch (LoginRequired e)
         {
-            return new(Access.Required, e.Message);
+            return new(Access.Required, e.Message, LoginSite: e.Site);
         }
         catch (InvalidOperationException e)
         {
@@ -203,15 +206,16 @@ public sealed partial class BiliSite(
             return;
         }
 
+        var options = output.Options.Media ?? throw new InvalidOperationException("任务缺少媒体规格，请重新选择。");
         var session = await tools.Ensure(progress, token);
         if (p.Source == BiliSource.Music)
         {
             await DownloadMusic(p, output, work, session, allowRestart, progress, token);
             return;
         }
-        var chapters = output.Options.EmbedChapters
+        var chapters = options.EmbedChapters
             ? BiliAttachments.Chapters(await catalog.Player(p, token)) : [];
-        if (output.Options.EmbedChapters && chapters.Count == 0)
+        if (options.EmbedChapters && chapters.Count == 0)
             throw new InvalidOperationException("所选章节当前不可用，请重新核对输出规格。");
         for (int attempt = 0; ; attempt++)
         {
@@ -219,7 +223,7 @@ public sealed partial class BiliSite(
             PlaybackSource source;
             try
             {
-                source = await Play(p, output.Options, token);
+                source = await Play(p, options, token);
                 if (source.Hls != null)
                 {
                     await DownloadHls(source.Hls, p, output, work, session, allowRestart, chapters, progress, token);
@@ -227,7 +231,8 @@ public sealed partial class BiliSite(
                 }
                 if (source.Direct != null)
                 {
-                    await DownloadDirect([source.Direct], p, output, work, session, allowRestart, progress, token, new());
+                    await DownloadDirect([source.Direct], p, output, work, session, allowRestart, progress, token,
+                        new(AudioCodec: options.Mode == MediaMode.Audio ? "aac" : ""));
                     return;
                 }
             }
@@ -236,9 +241,9 @@ public sealed partial class BiliSite(
                 continue;
             }
             var media = source.Media!;
-            var tracks = media.Select(output.Options);
+            var tracks = media.Select(options);
             var segmented = media.Segments.Count > 0;
-            if (!segmented && output.Options.Mode == MediaMode.Audio
+            if (!segmented && options.Mode == MediaMode.Audio
                 && "." + Playback.AudioExtension(tracks.Single().Codec) != Path.GetExtension(output.Path))
                 throw new InvalidOperationException("可用音轨的输出后缀已变化，请从来源重新确认保存清单。");
             var names = tracks.Select((_, i) => Path.Combine(work, $"track{i}.part")).ToArray();
@@ -301,19 +306,20 @@ public sealed partial class BiliSite(
             {
                 continue;
             }
-            var video = output.Options.Mode == MediaMode.Audio ? null : tracks[0];
-            var audio = !segmented && output.Options.Mode != MediaMode.Video ? tracks[^1] : null;
-            var expected = new MediaExpectation(ProbeCodec(video?.Codec), ProbeCodec(audio?.Codec),
-                video?.Width ?? 0, video?.PixelHeight ?? 0, output.Options.FrameRate, chapters.Count);
+            var video = options.Mode == MediaMode.Audio ? null : tracks[0];
+            var audio = !segmented && options.Mode != MediaMode.Video ? tracks[^1] : null;
+            var expected = new MediaExpectation(ProbeCodec(video?.Codec), segmented && options.Mode == MediaMode.Audio
+                ? "aac" : ProbeCodec(audio?.Codec),
+                video?.Width ?? 0, video?.PixelHeight ?? 0, options.FrameRate, chapters.Count);
             void Verify() => progress.Report(new("正在校验成品", done, done, Recovery.Step));
             if (segmented && tracks.Count == 1 && chapters.Count == 0
-                && output.Options.Mode == MediaMode.VideoAndAudio && output.Options.Container == "MP4")
+                && options.Mode == MediaMode.VideoAndAudio && options.Container == "MP4")
             {
                 var direct = false;
                 Verify();
                 try
                 {
-                    await session.Validate(names[0], output.Path, output.Options, media.Seconds, expected, token);
+                    await session.Validate(names[0], output.Path, options, media.Seconds, expected, token);
                     direct = true;
                 }
                 catch (InvalidDataException) { }
@@ -326,7 +332,7 @@ public sealed partial class BiliSite(
                 }
             }
             progress.Report(new("正在合并媒体", done, done, Recovery.Step));
-            await session.Mux(names, segmented, output.Path, output.Options, media.Seconds, token, expected, chapters, Verify);
+            await session.Mux(names, segmented, output.Path, options, media.Seconds, token, expected, chapters, Verify);
             return;
         }
     }

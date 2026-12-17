@@ -12,6 +12,10 @@ public sealed class Preflight
     public List<string> Renamed { get; } = [];
     public List<string> ChangedPaths { get; } = [];
     public long KnownBytes { get; private set; }
+    public long TemporaryBytes { get; private set; }
+    public long RequiredBytes => AddBytes(KnownBytes, TemporaryBytes);
+    private static long AddBytes(long total, long bytes) => total + Math.Clamp(bytes, 0, long.MaxValue - total);
+
     public int UnknownSizes { get; private set; }
     public bool Estimated { get; private set; }
 
@@ -41,11 +45,19 @@ public sealed class Preflight
     )
     {
         var result = new Preflight();
-        var flags = selection.Effective();
-        if (selection.Nodes.Any(n => flags[n.Id] && selection.NeedsLoad(n)))
+        // 身份刷新失败只隔离该加载器返回的内容。保留问题提示，由用户明确确认部分提交。
+        var stale = new HashSet<Node>();
+        foreach (var branch in selection.PendingResolution())
         {
-            result.Problems.Add("请先核对所选目录和附件。");
-            return result;
+            if (stale.Contains(branch))
+                continue;
+            if (!branch.RefreshPending || branch.State != LoadState.Failed)
+            {
+                result.Problems.Add("请先核对所选目录和附件。");
+                return result;
+            }
+            stale.UnionWith(branch.LoadedNodes);
+            result.Problems.Add(branch.Title + " · 账号变化后刷新失败，需重新核对。");
         }
         var planned = selection.Plan(directory);
         // reserved 处理同一批次内的路径碰撞。已有任务和磁盘文件由工作区独立检查。
@@ -59,6 +71,8 @@ public sealed class Preflight
         foreach (var (node, output) in planned)
         {
             token.ThrowIfCancellationRequested();
+            if (stale.Contains(node))
+                continue;
             // 逐文件询问对应站点。同一父节点下的附件和正文可以有不同身份要求。
             var file = output.File;
             var name = Path.GetFileName(output.Path);
@@ -67,25 +81,11 @@ public sealed class Preflight
                 result.Problems.Add(name + " · 所选规格已不可用，请调整。");
                 continue;
             }
-            var provider = file.Site;
-            Availability availability;
-            try
-            {
-                availability = await sites.All[file.Site].Inspect(file, output.Options, token);
-            }
-            catch (LoginRequired e)
-            {
-                provider = e.Site ?? file.Site;
-                availability = new(Access.Required, e.Message);
-            }
-            catch (Exception e) when (!token.IsCancellationRequested)
-            {
-                availability = new(Access.Unknown, LocalData.Reason(e));
-            }
+            var availability = await sites.Inspect(file, output.Options, token);
             if (availability.Access is Access.Required or Access.Denied or Access.Unknown)
             {
                 if (availability.Access == Access.Required)
-                    result.LoginSites.Add(provider);
+                    result.LoginSites.Add(availability.LoginSite!);
                 result.Problems.Add(name + " · " + availability.Message);
                 continue;
             }
@@ -108,9 +108,10 @@ public sealed class Preflight
                 continue;
             }
             if (availability.Bytes is >= 0 and var bytes)
-                result.KnownBytes = Math.Min(long.MaxValue - bytes, result.KnownBytes) + bytes;
+                result.KnownBytes = AddBytes(result.KnownBytes, bytes);
             else
                 result.UnknownSizes++;
+            result.TemporaryBytes = AddBytes(result.TemporaryBytes, availability.TemporaryBytes);
             result.Estimated |= availability.Estimated;
             int index = 1;
             while (workspace.Conflict(target) != null || !reserved.Add(target.Path))
@@ -128,9 +129,9 @@ public sealed class Preflight
             result.Ready.Add((node, target));
         }
         token.ThrowIfCancellationRequested();
-        // 合并时原始轨道和成品会短时间同时存在，按已知体积预留两份空间。
+        // 同卷移动不重复计费。策略声明可能与成品同时存在的输入和中间文件。
         if (result.Ready.Count > 0)
-            Workspace.CheckDirectory(directory, Math.Min(result.KnownBytes, long.MaxValue / 2) * 2);
+            Workspace.CheckDirectory(directory, result.RequiredBytes);
         return result;
     }
 }

@@ -127,32 +127,36 @@ public partial class MainWindow
     /// </summary>
     private async Task Submit(Selection s)
     {
-        var flags = s.Effective();
-        if (s.Nodes.Any(n => flags[n.Id] && s.NeedsLoad(n)))
-        {
-            await Run(
-                "正在核对目录和附件…",
-                async ct =>
-                {
-                    try
-                    {
-                        await s.ResolveSelected(ct);
-                        await Probe(s, ct);
-                    }
-                    catch (LoginRequired e)
-                    {
-                        needsLogin = e.Site ?? s.Catalog.Site;
-                        throw;
-                    }
-                }
-            );
-            return;
-        }
         Preflight? report = null;
-        await Run(
-            "正在核对权限、媒体规格与保存路径…",
-            async ct => report = await Preflight.Check(s, saveTo, sites, workspaceRef, ct)
-        );
+        if (s.HasPendingResolution())
+        {
+            await Run("正在核对目录和附件…", async ct =>
+            {
+                try
+                {
+                    await s.ResolveSelected(ct);
+                    await Probe(s, ct);
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested)
+                {
+                    if (e is LoginRequired login)
+                        needsLogin = login.Site ?? s.Catalog.Site;
+                    if (!s.HasFailedRefresh())
+                        throw;
+                    var partial = await Preflight.Check(s, saveTo, sites, workspaceRef, ct);
+                    if (partial.Ready.Count == 0)
+                        throw;
+                    if (e is LoginRequired && needsLogin != null)
+                        partial.LoginSites.Add(needsLogin);
+                    report = partial;
+                }
+            });
+        }
+        else
+            await Run(
+                "正在核对权限、媒体规格与保存路径…",
+                async ct => report = await Preflight.Check(s, saveTo, sites, workspaceRef, ct)
+            );
         if (report == null || selection != s || closing)
             return;
         if (report.ChangedPaths.Count > 0)
@@ -275,8 +279,7 @@ public partial class MainWindow
                 : "";
             lines.Add(output.Path + (status.Length == 0 ? "" : "\n" + status));
         }
-        var flags = s.Effective();
-        var incomplete = s.Nodes.Any(n => flags[n.Id] && s.NeedsLoad(n));
+        var incomplete = s.HasPendingResolution();
         return $"{plan.Count} 份文件 · {DownloadSize(known, unknown, estimated)}"
             + (incomplete ? "\n所选目录还有待加载项，提交前会先补全清单。" : "")
             + "\n\n" + string.Join("\n\n", lines);

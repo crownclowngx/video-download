@@ -155,7 +155,7 @@ public partial class MainWindow
         needsLogin = null;
         var flags = s.Effective();
         var target = s.Nodes.FirstOrDefault(n =>
-            flags[n.Id] && s.NeedsLoad(n) && n.OptionalTypes.Length > 0 && n.Children.Count > 0
+            s.NeedsResolution(n, flags) && n.OptionalTypes.Length > 0 && n.Children.Count > 0
         );
         if (target != null)
         {
@@ -197,21 +197,7 @@ public partial class MainWindow
     private async Task<Availability> InspectNode(Selection s, Node node, Options options, CancellationToken ct)
     {
         var file = node.File!;
-        Availability info;
-        try
-        {
-            info = await sites.All[file.Site].Inspect(file, options, ct);
-        }
-        catch (LoginRequired e)
-        {
-            needsLogin = e.Site ?? file.Site;
-            info = new(Access.Required, e.Message);
-        }
-        catch (Exception e) when (!ct.IsCancellationRequested)
-        {
-            info = new(Access.Unknown, LocalData.Reason(e));
-        }
-        ct.ThrowIfCancellationRequested();
+        var info = await sites.Inspect(file, options, ct);
         if (selection == s)
             checkedOptions[(node.Id, options)] = info;
         return info;
@@ -327,7 +313,7 @@ public partial class MainWindow
                 "muted"
             )
         );
-        var unexpanded = s.Nodes.Any(n => flags[n.Id] && s.NeedsLoad(n));
+        var unexpanded = s.HasPendingResolution();
         var scopeScroll = new ScrollViewer
         {
             Content = scopes,
@@ -342,7 +328,7 @@ public partial class MainWindow
                 _ = LoadBranch(s,
                     async ct =>
                     {
-                        while (s.Nodes.FirstOrDefault(n => !n.LoadOnlyOnDemand && s.NeedsLoad(n)) is { } branch)
+                        while (s.Nodes.FirstOrDefault(n => !n.LoadOnlyOnDemand && s.CanExpand(n)) is { } branch)
                             await branch.Expand(ct);
                         s.Expanded.UnionWith(s.Nodes.Where(n => !n.LoadOnlyOnDemand || !n.HasMore).Select(n => n.Id));
                     }
@@ -365,7 +351,7 @@ public partial class MainWindow
             var content = RowContent(node);
             foreach (var child in content.Children)
                 Flatten(child, depth + 1);
-            if (s.NeedsLoad(content))
+            if (s.CanExpand(content))
                 visible.Add(new(content, depth + 1, false, true));
         }
         // 虚拟化模板只为视口附近的行创建控件。父级状态按全部可选文件汇总，不能只数屏幕内的行。
@@ -412,7 +398,7 @@ public partial class MainWindow
                     Draw();
                     return;
                 }
-                if (!s.NeedsLoad(node) && (content == node || !s.NeedsLoad(content)))
+                if (!s.CanExpand(node) && (content == node || !s.CanExpand(content)))
                 {
                     s.Expanded.Add(node.Id);
                     Draw();
@@ -421,12 +407,12 @@ public partial class MainWindow
                 _ = LoadBranch(s,
                     async ct =>
                     {
-                        if (s.NeedsLoad(node))
+                        if (s.CanExpand(node))
                             await node.Expand(ct);
                         s.Expanded.Add(node.Id);
                         // 按需加载后才能确定是否省略中间行。同一次展开直接展示文件。
                         var details = RowContent(node);
-                        if (details != node && s.NeedsLoad(details))
+                        if (details != node && s.CanExpand(details))
                             await details.Expand(ct);
                     }
                 );
@@ -523,7 +509,7 @@ public partial class MainWindow
         {
             foreach (var n in rootContent.Children)
                 Flatten(n, 0);
-            if (s.NeedsLoad(rootContent))
+            if (s.CanExpand(rootContent))
                 visible.Add(new(rootContent, 0, false, true));
         }
         // 几百个分集也只创建可见区附近的行。控件销毁后，勾选和展开状态仍可通过节点标识恢复。

@@ -84,12 +84,8 @@ public partial class MainWindow
                                     try
                                     {
                                         auth.Logout();
-                                        if (selection != null)
-                                            await Run("正在刷新…", async ct =>
-                                            {
-                                                await RefreshAttachments(selection, site, ct);
-                                                await Probe(selection, ct);
-                                            });
+                                        if (selection is { } currentSelection)
+                                            await RefreshAccount(currentSelection, site);
                                     }
                                     catch (Exception e)
                                     {
@@ -204,37 +200,31 @@ public partial class MainWindow
         {
             queue.Authenticated(site);
             if (selection is { } s)
-            {
-                await Run(
-                    "正在刷新可用选项…",
-                    async ct =>
-                    {
-                        await RefreshAttachments(s, site, ct);
-                        await Probe(s, ct);
-                    }
-                );
-            }
+                await RefreshAccount(s, site);
         }
         if (settingsOrigin && !closing)
             Preferences();
         return success;
     }
 
-    /// <summary>
-    /// 身份变化后刷新已经加载的可选附件，尚未展开的分支在首次访问时自然使用新身份。
-    /// </summary>
-    private static async Task RefreshAttachments(Selection s, string site, CancellationToken ct)
-    {
-        var affected = s.Nodes.Where(n => n.OptionalTypes.Length > 0
-            && (n.LoaderSite ?? n.File?.Site ?? s.Catalog.Site) == site).ToArray();
-        // 在首次请求之前标记全部受影响项。取消、失败或暂时关闭类型时不能复用旧身份的结果。
-        foreach (var node in affected)
-            node.InvalidateFiles();
-        var flags = s.Effective();
-        foreach (var node in affected)
-            if (flags[node.Id] && s.NeedsLoad(node))
-                await node.RefreshFiles(ct);
-    }
+    private Task RefreshAccount(Selection s, string site) =>
+        Run("正在刷新可用选项…", async ct =>
+        {
+            // 加载失败时也不能继续展示旧账号的可用规格。
+            samples.Clear();
+            checkedOptions.Clear();
+            needsLogin = null;
+            try
+            {
+                await s.RefreshIdentity(site, ct);
+                await Probe(s, ct);
+            }
+            catch (LoginRequired e)
+            {
+                needsLogin = e.Site ?? site;
+                throw;
+            }
+        });
 
     /// <summary>
     /// 视图仅展示策略提供的步骤和临时图像，不持有凭据。
