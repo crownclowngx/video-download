@@ -147,6 +147,60 @@ try
     Check(plain.Ready.Single().Output.Options == new Options() && plain.LoginSites.Count == 0,
         "仅注册无账号的文档站点即可预检固定 PDF");
 
+    // 第一页成功，第二页才发现独立授权方。换号后旧游标、旧页必须同时失效。
+    var account = 1;
+    var starts = 0;
+    var portal = new Node("portal", "校园资料")
+    {
+        LoaderSite = "docs", RefreshOnIdentityChange = true,
+        LoadPage = _ =>
+        {
+            starts++;
+            return Task.FromResult(new ChildPage([Item("front", pdf with { Key = $"front-{account}" })],
+                _ => account == 1 ? throw new LoginRequired("请授权", "campus")
+                    : Task.FromResult(new ChildPage([Item("end", pdf with { Key = $"end-{account}" })]))));
+        },
+    };
+    var access = Session(portal);
+    try { await access.ResolveSelected(default); } catch (LoginRequired) { }
+    var challenge = await Inspect(access);
+    Check(challenge.LoginSites.SetEquals(["campus"]) && challenge.Ready.Count == 0, "分页失败保留独立授权目标");
+    account++;
+    await access.RefreshIdentity("campus", default);
+    await access.ResolveSelected(default);
+    Check(starts == 2 && (await Inspect(access)).Ready.Select(x => x.Output.File.Key)
+        .SequenceEqual(["front-2", "end-2"]), "分页中途授权后从首页重建，禁止混合账号");
+    account++;
+    await access.RefreshIdentity("campus", default);
+    Check(starts == 3 && access.Plan(dir).All(x => x.Output.File.Key.EndsWith("-3")),
+        "成功重载后仍记住运行中发现的授权依赖");
+
+    var fallbackCalls = 0;
+    var fallback = new Node("entry", "入口目录")
+    {
+        LoadPage = _ => Task.FromResult(new ChildPage([Item("entry-file", pdf with { Key = (++fallbackCalls).ToString() })],
+            fallbackCalls == 1 ? _ => throw new LoginRequired("入口登录") : null)),
+    };
+    var fallbackSelection = Session(fallback);
+    try { await fallbackSelection.ResolveSelected(default); } catch (LoginRequired) { }
+    await fallbackSelection.RefreshIdentity("library", default);
+    Check(fallbackCalls == 2 && fallbackSelection.Plan(dir).Single().Output.File.Key == "2",
+        "未声明授权方时跟随入口登录重建分页");
+
+    var declaredCalls = 0;
+    var shared = new Node("shared", "跨校目录")
+    {
+        LoaderSite = "docs", IdentitySites = ["campus", "partner"],
+        LoadPage = _ => { declaredCalls++; return Task.FromResult(new ChildPage([Item("paper", pdf)])); },
+    };
+    var directorySession = Session(shared);
+    await directorySession.ResolveSelected(default);
+    await directorySession.RefreshIdentity("docs", default);
+    Check(declaredCalls == 1, "身份依赖独立于目录处理方");
+    await directorySession.RefreshIdentity("partner", default);
+    await directorySession.RefreshIdentity("campus", default);
+    Check(declaredCalls == 3, "目录支持多个显式授权依赖");
+
     foreach (var order in new[] { new[] { docs, tapes }, new[] { tapes, docs } })
     {
         var resolver = new InputResolver(new Sites(order, []));

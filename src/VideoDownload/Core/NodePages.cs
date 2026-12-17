@@ -17,6 +17,11 @@ internal sealed class NodePages(Node owner)
     private bool loading, refreshPending;
     private Task? pending;
     private int pages, identityVersion;
+    public int Count => pages;
+    // 空授权目标按入口身份处理，与预检和手动加载的回退规则一致。
+    private readonly HashSet<string?> identities = [];
+    public bool Requires(string site, string entrySite) =>
+        identities.Contains(site) || (site == entrySite && identities.Contains(null));
     private PageLoader? firstPage;
     private readonly List<Node> fetched = [];
 
@@ -32,8 +37,6 @@ internal sealed class NodePages(Node owner)
     /// <summary>标记旧身份查到的内容。关闭的类型可以等到重新启用后再查询。</summary>
     public void InvalidateFiles()
     {
-        if (!owner.RefreshOnIdentityChange)
-            return;
         identityVersion++;
         Issue = null;
         if (firstPage != null)
@@ -85,8 +88,8 @@ internal sealed class NodePages(Node owner)
                 fetched.Clear();
                 pages = 0;
             }
-            if (owner.RefreshOnIdentityChange)
-                firstPage ??= loader;
+            // 可能要到后续页才发现该目录需要另一个身份。
+            firstPage ??= loader;
             fetched.AddRange(incoming);
             owner.Children.AddRange(incoming);
             pages += count;
@@ -99,6 +102,7 @@ internal sealed class NodePages(Node owner)
         catch (LoginRequired e)
         {
             var site = e.Site ?? owner.LoaderSite ?? owner.File?.Site;
+            identities.Add(site);
             Issue = new(e.Message, true, site);
             if (site == e.Site)
                 throw;

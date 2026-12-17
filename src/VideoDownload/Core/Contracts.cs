@@ -66,8 +66,7 @@ public record Catalog(
 
     internal Node[] InvalidateIdentity(string site)
     {
-        var affected = Root.Walk().Where(n => n.RefreshOnIdentityChange
-            && (n.LoaderSite ?? n.File?.Site ?? Site) == site).ToArray();
+        var affected = Root.Walk().Where(n => n.DependsOn(site, Site)).ToArray();
         foreach (var node in affected)
             node.InvalidateFiles();
         return affected;
@@ -107,7 +106,13 @@ public sealed class Node(string id, string title)
     public string? LoaderSite { get; init; }
     /// <summary>身份变化后重新发现该加载器已返回的内容，与文件类型和分页方式无关。</summary>
     public bool RefreshOnIdentityChange { get; init; }
+    /// <summary>额外依赖的授权方。登录挑战中发现的身份也会在本次目录会话内保留。</summary>
+    public string[] IdentitySites { get; init; } = [];
+    internal bool DependsOn(string site, string entrySite) =>
+        (RefreshOnIdentityChange && (LoaderSite ?? File?.Site ?? entrySite) == site)
+        || IdentitySites.Contains(site) || pages?.Requires(site, entrySite) == true;
     private NodePages? pages;
+    internal int LoadedPages => pages?.Count ?? 0;
     public bool HasMore => pages?.HasMore == true;
     public LoadState State => pages?.State ?? LoadState.Complete;
     internal LoadIssue? Issue => pages?.Issue;
