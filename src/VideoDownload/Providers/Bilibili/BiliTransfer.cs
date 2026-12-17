@@ -4,6 +4,11 @@ using System.Security.Cryptography;
 
 namespace VideoDownload.Providers.Bilibili;
 
+public readonly record struct MediaByteRange(long Start, long Length)
+{
+    public long End => checked(Start + (Length - 1));
+}
+
 /// <summary>
 /// B 站的 HTTP 文件传输实现。完整片段以本地摘要复核，半成品必须再向服务器确认版本。
 /// 断点只保存媒体身份、长度、强 ETag 和完成摘要，不持久化带时效的 CDN 地址。
@@ -13,7 +18,7 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
     /// <summary>
     /// Digest 仅在流写入完毕且文件已刷盘后生成。长度相等但没有完成摘要时，不能直接作为合并输入。
     /// </summary>
-    private record Checkpoint(string Identity, string? ETag, long? Length, string? Digest);
+    private record Checkpoint(string Identity, string? ETag, long? Length, string? Digest, long? EntityLength = null);
 
     private static async Task<string> Digest(string path, CancellationToken ct)
     {
@@ -34,7 +39,9 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
         long expected,
         bool restart,
         Action<long, long?, Recovery, double> report,
-        CancellationToken ct
+        CancellationToken ct,
+        MediaByteRange? slice = null,
+        bool recheck = false
     )
     {
         for (var attempt = 0; ; attempt++)
@@ -42,7 +49,7 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
             try
             {
                 // 自动重试只使用安全断点。用户授权的重下仅覆盖第一次尝试。
-                await FetchAttempt(urls, path, identity, expected, restart && attempt == 0, report, ct);
+                await FetchAttempt(urls, path, identity, expected, restart && attempt == 0, report, ct, slice, recheck);
                 return;
             }
             catch (HttpRequestException e) when (attempt < 2 && !ct.IsCancellationRequested
@@ -67,7 +74,9 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
         long expected,
         bool restart,
         Action<long, long?, Recovery, double> report,
-        CancellationToken ct
+        CancellationToken ct,
+        MediaByteRange? slice,
+        bool recheck
     )
     {
         string meta = path + ".json";
@@ -94,8 +103,14 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
             && await Digest(path, ct) == saved.Digest
         )
         {
-            report(offset, offset, Recovery.Step, 0);
-            return;
+            if (!recheck || await StillCurrent(saved, offset))
+            {
+                report(offset, offset, Recovery.Step, 0);
+                return;
+            }
+            if (!restart)
+                throw new RestartRequired("来源片段已变化或无法核对版本，需要重下当前片段。");
+            offset = 0;
         }
         // 身份不符、验证器缺失或已完成文件被改动时，保留现场并交给用户决定是否重下。
         if (
@@ -128,30 +143,33 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
         }
         throw new InvalidOperationException("缺少可用的媒体下载地址。");
 
+        async Task<bool> StillCurrent(Checkpoint point, long count)
+        {
+            if (point.ETag == null || urls.Length == 0)
+                return false;
+            var beginning = slice?.Start ?? 0;
+            using var response = await Send(urls[0], new(beginning, beginning), null, ct);
+            if (response.StatusCode is HttpStatusCode.RequestedRangeNotSatisfiable or HttpStatusCode.PreconditionFailed)
+                return false;
+            response.EnsureSuccessStatusCode();
+            var range = response.Content.Headers.ContentRange;
+            return response.StatusCode == HttpStatusCode.PartialContent && range?.Unit == "bytes"
+                && range.From == beginning && range.To == beginning
+                && range.Length == (point.EntityLength ?? count)
+                && response.Headers.ETag?.ToString() == point.ETag;
+        }
+
         // Range 从零开始也要实际发送。只有服务器正确返回部分内容后，才能报告字节续传能力。
         async Task Request(Uri uri)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-            req.Headers.Range = new RangeHeaderValue(offset, null);
-            req.Headers.AcceptEncoding.ParseAdd("identity");
-            // If-Range 要求相同版本。若服务器忽略 Range 并返回全量数据，绝不能直接追加到旧文件。
-            if (offset > 0)
-                req.Headers.IfRange = new RangeConditionHeaderValue(
-                    EntityTagHeaderValue.Parse(saved!.ETag!)
-                );
-            HttpResponseMessage response;
-            try
-            {
-                response = await api.Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-            }
-            catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
-            {
-                throw new HttpRequestException(HttpRequestError.ConnectionError, "连接媒体服务器超时。", e);
-            }
-            using var res = response;
+            var requestRange = new RangeHeaderValue(checked((slice?.Start ?? 0) + offset), slice?.End);
+            // If-Range 要求相同版本，媒体重定向后仍保留相同的范围验证条件。
+            var condition = offset > 0 ? new RangeConditionHeaderValue(EntityTagHeaderValue.Parse(saved!.ETag!)) : null;
+            using var res = await Send(uri, requestRange, condition, ct);
             var partial = res.StatusCode == HttpStatusCode.PartialContent;
             var range = res.Content.Headers.ContentRange;
-            var length = partial ? range?.Length : res.Content.Headers.ContentLength;
+            var entityLength = partial ? range?.Length : res.Content.Headers.ContentLength;
+            long? length = slice?.Length ?? entityLength;
             var etag = res.Headers.ETag is { IsWeak: false } strong ? strong.ToString() : null;
             if (
                 offset > 0
@@ -160,7 +178,8 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                         or HttpStatusCode.PartialContent
                         or HttpStatusCode.RequestedRangeNotSatisfiable
                         or HttpStatusCode.PreconditionFailed
-                && (!partial || etag != saved!.ETag || length != saved.Length)
+                && (!partial || etag != saved!.ETag || length != saved.Length
+                    || saved.EntityLength.HasValue && saved.EntityLength != entityLength)
             )
             {
                 if (!restart)
@@ -174,14 +193,16 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
             res.EnsureSuccessStatusCode();
             if (
                 (!partial && res.StatusCode != HttpStatusCode.OK)
+                || slice.HasValue && !partial
                 || length == 0
                 || (expected > 0 && expected != length)
                 || partial
                     && (
                         range?.Unit != "bytes"
-                        || range.From != offset
+                        || range.From != checked((slice?.Start ?? 0) + offset)
                         || length == null
-                        || range.To != length - 1
+                        || range.To != (slice?.End ?? length - 1)
+                        || range.Length <= range.To
                         || res.Content.Headers.ContentLength is long size && size != length - offset
                     )
             )
@@ -191,7 +212,8 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                 identity,
                 resume == Recovery.Bytes ? etag : null,
                 length,
-                null
+                null,
+                entityLength
             );
             var clock = Stopwatch.StartNew();
             long position = offset,
@@ -269,6 +291,37 @@ public sealed class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                 )
             );
             report(position, position, Recovery.Step, 0);
+        }
+    }
+
+    private async Task<HttpResponseMessage> Send(Uri uri, RangeHeaderValue range,
+        RangeConditionHeaderValue? condition, CancellationToken ct)
+    {
+        for (var hops = 0; ; hops++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            request.Headers.Range = range;
+            request.Headers.IfRange = condition;
+            request.Headers.AcceptEncoding.ParseAdd("identity");
+            HttpResponseMessage response;
+            try
+            {
+                response = await api.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            }
+            catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+            {
+                throw new HttpRequestException(HttpRequestError.ConnectionError, "连接媒体服务器超时。", e);
+            }
+            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308))
+                return response;
+            using (response)
+            {
+                if (hops >= 4 || response.Headers.Location == null)
+                    throw new HttpRequestException("媒体重定向未提供有效目标。", null, response.StatusCode);
+                var target = new Uri(uri, response.Headers.Location);
+                uri = BiliApi.TryAsset(target.AbsoluteUri)
+                    ?? throw new HttpRequestException("媒体重定向目标不受支持。", null, response.StatusCode);
+            }
         }
     }
 }

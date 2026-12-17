@@ -313,6 +313,119 @@ Check(interrupted.Finished != null && fake.MainCount == 1
     && new Workspace(local).Data.Jobs.Single(j => j.Id == interrupted.Id).Finished != null,
     "重启恢复已经验证并发布的文件");
 
+var phaseB = new ExtendedResponses();
+using var extendedApi = new BiliApi(phaseB);
+var extended = new BiliSite(extendedApi, new BiliCatalog(extendedApi), new BiliTransfer(extendedApi, new Bandwidth()),
+    new MediaTools(local, restored));
+var expanded = extended.ExtractInputs("课 https://m.bilibili.com/cheese/play/ep730，歌曲au101\n歌单 https://www.bilibili.com/audio/am55").ToArray();
+Check(expanded.Length == 3 && !extended.Matches("https://evil.test/audio/au101")
+    && extended.Matches("https://live.bilibili.com/999"), "新增入口的分享文本、移动入口和站点约束");
+try
+{
+    await extended.Resolve("https://live.bilibili.com/999", default);
+    throw new Exception("不应生成实时直播下载项目");
+}
+catch (InvalidOperationException e) when (e.Message.Contains("直播仍在进行")) { }
+var course = await extended.Resolve(expanded[0], default);
+var courseFocus = course.Root.Walk().Single(n => n.Id == course.Focus);
+var courseFile = courseFocus.Walk().Single(n => n.File?.Media == true).File!;
+Check(course.Root.Children.Single().Title == "基础" && course.Focus == "course-lesson-730"
+    && (await extended.Inspect(courseFile, courseFile.Profile!.Defaults, default)).Access == Access.Allowed,
+    "课程专属路由、章节、课时定位和播放预检");
+var pgc = await extended.Resolve("ep730", default);
+Check(pgc.Source.Contains("/bangumi/"), "裸 EP 编号沿用番剧语义");
+var paidLesson = course.Root.Walk().Single(n => n.Id == "course-lesson-731").Children[0].File!;
+var previewNode = course.Root.Walk().Single(n => n.Id == "course-lesson-732");
+var previewFile = previewNode.Children[0].File!;
+Check((await extended.Inspect(paidLesson, paidLesson.Profile!.Defaults, default)).Access == Access.Denied
+    && previewNode.Title.Contains("试看")
+    && (await extended.Inspect(previewFile, previewFile.Profile!.Defaults, default)).Access == Access.Allowed,
+    "付费课时权限与明确授权的试看分别处理");
+phaseB.FullInsteadOfPreview = true;
+Check((await extended.Inspect(previewFile, previewFile.Profile!.Defaults, default)).Access == Access.Denied,
+    "旧试看任务遇到全片授权时要求重新确认");
+phaseB.FullInsteadOfPreview = false;
+
+var song = await extended.Resolve("au101", default);
+var songFile = song.Root.Children.Single(n => n.File?.Media == true).File!;
+var songOptions = songFile.Profile!.Defaults;
+var songInfo = await extended.Inspect(songFile, songOptions, default);
+var lyrics = song.Root.Children.Single(n => n.File?.TypeId == "lyrics").File!;
+Check(songInfo.Extension == "m4a" && songInfo.AudioBitrates?.Single() == 192000
+    && (await extended.Preview(lyrics, new(), default))?.Text?.Contains("示例歌词") == true
+    && (await extended.Inspect(songFile, songOptions with { Audio = "FLAC" }, default)).Access == Access.Denied,
+    "原生音频规格、独立歌词预览及不可用的音质");
+var menu = await extended.Resolve("am55", default);
+Check(menu.Root.HasMore, "音频列表只加载首页");
+await menu.Root.Expand(default);
+Check(menu.Root.Walk().Count(n => n.File?.Media == true) == 2
+    && menu.Root.Children.Any(n => n.Note?.Contains("失效") == true),
+    "跨页音频去重，失效曲目保留位置");
+phaseB.UseMusicSnapshot = true;
+var fallbackMenu = await extended.Resolve("am55", default);
+Check(fallbackMenu.Root.Walk().Count(n => n.File?.Media == true) == 2
+    && fallbackMenu.Root.Note?.Contains("2 首") == true, "旧版分页接口缺失时展示站点当前的真实曲目快照");
+phaseB.UseMusicSnapshot = false;
+
+var interactive = await extended.Resolve("BV1xx411c7mD", default);
+var branch = interactive.Root.Children.Single(n => n.Title == "秘密通道");
+Check(branch.HasMore && interactive.Root.Children.Any(n => n.Note?.Contains("条件") == true)
+    && interactive.Root.Children.All(n => n.Title != "隐藏"), "互动分支按需加载并保留限制");
+await branch.Expand(default);
+var path = branch.Children.Single(n => n.Label == "路径");
+var pathMedia = path.Walk().Where(n => n.File?.Media == true).Select(n => n.File!).ToArray();
+var selectedPath = new Selection(interactive);
+selectedPath.Select(interactive.Root.Id);
+await selectedPath.ResolveSelected(default);
+Check(branch.Walk().Single(n => n.Title == "返回起点").HasMore, "选择整个目录时只自动加载已经进入的互动路径");
+selectedPath.Select(path.Id);
+var firstClip = interactive.Root.Walk().First(n => n.File?.Media == true).File!;
+Check(pathMedia.Length == 2 && pathMedia[0].Key == firstClip.Key
+    && selectedPath.Plan(dir).Count(output => output.Output.File.Media) == 2
+    && branch.Walk().Single(n => n.Title == "循环").Note?.Contains("循环") == true
+    && branch.Walk().Single(n => n.Title == "返回起点").HasMore,
+    "路径按顺序交付，汇合片段使用同一引用，循环停止递归");
+var manifestFile = path.Children.Single(n => n.File?.TypeId == "interactive-path").File!;
+Check((await extended.Preview(manifestFile, new(), default))?.Text?.Contains("[301,302]") == true,
+    "互动路径顺序独立预览");
+phaseB.GraphVersion = 2;
+Check((await extended.Inspect(pathMedia[1], pathMedia[1].Profile!.Defaults, default)).Access == Access.Denied,
+    "图版本变化阻止旧任务继续");
+
+var replay = await extended.Resolve("https://live.bilibili.com/record/Rtest", default);
+var replayFile = replay.Root.Children.Single(n => n.File?.Media == true).File!;
+var replayOptions = replayFile.Profile!.Defaults;
+phaseB.Playlists["/vod/main.m3u8"] = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3,\nmedia.ts\n";
+Check((await extended.Inspect(replayFile, replayOptions, default)).Message.Contains("尚未结束"),
+    "活动 HLS 不能作为点播下载");
+phaseB.Playlists["/vod/main.m3u8"] =
+    "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key\"\n#EXTINF:3,\nmedia.ts\n#EXT-X-ENDLIST\n";
+Check((await extended.Inspect(replayFile, replayOptions, default)).Message.Contains("DRM"),
+    "HLS DRM 单独提示");
+phaseB.Playlists["/vod/main.m3u8"] =
+    "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3,\n#EXT-X-BYTERANGE:8\nmedia.ts\n#EXT-X-ENDLIST\n";
+Check((await extended.Inspect(replayFile, replayOptions, default)).Message.Contains("字节范围"),
+    "缺少同资源前序范围的 HLS 清单被拒绝");
+var sliceInput = "https://live.bilibili.com/web-cut/quick-publish.html?live_key=100&start_time=10000&end_time=10020&anchor_id=10";
+try
+{
+    await extended.Resolve(sliceInput, default);
+    throw new Exception("匿名用户不应访问授权回放");
+}
+catch (LoginRequired) { }
+if (OperatingSystem.IsWindows())
+{
+    var fixtureSession = new LocalData(Path.Combine(dir, "phase-b-account"));
+    File.WriteAllBytes(fixtureSession.Location("bili.session"),
+        ProtectedData.Protect(Encoding.UTF8.GetBytes("SESSDATA=offline"), null, DataProtectionScope.CurrentUser));
+    var ignored = new BiliAuth(extendedApi, fixtureSession);
+    var slices = await extended.Resolve(sliceInput, default);
+    Check(slices.Root.Walk().Count(n => n.File?.Media == true) == 1
+        && slices.Root.Children.Any(n => n.Note?.Contains("不可点播") == true),
+        "登录后逐段解析回放，重叠受限时段不生成任务");
+}
+Check(phaseB.PrivateRequests <= 1 && !phaseB.CookieOnAssets, "权限接口与媒体请求凭据范围");
+
 var toolDir = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
     ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shiliu", "tools", "8.1.2");
 if (MediaTools.HasPair(toolDir))
@@ -327,6 +440,7 @@ if (MediaTools.HasPair(toolDir))
         var info = new ProcessStartInfo(Path.Combine(toolDir, OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg"))
         {
             UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(arguments[^1])!,
         };
         foreach (var argument in new[] { "-v", "error", "-y" }.Concat(arguments))
             info.ArgumentList.Add(argument);
@@ -346,6 +460,78 @@ if (MediaTools.HasPair(toolDir))
     await session.Mux([Work("video.mp4"), Work("sound.m4a")], false, Work("out.mp4"), a, 3, ct,
         expected with { Chapters = 1 }, [new(0, 3000, "章节#一")]);
     Check(File.Exists(Work("out.mp4")), "FFmpeg DASH 原流合并与章节写入、FFprobe 核验");
+
+    phaseB.Assets["/song.m4a"] = await File.ReadAllBytesAsync(Work("sound.m4a"), ct);
+    phaseB.RedirectMusic = true;
+    var musicWork = Directory.CreateDirectory(Work("music")).FullName;
+    await extended.Download(new(songFile, Path.Combine(musicWork, "verified.m4a"), songOptions), musicWork, false,
+        new Progress<Transfer>(), ct);
+    Check(File.Exists(Path.Combine(musicWork, "verified.m4a")) && phaseB.UsedMediaRedirect,
+        "原生音频下载、可信 CDN 重定向和 FFprobe 核验");
+    await Encode([.. audioInput, "-t", "3", "-c:a", "libmp3lame", Work("sound.mp3")]);
+    await session.Validate(Work("sound.mp3"), Work("verified.mp3"), new(Mode: MediaMode.Audio), 3,
+        new(AudioCodec: "mp3"), ct);
+    Check(File.Exists(Work("sound.mp3")), "MP3 原音轨通过通用成品校验");
+
+    await Encode([.. videoInput, .. audioInput, "-t", "3", "-c:v", "libx264", "-g", "24", "-c:a", "aac",
+        "-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod", Work("source-ts.m3u8")]);
+    var ts = File.ReadLines(Work("source-ts.m3u8")).Where(line => line.EndsWith(".ts"))
+        .Select(line => File.ReadAllBytes(Work(line))).ToArray();
+    var tsManifest = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:50\n");
+    for (var i = 0; i < ts.Length; i++)
+    {
+        if (i == 1)
+            tsManifest.AppendLine("#EXT-X-DISCONTINUITY");
+        tsManifest.AppendLine("#EXTINF:1,").AppendLine($"#EXT-X-BYTERANGE:{ts[i].Length}" + (i == 0 ? "@0" : ""))
+            .AppendLine("joined.ts");
+    }
+    phaseB.Assets["/vod/joined.ts"] = ts.SelectMany(segment => segment).ToArray();
+    phaseB.Playlists["/vod/main.m3u8"] = tsManifest.AppendLine("#EXT-X-ENDLIST").ToString();
+    var hlsWork = Directory.CreateDirectory(Work("hls")).FullName;
+    var replayOutput = new Output(replayFile, Path.Combine(hlsWork, "verified.mp4"), replayOptions);
+    await extended.Download(replayOutput, hlsWork, false, new Progress<Transfer>(), ct);
+    Check(File.Exists(replayOutput.Path) && phaseB.FullAssetReads == ts.Length + 1,
+        "真实 TS 清单的连续字节范围、时间线断点、无损封装与成品校验");
+    var reads = phaseB.FullAssetReads;
+    await extended.Download(replayOutput, hlsWork, false, new Progress<Transfer>(), ct);
+    Check(phaseB.FullAssetReads == reads && phaseB.ProbeReads >= ts.Length,
+        "HLS 重新读取清单及版本探针后复用完整分片");
+    phaseB.AssetVersion = "v2";
+    await extended.Download(replayOutput, hlsWork, false, new Progress<Transfer>(), ct);
+    Check(phaseB.FullAssetReads == reads + ts.Length, "同长度 HLS 分片版本改变会重取");
+    phaseB.ExpireRangeOnce = true;
+    phaseB.TruncateRangeOnce = true;
+    var retryWork = Directory.CreateDirectory(Work("hls-retry")).FullName;
+    List<string> hlsStages = [];
+    await extended.Download(replayOutput with { Path = Path.Combine(retryWork, "verified.mp4") }, retryWork,
+        false, new DownloadProgress(update => hlsStages.Add(update.Stage)), ct);
+    Check(hlsStages.Contains("正在刷新下载地址") && phaseB.ResumedRange,
+        "HLS 地址过期刷新，分片短读后按强 ETag 与字节范围续传");
+
+    foreach (var (label, input, codec) in new[] { ("picture", videoInput, new[] { "-c:v", "libx264", "-g", "24" }),
+        ("sound", audioInput, new[] { "-c:a", "aac" }) })
+    {
+        var origin = Directory.CreateDirectory(Work("source-" + label)).FullName;
+        await Encode([.. input, "-t", "3", .. codec, "-f", "hls", "-hls_time", "1", "-hls_segment_type",
+            "fmp4", "-hls_playlist_type", "vod", Path.Combine(origin, "source.m3u8")]);
+        phaseB.Playlists[$"/vod/{label}/source.m3u8"] = File.ReadAllText(Path.Combine(origin, "source.m3u8"));
+        foreach (var piece in Directory.GetFiles(origin).Where(file => !file.EndsWith(".m3u8")))
+            phaseB.Assets[$"/vod/{label}/{Path.GetFileName(piece)}"] = File.ReadAllBytes(piece);
+    }
+    phaseB.Playlists["/vod/main.m3u8"] = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="普通话",DEFAULT=YES,URI="sound/source.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=320x180,FRAME-RATE=24,CODECS="avc1.640015,mp4a.40.2",AUDIO="audio"
+        picture/source.m3u8
+        """;
+    var multiTrack = await extended.Inspect(replayFile, replayOptions, ct);
+    var explicitHls = replayOptions with { MaxHeight = 180, Codec = "AVC", AudioTrack = "audio:普通话", FrameRate = 24 };
+    var separateWork = Directory.CreateDirectory(Work("separate")).FullName;
+    var separate = Path.Combine(separateWork, "verified.mp4");
+    await extended.Download(new(replayFile, separate, explicitHls), separateWork, false, new Progress<Transfer>(), ct);
+    Check(multiTrack.AudioTracks?.Single().Id == "audio:普通话" && File.Exists(separate),
+        "真实 fMP4 初始化段、独立音轨、规格选择、封装与 FFprobe 核验");
+    Check(!phaseB.CookieOnAssets, "登录不会将凭据写入媒体及清单请求");
     await session.Validate(Work("out.mp4"), Work("direct.mp4"), a, 3, expected, ct);
     handler.DirectMedia = await File.ReadAllBytesAsync(Work("out.mp4"), ct);
     var downloaded = Work("bilibili-direct.mp4");
@@ -379,6 +565,124 @@ if (MediaTools.HasPair(toolDir))
 else
     Console.WriteLine("SKIP 实际媒体工具不可用，可通过 SHILIU_FFMPEG_DIR 指定。");
 Directory.Delete(dir, true);
+
+sealed class ExtendedResponses : HttpMessageHandler
+{
+    private static string Fixture([CallerFilePath] string source = "") =>
+        Path.Combine(Path.GetDirectoryName(source)!, "fixtures", "bilibili", "phase-b.json");
+    private static readonly JsonNode Phase = JsonNode.Parse(File.ReadAllText(Fixture()))!;
+    public readonly Dictionary<string, byte[]> Assets = [];
+    public readonly Dictionary<string, string> Playlists = [];
+    public long GraphVersion = 1;
+    public bool FullInsteadOfPreview;
+    public bool UseMusicSnapshot;
+    public bool CookieOnAssets;
+    public int FullAssetReads;
+    public int ProbeReads;
+    public int PrivateRequests;
+    public bool ExpireRangeOnce;
+    public bool TruncateRangeOnce;
+    public bool ResumedRange;
+    public bool RedirectMusic;
+    public bool UsedMediaRedirect;
+    public string AssetVersion = "v1";
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        var u = request.RequestUri!;
+        var path = u.AbsolutePath;
+        var query = System.Web.HttpUtility.ParseQueryString(u.Query);
+        if (u.Host is "fixtures.bilivideo.com" or "fixtures.hdslb.com")
+            CookieOnAssets |= request.Headers.Contains("Cookie");
+        if (Playlists.TryGetValue(path, out var hls))
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(hls) });
+        if (path == "/lrc/demo.lrc")
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[00:00.00]示例歌词") });
+        if (path == "/song.m4a" && RedirectMusic)
+        {
+            var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+            redirect.Headers.Location = new Uri("https://fixtures.hdslb.com/verified-song.m4a");
+            return Task.FromResult(redirect);
+        }
+        if (path == "/verified-song.m4a")
+        {
+            UsedMediaRedirect = u.Host == "fixtures.hdslb.com" && request.Headers.Range != null;
+            path = "/song.m4a";
+        }
+        if (Assets.TryGetValue(path, out var bytes))
+        {
+            if (path == "/vod/joined.ts" && ExpireRangeOnce)
+            {
+                ExpireRangeOnce = false;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+            }
+            var range = request.Headers.Range!.Ranges.Single();
+            var start = (int)(range.From ?? 0);
+            var end = (int)(range.To ?? bytes.Length - 1);
+            if (start == end)
+                ProbeReads++;
+            else
+                FullAssetReads++;
+            var responseEnd = end;
+            if (path == "/vod/joined.ts" && start == 0 && end > 4 && TruncateRangeOnce)
+            {
+                responseEnd = end / 2;
+                TruncateRangeOnce = false;
+            }
+            if (path == "/vod/joined.ts" && request.Headers.IfRange?.EntityTag?.Tag == "\"" + AssetVersion + "\"")
+                ResumedRange |= start > 0 && start < end;
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = new ByteArrayContent(bytes[start..(responseEnd + 1)]),
+            };
+            response.Content.Headers.ContentLength = end - start + 1;
+            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(start, end, bytes.Length);
+            response.Headers.ETag = new EntityTagHeaderValue("\"" + AssetVersion + "\"");
+            return Task.FromResult(response);
+        }
+        if (UseMusicSnapshot && path == "/audio/music-service-c/web/song/of-menu")
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        var data = path switch
+        {
+            "/pugv/view/web/season/v2" => FixtureData("course"),
+            "/pgc/view/web/season" => """{"season_id":40,"title":"番剧","episodes":[{"id":730,"aid":1,"cid":1,"title":"片段"}]}""",
+            "/pugv/player/web/playurl" when query["ep_id"] == "731" => null,
+            "/pugv/player/web/playurl" => $$"""
+                {"timelength":3000,"is_preview":{{(query["ep_id"] == "732" && !FullInsteadOfPreview ? 1 : 0)}},
+                  "quality":16,"durl":[{"order":1,"size":6,"length":3000,"url":"https://fixtures.bilivideo.com/lesson.mp4"}]}
+                """,
+            "/x/web-interface/nav" => """{"wbi_img":{"img_url":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png","sub_url":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png"}}""",
+            "/x/web-interface/view" => FixtureData("interactive"),
+            "/x/player/wbi/v2" => JsonSerializer.Serialize(new { interaction = new { graph_version = GraphVersion } }),
+            "/x/stein/edgeinfo_v2" => FixtureData(query["edge_id"] == "0" ? "start" : "edge"),
+            "/audio/music-service-c/web/song/info" when u.Host == "www.bilibili.com" => FixtureData("music"),
+            "/audio/music-service-c/web/menu/info" => FixtureData("menu"),
+            "/audio/music-service-c/menus/55" when u.Host == "api.bilibili.com" =>
+                """{"songsList":[{"id":101,"title":"第一首","duration":3},{"id":102,"title":"第二首"}]}""",
+            "/audio/music-service-c/web/song/of-menu" => FixtureData(query["pn"] == "1" ? "musicFirst" : "musicNext"),
+            "/audio/music-service-c/web/url" =>
+                $$"""{"type":1,"size":{{Assets.GetValueOrDefault("/song.m4a")?.Length ?? 60000}},"cdns":["https://fixtures.bilivideo.com/song.m4a"]}""",
+            "/xlive/web-room/v1/index/getInfoByRoom" => """{"room_info":{"live_status":1}}""",
+            "/xlive/web-room/v1/record/getInfoByLiveRecord" => FixtureData("replay"),
+            "/xlive/web-room/v1/videoService/GetUserSliceStream" when query["live_uid"] == "10"
+                && u.Host == "api.live.bilibili.com" && request.Headers.Contains("Cookie") => Private(),
+            _ => throw new InvalidOperationException("Unexpected fixture request " + path),
+        };
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(data == null ? """{"code":-10403,"message":"需要购买课程"}"""
+                : "{\"code\":0,\"data\":" + data + "}")
+        });
+    }
+
+    private string Private()
+    {
+        PrivateRequests++;
+        return FixtureData("slices");
+    }
+
+    private static string FixtureData(string name) => Phase[name]!.ToJsonString();
+}
 
 sealed class DownloadProgress(Action<Transfer> report) : IProgress<Transfer>
 {

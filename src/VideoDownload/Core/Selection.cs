@@ -175,7 +175,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         while (true)
         {
             var flags = Effective();
-            var next = Nodes.FirstOrDefault(n => NeedsLoad(n) && flags[n.Id]);
+            var next = Nodes.FirstOrDefault(n => NeedsLoad(n) && flags[n.Id]
+                && (!n.LoadOnlyOnDemand || branches.GetValueOrDefault(n.Id)));
             if (next == null)
                 return;
             await next.Expand(token);

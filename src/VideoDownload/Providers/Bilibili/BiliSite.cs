@@ -41,8 +41,12 @@ public sealed partial class BiliSite(
     /// <summary>
     /// 将用户选择的上限映射到站点的画质参数。返回后仍需验证可用轨道，不假设服务器一定满足请求。
     /// </summary>
-    private async Task<Playback> Play(Part p, Options o, CancellationToken ct)
+    private async Task<PlaybackSource> Play(Part p, Options o, CancellationToken ct)
     {
+        if (p.Source is BiliSource.Replay or BiliSource.ReplaySlice)
+            return await ReplayPlayback(p, ct);
+        if (p.Source == BiliSource.Interactive)
+            await catalog.ValidateGraph(p, ct);
         var quality = o.MaxHeight switch
         {
             360 => 16,
@@ -54,14 +58,28 @@ public sealed partial class BiliSite(
         };
         var args = $"qn={quality}&fnval=4048&fnver=0&fourk=1&";
         var data =
-            p.Ep == 0
+            p.Course
+                ? await api.Get("/pugv/player/web/playurl?" + args
+                    + $"avid={p.Aid}&cid={p.Cid}&ep_id={p.Ep}&season_id={p.Season}", ct, BiliCatalog.CoursePage(p.Ep))
+                : p.Ep == 0
                 ? await api.Signed("/x/player/wbi/playurl", args + $"avid={p.Aid}&cid={p.Cid}", ct)
                 : await api.Signed(
                     "/pgc/player/web/v2/playurl",
                     args + $"ep_id={p.Ep}&season_id={p.Season}",
                     ct
                 );
-        return Playback.Parse(data, p);
+        var video = data["video_info"] as JsonObject ?? data;
+        if (video.S("hls_url") is { Length: > 0 } hls)
+        {
+            var preview = p.Source == BiliSource.CoursePreview;
+            if (preview && !Playback.IsPreview(data) && !Playback.IsPreview(video))
+                throw new InvalidOperationException("试看入口已变化，请重新解析课程。");
+            Playback.CheckRestrictions(data, preview);
+            Playback.CheckRestrictions(data["play_view_business_info"], preview);
+            Playback.CheckRestrictions(video, preview);
+            return new(Hls: BiliApi.Asset(hls));
+        }
+        return new(Media: Playback.Parse(data, p));
     }
 
     /// <summary>
@@ -70,9 +88,9 @@ public sealed partial class BiliSite(
     /// </summary>
     public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
     {
+        var part = Part.Read(file.Key);
         if (!file.Media)
         {
-            var part = Part.Read(file.Key);
             if (part.Kind == "subtitle")
             {
                 var player = await catalog.Player(part, token);
@@ -83,14 +101,25 @@ public sealed partial class BiliSite(
             }
             return new();
         }
-        var profile = BiliCatalog.VideoProfile;
+        var profile = Profile(part);
         options = profile.Effective(options);
         if (!profile.Supports(options))
             return new(Access.Denied, "当前媒体不支持所选的输出格式。");
         try
         {
-            var part = Part.Read(file.Key);
-            var media = await Play(part, options, token);
+            if (part.Source == BiliSource.Music)
+                return await InspectMusic(part, options, token);
+            var source = await Play(part, options, token);
+            if (source.Hls != null)
+                return await InspectHls(source.Hls, part, options, token);
+            if (source.Direct != null)
+            {
+                if (options.Codec != "" || options.Audio != "" || options.AudioTrack != "" || options.Range != ""
+                    || options.FrameRate > 0 || options.AudioBitrate > 0 || options.MaxHeight > 0)
+                    return new(Access.Denied, "当前直出回放未提供可选规格，请用自动规格。");
+                return new(Extension: options.Mode == MediaMode.Audio ? "m4a" : options.Container.ToLowerInvariant());
+            }
+            var media = source.Media!;
             var suggest =
                 api.Cookie == ""
                 && options.Mode != MediaMode.Audio
@@ -100,7 +129,8 @@ public sealed partial class BiliSite(
             bool estimated = false;
             string message = suggest ? media.VipQuality
                 ? "访客可直接下载，部分规格需要会员权限。登录后可重新核对。"
-                : "访客可直接下载，登录后可重新检查可用画质。" : "";
+                : "访客可直接下载，登录后可重新检查可用画质。"
+                : part.Source == BiliSource.CoursePreview ? "仅保存当前授权的试看内容。" : "";
             var access = suggest ? Access.Suggested : Access.Allowed;
             try
             {
@@ -174,6 +204,11 @@ public sealed partial class BiliSite(
         }
 
         var session = await tools.Ensure(progress, token);
+        if (p.Source == BiliSource.Music)
+        {
+            await DownloadMusic(p, output, work, session, allowRestart, progress, token);
+            return;
+        }
         var chapters = output.Options.EmbedChapters
             ? BiliAttachments.Chapters(await catalog.Player(p, token)) : [];
         if (output.Options.EmbedChapters && chapters.Count == 0)
@@ -181,7 +216,26 @@ public sealed partial class BiliSite(
         for (int attempt = 0; ; attempt++)
         {
             progress.Report(new(attempt == 0 ? "正在获取媒体信息" : "正在刷新下载地址"));
-            var media = await Play(p, output.Options, token);
+            PlaybackSource source;
+            try
+            {
+                source = await Play(p, output.Options, token);
+                if (source.Hls != null)
+                {
+                    await DownloadHls(source.Hls, p, output, work, session, allowRestart, chapters, progress, token);
+                    return;
+                }
+                if (source.Direct != null)
+                {
+                    await DownloadDirect([source.Direct], p, output, work, session, allowRestart, progress, token, new());
+                    return;
+                }
+            }
+            catch (HttpRequestException e) when (attempt == 0 && Refreshable(e))
+            {
+                continue;
+            }
+            var media = source.Media!;
             var tracks = media.Select(output.Options);
             var segmented = media.Segments.Count > 0;
             if (!segmented && output.Options.Mode == MediaMode.Audio
@@ -265,9 +319,9 @@ public sealed partial class BiliSite(
                 catch (InvalidDataException) { }
                 if (direct)
                 {
-                    await using var source = File.OpenRead(names[0]);
+                    await using var payload = File.OpenRead(names[0]);
                     await using var destination = File.Create(output.Path);
-                    await source.CopyToAsync(destination, token);
+                    await payload.CopyToAsync(destination, token);
                     return;
                 }
             }
@@ -280,7 +334,7 @@ public sealed partial class BiliSite(
     private static string ProbeCodec(string? codec) => codec switch
     {
         "AVC" => "h264", "HEVC" => "hevc", "AV1" => "av1", "AAC" => "aac", "FLAC" => "flac",
-        "E-AC-3" => "eac3", _ => "",
+        "E-AC-3" => "eac3", "MP3" => "mp3", _ => "",
     };
 
     /// <summary>

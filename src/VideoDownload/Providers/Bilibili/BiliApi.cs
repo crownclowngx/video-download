@@ -4,6 +4,8 @@ using System.Text;
 
 namespace VideoDownload.Providers.Bilibili;
 
+internal sealed class ContentMissing() : InvalidOperationException("内容已删除、链接已失效或当前不可见。");
+
 /// <summary>
 /// 仅供本站响应映射使用。可选字段缺失时返回空值，关键标识、权限和完整性还要由业务入口检查。
 /// </summary>
@@ -63,7 +65,7 @@ public sealed class BiliApi : IDisposable
     /// 只向固定的站点接口域名附带身份。校验新账号时可以显式传入候选凭据，成功前不替换现有会话。
     /// </summary>
     internal async Task<JsonObject> Raw(string path, CancellationToken ct, string? cookie = null,
-        Uri? source = null)
+        Uri? source = null, string host = ApiRoot)
     {
         await requests.WaitAsync(ct);
         try
@@ -72,7 +74,7 @@ public sealed class BiliApi : IDisposable
             // 交给用户稍后重试。不能把这一情况解释成登录失效，更不能清除已有身份。
             if (DateTimeOffset.UtcNow < retryAt)
                 throw new SiteBusy(rejection);
-            return await Request(path, ct, cookie, source);
+            return await Request(path, ct, cookie, source, host);
         }
         finally
         {
@@ -82,9 +84,12 @@ public sealed class BiliApi : IDisposable
 
     private sealed class SiteBusy(string message) : Exception(message);
 
-    private async Task<JsonObject> Request(string path, CancellationToken ct, string? cookie, Uri? source)
+    private async Task<JsonObject> Request(string path, CancellationToken ct, string? cookie, Uri? source, string host)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, ApiRoot + path);
+        if (host is not (ApiRoot or "https://www.bilibili.com" or "https://api.live.bilibili.com")
+            || !path.StartsWith('/') || path.StartsWith("//") || path.Contains('\\'))
+            throw new ArgumentException("无效的站点 API 地址。");
+        using var request = new HttpRequestMessage(HttpMethod.Get, host + path);
         if (source != null)
             request.Headers.Referrer = source;
         var value = cookie ?? Cookie;
@@ -105,6 +110,8 @@ public sealed class BiliApi : IDisposable
                 or HttpStatusCode.TooManyRequests
         )
             throw Block($"HTTP {(int)response.StatusCode}");
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new ContentMissing();
         response.EnsureSuccessStatusCode();
         var root =
             JsonNode.Parse(await response.Content.ReadAsStringAsync(ct)) as JsonObject
@@ -117,29 +124,31 @@ public sealed class BiliApi : IDisposable
     /// <summary>
     /// 将常见站点响应映射为登录阻塞、无权限和普通请求失败。已有身份被拒绝时避免循环弹出登录。
     /// </summary>
-    internal async Task<JsonObject> Get(string path, CancellationToken ct, Uri? source = null)
+    internal async Task<JsonObject> Get(string path, CancellationToken ct, Uri? source = null, string host = ApiRoot, bool requireAccount = false)
     {
         var cookie = Cookie;
-        var root = await Raw(path, ct, cookie, source);
+        if (requireAccount && cookie.Length == 0)
+            throw new LoginRequired("请登录后查看已授权的回放。");
+        var root = await Raw(path, ct, cookie, source, host);
         var code = root.N("code");
         // 已保存的身份可能失效。公开资源仍可按访客权限使用，身份保护的资源继续进入登录流程。
-        if (code == -101 && cookie.Length > 0)
+        if (code == -101 && cookie.Length > 0 && !requireAccount)
         {
-            root = await Raw(path, ct, "", source);
+            root = await Raw(path, ct, "", source, host);
             code = root.N("code");
         }
         if (code == -101)
             throw new LoginRequired("请登录后重试，已有身份可能已过期。");
-        if (code == -404)
-            throw new InvalidOperationException("内容已删除、链接已失效或当前不可见。");
-        var message = root.S("message");
+        if (code is -404 or 4511001 or 7201006 or 7201009 || code == 202 && host == "https://api.live.bilibili.com")
+            throw new ContentMissing();
+        var message = root.S("message") is { Length: > 0 } value ? value : root.S("msg");
         if (code != 0 && (message.Contains("地区") || message.Contains("区域")))
             throw new InvalidOperationException("该资源有地区限制。");
         if (code != 0 && (message.Contains("付费") || message.Contains("购买")))
             throw new InvalidOperationException("当前账号未取得该资源的付费观看权限。");
         if (code != 0 && message.Contains("会员"))
             throw new InvalidOperationException("当前资源需要相应的会员权限。");
-        if (code is -403 or -10403)
+        if (code is -403 or -10403 or 301)
         {
             throw new InvalidOperationException("当前访问权限不足，站点未返回可用资源。");
         }
@@ -220,6 +229,12 @@ public sealed class BiliApi : IDisposable
     /// <summary>
     /// 媒体、字幕和封面的地址来自外部响应。只接受已知资源域和标准端口，统一使用 HTTPS。
     /// </summary>
+    internal static Uri? TryAsset(string raw)
+    {
+        try { return Asset(raw); }
+        catch (InvalidOperationException) { return null; }
+    }
+
     public static Uri Asset(string raw)
     {
         if (raw.StartsWith("//"))

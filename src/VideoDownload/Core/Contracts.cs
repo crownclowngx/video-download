@@ -78,6 +78,8 @@ public sealed class Node(string id, string title)
     public Resource? File { get; init; }
     public List<Node> Children { get; } = [];
     public PageLoader? LoadPage { get; set; }
+    /// <summary>仅手动展开或直接选中时加载，例如分支的下一步选项。</summary>
+    public bool LoadOnlyOnDemand { get; init; }
     /// <summary>
     /// 加载器可能产生的可选文件类型。关闭全部声明的类型时可以跳过该加载器。
     /// 空列表表示普通目录，即使当下没有已知文件，选中后也须核对其余目录。

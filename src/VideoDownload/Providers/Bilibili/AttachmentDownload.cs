@@ -17,6 +17,16 @@ public sealed partial class BiliSite
     /// </summary>
     private async Task<FilePreview> ReadAttachment(Part part, Options options, CancellationToken ct)
     {
+        if (part.Kind == "interactive-path")
+        {
+            await catalog.ValidateGraph(part, ct);
+            return new(JsonSerializer.Serialize(new { aid = part.Aid, graph_version = part.Context,
+                cids = part.Language.Split(',').Select(long.Parse).ToArray() }));
+        }
+        if (part.Kind == "lyrics" || part.Kind is "metadata" or "description"
+            && part.Source is BiliSource.Course or BiliSource.CoursePreview or BiliSource.Music
+                or BiliSource.Replay or BiliSource.ReplaySlice)
+            return await ExtendedAttachment(part, ct);
         switch (part.Kind)
         {
             case "subtitle":
@@ -90,12 +100,23 @@ public sealed partial class BiliSite
     /// 在同一个超时预算内读取附件响应头和正文。流式限制大小，覆盖服务端没有声明长度的情形。
     /// uri 由本站接口地址或已校验的资源 URL 构成。
     /// </summary>
-    private async Task<byte[]> ReadAsset(Uri uri, CancellationToken ct)
+    private async Task<byte[]> ReadAsset(Uri uri, CancellationToken ct) =>
+        (await ReadAssetResponse(uri, ct)).Bytes;
+
+    private async Task<(byte[] Bytes, Uri FinalUri)> ReadAssetResponse(Uri uri, CancellationToken ct,
+        bool redirects = false, int hops = 0)
     {
         const int limit = 16 * 1024 * 1024;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         using var response = await api.Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        if (redirects && (int)response.StatusCode is >= 300 and < 400)
+        {
+            if (hops >= 4 || response.Headers.Location == null)
+                throw new InvalidOperationException("媒体清单重定向无效。");
+            var next = BiliApi.Asset(new Uri(uri, response.Headers.Location).AbsoluteUri);
+            return await ReadAssetResponse(next, deadline.Token, redirects, hops + 1);
+        }
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
         using var bytes = new MemoryStream();
@@ -107,7 +128,62 @@ public sealed partial class BiliSite
                 throw new InvalidDataException("站点返回的附件超过大小限制。");
             bytes.Write(buffer, 0, read);
         }
-        return bytes.ToArray();
+        return (bytes.ToArray(), uri);
+    }
+
+    private async Task<FilePreview> ExtendedAttachment(Part part, CancellationToken ct)
+    {
+        var data = part.Course ? await catalog.CourseInfo(part.Ep, true, ct)
+            : part.Source == BiliSource.Music ? await catalog.MusicInfo(part.Aid, ct)
+            : await catalog.ReplayInfo(part, ct);
+        if (part.Kind == "lyrics")
+        {
+            var url = data.S("lyric");
+            if (url.Length == 0)
+                throw new InvalidOperationException("曲目当前未提供歌词。");
+            var lyric = Decode(await ReadLyric(BiliApi.Asset(url), ct));
+            if (string.IsNullOrWhiteSpace(lyric) || lyric.TrimStart().StartsWith('<'))
+                throw new InvalidOperationException("站点未返回可用的歌词。");
+            return new(lyric);
+        }
+        var description = part.Course ? data.S("subtitle") : data.S("intro");
+        if (part.Kind == "description")
+        {
+            if (string.IsNullOrWhiteSpace(description))
+                throw new InvalidOperationException("站点当前未提供简介。");
+            return new(description);
+        }
+        var lesson = part.Course ? BiliCatalog.Lessons(data).FirstOrDefault(row => row.N("id") == part.Ep) : null;
+        return new(new JsonObject
+        {
+            ["title"] = lesson?.S("title") ?? data.S("title"),
+            ["description"] = description,
+            ["duration_seconds"] = part.Seconds,
+            ["source"] = part.Course ? BiliCatalog.CoursePage(part.Ep).AbsoluteUri
+                : part.Source == BiliSource.Music ? BiliCatalog.MusicPage(part.Aid).AbsoluteUri
+                : part.Source == BiliSource.Replay ? "https://live.bilibili.com/record/" + part.Context : null,
+            ["start_time"] = part.Source == BiliSource.ReplaySlice ? part.Cid : null,
+            ["end_time"] = part.Source == BiliSource.ReplaySlice ? part.Ep : null,
+        }.ToJsonString());
+    }
+
+    private async Task<byte[]> ReadLyric(Uri source, CancellationToken ct)
+    {
+        var hosts = source.Host is "i0.hdslb.com" or "i1.hdslb.com" or "i2.hdslb.com"
+            ? new[] { source.Host, "i0.hdslb.com", "i1.hdslb.com", "i2.hdslb.com" }.Distinct().ToArray()
+            : [source.Host];
+        foreach (var host in hosts)
+        {
+            var address = new UriBuilder(source) { Host = host }.Uri;
+            try
+            {
+                return (await ReadAssetResponse(address, ct, redirects: true)).Bytes;
+            }
+            catch (HttpRequestException e) when (host != hosts[^1] && (e.StatusCode == null
+                || e.StatusCode is System.Net.HttpStatusCode.NotFound or >= System.Net.HttpStatusCode.InternalServerError))
+            { }
+        }
+        throw new InvalidOperationException("歌词资源暂不可用。");
     }
 
     /// <summary>按 UTF-8 读取站点文字响应，识别开头的字节顺序标记。</summary>

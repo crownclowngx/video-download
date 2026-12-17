@@ -6,6 +6,8 @@ namespace VideoDownload.Providers.Bilibili;
 /// 站点内部使用的稳定定位信息。普通投稿依靠 Aid 和 Cid 定位，剧集还需 Ep 和 Season。
 /// Kind 标识正文或附件类型。需要二次定位时，最后一段保存字幕轨道标识或去掉查询参数的封面路径。
 /// </summary>
+internal enum BiliSource { Video, Course, CoursePreview, Music, Replay, Interactive, ReplaySlice }
+
 internal record Part(
     long Aid,
     long Cid,
@@ -13,16 +15,36 @@ internal record Part(
     long Season,
     long Seconds,
     string Kind = "media",
-    string Language = ""
+    string Language = "",
+    BiliSource Source = BiliSource.Video,
+    string Context = ""
 )
 {
-    public string Key => $"{Aid}:{Cid}:{Ep}:{Season}:{Seconds}:{Kind}:{Language}";
+    public string Key
+    {
+        get
+        {
+            var value = $"{Aid}:{Cid}:{Ep}:{Season}:{Seconds}:{Kind}:{Language}";
+            return Source == BiliSource.Video ? value : $"{Source}/{Context}/{value}";
+        }
+    }
+    public bool Course => Source is BiliSource.Course or BiliSource.CoursePreview;
 
     /// <summary>
     /// 最多拆分七段，避免封面地址中的冒号被误当作字段分隔符。
     /// </summary>
     public static Part Read(string key)
     {
+        var source = BiliSource.Video;
+        var context = "";
+        var prefix = key.IndexOf('/');
+        if (prefix > 0 && Enum.TryParse(key[..prefix], out BiliSource type))
+        {
+            var second = key.IndexOf('/', prefix + 1);
+            context = key[(prefix + 1)..second];
+            source = type;
+            key = key[(second + 1)..];
+        }
         var a = key.Split(':', 7);
         return new(
             long.Parse(a[0]),
@@ -30,8 +52,7 @@ internal record Part(
             long.Parse(a[2]),
             long.Parse(a[3]),
             long.Parse(a[4]),
-            a[5],
-            a[6]
+            a[5], a[6], source, context
         );
     }
 }
@@ -86,6 +107,8 @@ public sealed partial class BiliCatalog(BiliApi api)
             }
             if (!BiliUrlParser.Host(uri) || BiliUrlParser.IsShort(uri))
                 throw new InvalidOperationException("短链目标无效或重定向过多。");
+            if (BiliUrlParser.Extra(uri) is { } extra)
+                return await ResolveExtra(extra.Kind, extra.Id, ct);
             if (BiliUrlParser.Collection(uri) is { } collection)
                 return await Collection(collection.Owner, collection.List, collection.Series, ct);
             text = BiliUrlParser.Video(uri) + uri.Query;
@@ -109,6 +132,7 @@ public sealed partial class BiliCatalog(BiliApi api)
         {
             "bv" => await Video("bvid=BV" + id[2..], number, ct),
             "av" => await Video("aid=" + id[2..], number, ct),
+            "au" or "am" => await ResolveExtra(id[..2].ToLowerInvariant(), id[2..], ct),
             _ => await Season(id.ToLowerInvariant(), ct),
         };
     }
@@ -127,6 +151,8 @@ public sealed partial class BiliCatalog(BiliApi api)
         var title = data.S("title");
         if (aid <= 0 || title == "")
             throw new InvalidOperationException("未取得视频信息。");
+        if (data["rights"].Flag("is_stein_gate"))
+            return await Interactive(data, number, ct);
         var season = data["ugc_season"];
         // 同一作品可能在合集的不同区域重复列出。当前层按作品去重，再按各自的分 P 展开。
         var list = season
@@ -317,10 +343,13 @@ public sealed partial class BiliCatalog(BiliApi api)
         string? number,
         string pic,
         bool singleVideo = false,
-        string description = ""
+        string description = "",
+        string? identity = null
     )
     {
-        var id = $"{part.Aid}.{part.Cid}.{part.Ep}";
+        var countId = part.Source == BiliSource.Video ? $"{part.Aid}.{part.Cid}.{part.Ep}"
+            : $"{part.Source}.{part.Aid}.{part.Cid}.{part.Ep}";
+        var id = identity ?? countId;
         var node = new Node(id, title)
         {
             Number = number,
@@ -345,8 +374,8 @@ public sealed partial class BiliCatalog(BiliApi api)
             part.Key,
             "视频",
             "mp4",
-            id,
-            part.Ep > 0 ? "集" : singleVideo ? "条视频" : "P",
+            countId,
+            part.Course ? "课时" : part.Source == BiliSource.Interactive ? "片段" : part.Ep > 0 ? "集" : singleVideo ? "条视频" : "P",
             TypeId: "video",
             Media: true
         ) { Profile = VideoProfile };
@@ -412,7 +441,8 @@ public sealed partial class BiliCatalog(BiliApi api)
     /// 获取当前身份下的播放器快照。字幕地址只在本次查询和执行使用，章节数据可按当前轨道写入成品。
     /// </summary>
     internal Task<JsonObject> Player(Part p, CancellationToken ct) =>
-        api.Signed("/x/player/wbi/v2", $"aid={p.Aid}&cid={p.Cid}", ct);
+        api.Signed("/x/player/wbi/v2", $"aid={p.Aid}&cid={p.Cid}"
+            + (p.Course ? $"&ep_id={p.Ep}&season_id={p.Season}" : ""), ct);
 
     /// <summary>用语言和服务端轨道标识区分同语言的字幕，地址刷新不会改变这个引用。</summary>
     internal static string SubtitleKey(JsonObject track) =>

@@ -28,20 +28,28 @@ internal record Playback(
     /// 兼容普通投稿与剧集的响应包装。先排除受限媒体和试看，再构建可选轨道。
     /// 视频时长与原目录明显不符时中止，避免误把短片交付为完整作品。
     /// </summary>
+    internal static bool IsPreview(JsonNode? node) => node.Flag("is_preview") || node.Flag("is_preview_video")
+        || node.Flag("is_ugc_pay_preview") || node.Flag("is_trial") || node.Flag("is_audition");
+
+    internal static void CheckRestrictions(JsonNode? node, bool preview = false)
+    {
+        if (!preview && IsPreview(node))
+            throw new InvalidOperationException("当前仅有试看内容，无法保存完整视频。");
+        if (node.Flag("is_drm") || node.Flag("drm") || (node?["rights"]).Flag("is_drm"))
+            throw new InvalidOperationException("该资源受 DRM 保护。");
+        if (node.Flag("area_limit") || (node?["rights"]).Flag("area_limit"))
+            throw new InvalidOperationException("该资源有地区限制。");
+        if (!(preview && IsPreview(node)) && (node.Flag("need_pay") || (node?["rights"]).Flag("need_pay")))
+            throw new InvalidOperationException("当前账号未取得该资源的付费观看权限。");
+    }
+
     public static Playback Parse(JsonObject response, Part part)
     {
         var data = response["video_info"] as JsonObject ?? response;
-        static void Validate(JsonNode? node)
-        {
-            if (node.Flag("is_preview") || node.Flag("is_preview_video") || node.Flag("is_ugc_pay_preview"))
-                throw new InvalidOperationException("当前仅有试看内容，无法保存完整视频。");
-            if (node.Flag("is_drm") || node.Flag("drm") || (node?["rights"]).Flag("is_drm"))
-                throw new InvalidOperationException("该资源受 DRM 保护。");
-            if (node.Flag("area_limit") || (node?["rights"]).Flag("area_limit"))
-                throw new InvalidOperationException("该资源有地区限制。");
-            if (node.Flag("need_pay") || (node?["rights"]).Flag("need_pay"))
-                throw new InvalidOperationException("当前账号未取得该资源的付费观看权限。");
-        }
+        var preview = part.Source == BiliSource.CoursePreview;
+        if (preview && !IsPreview(data) && !IsPreview(response) && !IsPreview(response["play_view_business_info"]))
+            throw new InvalidOperationException("试看入口已变化，请重新解析课程并确认课时。");
+        void Validate(JsonNode? node) => CheckRestrictions(node, preview);
         // 剧集的访问限制可能在播放业务信息中，媒体字段则主要描述轨道和时长。
         Validate(response);
         Validate(response["play_view_business_info"]);
@@ -49,6 +57,8 @@ internal record Playback(
         var seconds = data.N("timelength") / 1000;
         if (seconds == 0)
             seconds = data["dash"].N("duration");
+        if (preview && (seconds == 0 || part.Seconds > 0 && Math.Abs(part.Seconds - seconds) > 3))
+            throw new InvalidOperationException("站点未返回可核对的试看时长。");
         if (part.Seconds > 0 && seconds > 0 && seconds < part.Seconds * .94 - 2)
             throw new InvalidOperationException("媒体时长不完整，可能仅提供试看。");
         var formats = data.Rows("support_formats").ToArray();
@@ -193,6 +203,7 @@ internal record Playback(
     public static string AudioExtension(string codec) => codec switch
     {
         "FLAC" => "flac",
+        "MP3" => "mp3",
         "E-AC-3" => "eac3",
         _ => "m4a",
     };

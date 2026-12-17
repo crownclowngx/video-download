@@ -48,6 +48,8 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 按[通用下载契约](protocol-evolution.md)声明类型标识、可选分页和输出规格。每个文件显式声明类型标识，固定格式文件提供扩展名即可省略输出选项。不同类型可按组设置，单个文件可以覆盖。来源声明可选格式和成品后缀，选择器统一生成预览。预检返回的后缀改变时，返回选择页重新确认。公共层不推断编码与后缀的对应关系。
 
+节点可用 `LoadOnlyOnDemand` 明确标记只能由用户展开或直接选中的延迟子目录。该标记用于逐步探索的分支，避免继承勾选和「展开全部」请求整张图。已加载的内容仍参与普通选择和提交。媒体成品按扩展名核验实际容器与轨道，纯音频可校验 MP3。
+
 ### 登录与权限
 
 遵循[通用登录能力与站点策略](authentication.md)。按当前操作、文件和规格判断访问条件。建议登录可跳过，只有必须登录的部分进入待登录流程。公共协调器按注册信息调用站点策略，视图按交互类型展示，成功后复查权限并恢复触发位置。
@@ -67,7 +69,7 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 ## 用实际场景核对边界
 
-B 站 V1.0 的实施顺序见 [阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。构建、离线用例和真实账号待验项见 [阶段 A 验收记录](bilibili/phase-a-verification.md)。首版解析与传输设计、阶段 0 交付记录见 [Bilibili 下载适配器开发计划（历史）](bilibili/bilibili-download-adapter.md)。
+B 站 V1.0 的实施顺序见 [阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。构建、离线用例和真实账号待验项见 [阶段 A 验收记录](bilibili/phase-a-verification.md)。新增内容入口的路线与实测见 [阶段 B 实施计划](bilibili/phase-b-implementation-plan.md) 和 [阶段 B 验收记录](bilibili/phase-b-verification.md)。首版解析与传输设计、阶段 0 交付记录见 [Bilibili 下载适配器开发计划（历史）](bilibili/bilibili-download-adapter.md)。
 
 - **层级变化**。在目录中插入一个仅用于组织的节点，原快捷范围仍指向同一批文件，计数和保存路径保持不变。
 - **跨站点会议**。资源库的一场报告可以同时引用视频站点和独立的 PDF。只选公开讲义时，无需登录视频站点。订阅内容变化不改变已提交的任务。

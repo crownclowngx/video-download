@@ -22,7 +22,8 @@ var local = new LocalData(dir);
 var workspace = new Workspace(local);
 workspace.Data.Directory = dir;
 var auth = new FixtureAuth();
-using var api = new BiliApi(new PlaybackResponses());
+var playback = new PlaybackResponses();
+using var api = new BiliApi(playback);
 var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth()),
     new MediaTools(local, workspace));
 var sites = new Sites([new FixtureSite(), bili], [auth]);
@@ -218,6 +219,47 @@ if (!string.IsNullOrWhiteSpace(phaseScreens))
     window.Height = 640;
     Capture(phaseScreens, "phase-a-compact");
 }
+workspace.Data.Directory = dir;
+window.Width = 1280;
+window.Height = 850;
+if (window.ActualThemeVariant != Avalonia.Styling.ThemeVariant.Dark)
+    Click("切换主题");
+Click("返回");
+Controls<TextBox>().First().Text = "https://www.bilibili.com/cheese/play/ep730";
+Click("解析链接");
+Expect("示例课程");
+Expect("免费课时");
+Expect("1 课时");
+Click("全部文件");
+Expect("01 免费课时.mp4");
+Click("关闭");
+
+Click("返回");
+Controls<TextBox>().First().Text = "au101";
+Click("解析链接");
+Expect("示例单曲");
+Expect("1 首");
+Click("全部文件");
+Expect("示例单曲.m4a");
+Click("关闭");
+Click("切换主题");
+window.Width = 900;
+window.Height = 640;
+Click("返回");
+Controls<TextBox>().First().Text = "av200";
+Click("解析链接");
+Expect("分支示例");
+Expect("秘密通道");
+Click("展开全部");
+if (playback.EdgeLoads != 0)
+    throw new Exception("展开全部不应加载互动分支");
+Click("展开");
+Expect("下载此路径的片段");
+if (playback.EdgeLoads != 1)
+    throw new Exception("手动展开应只读取当前分支");
+if (!string.IsNullOrWhiteSpace(phaseScreens))
+    Capture(phaseScreens, "phase-b-compact");
+Console.WriteLine("PASS 新入口使用同一选择器，互动分支按需显示");
 window.Close();
 Directory.Delete(dir, true);
 
@@ -327,6 +369,11 @@ sealed class FixtureSite : ISite
 
 sealed class PlaybackResponses : HttpMessageHandler
 {
+    private static string Fixture([System.Runtime.CompilerServices.CallerFilePath] string source = "") =>
+        Path.Combine(Path.GetDirectoryName(source)!, "fixtures", "bilibili", "phase-b.json");
+    private static readonly System.Text.Json.Nodes.JsonNode Phase =
+        System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Fixture()))!;
+    public int EdgeLoads { get; private set; }
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         if (request.RequestUri!.AbsolutePath == "/sub.json")
@@ -334,8 +381,16 @@ sealed class PlaybackResponses : HttpMessageHandler
             {
                 Content = new StringContent("""{"body":[{"from":0,"to":1,"content":"用于离线回归的字幕"}]}"""),
             });
+        var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);
         var data = request.RequestUri!.AbsolutePath switch
         {
+            "/pugv/view/web/season/v2" => Phase["course"]!.ToJsonString(),
+            "/audio/music-service-c/web/song/info" => Phase["music"]!.ToJsonString(),
+            "/audio/music-service-c/web/url" =>
+                """{"type":1,"size":60000,"cdns":["https://fixtures.bilivideo.com/song.m4a"]}""",
+            "/x/stein/edgeinfo_v2" when query["edge_id"] == "0" => Phase["start"]!.ToJsonString(),
+            "/x/stein/edgeinfo_v2" => Edge(),
+            "/x/web-interface/view" when query["aid"] == "200" => Phase["interactive"]!.ToJsonString(),
             "/x/web-interface/view" => """
                 {"aid":1,"bvid":"BV1xx411c7mD","title":"公开课程","pic":"https://i0.hdslb.com/cover.jpg",
                  "pages":[{"cid":11,"part":"第一节","page":1},{"cid":12,"part":"第二节","page":2}]}
@@ -343,9 +398,9 @@ sealed class PlaybackResponses : HttpMessageHandler
             "/x/web-interface/nav" =>
                 """{"wbi_img":{"img_url":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png","sub_url":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png"}}""",
             "/x/player/wbi/v2" => """
-                {"subtitle":{"subtitles":[{"lan":"zh","lan_doc":"中文","subtitle_url":"https://test.hdslb.com/sub.json"}]}}
+                {"interaction":{"graph_version":1},"subtitle":{"subtitles":[{"lan":"zh","lan_doc":"中文","subtitle_url":"https://test.hdslb.com/sub.json"}]}}
                 """,
-            "/x/player/wbi/playurl" => """
+            "/pugv/player/web/playurl" or "/x/player/wbi/playurl" => """
                 {"dash":{"duration":10,"video":[
                   {"id":64,"codecs":"avc1","width":1280,"height":720,"frameRate":"30000/1001","bandwidth":900000,"baseUrl":"https://test.bilivideo.com/v"}],
                   "audio":[{"id":1,"codecs":"mp4a","bandwidth":128000,"baseUrl":"https://test.bilivideo.com/a"}],
@@ -357,5 +412,11 @@ sealed class PlaybackResponses : HttpMessageHandler
         {
             Content = new StringContent("""{"code":0,"data":""" + data + "}"),
         });
+    }
+
+    private string Edge()
+    {
+        EdgeLoads++;
+        return Phase["edge"]!.ToJsonString();
     }
 }

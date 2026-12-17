@@ -342,9 +342,9 @@ public partial class MainWindow
                 _ = LoadBranch(s,
                     async ct =>
                     {
-                        while (s.Nodes.FirstOrDefault(s.NeedsLoad) is { } branch)
+                        while (s.Nodes.FirstOrDefault(n => !n.LoadOnlyOnDemand && s.NeedsLoad(n)) is { } branch)
                             await branch.Expand(ct);
-                        s.Expanded.UnionWith(s.Nodes.Select(n => n.Id));
+                        s.Expanded.UnionWith(s.Nodes.Where(n => !n.LoadOnlyOnDemand || !n.HasMore).Select(n => n.Id));
                     }
                 ),
             "",

@@ -264,6 +264,7 @@ public sealed class MediaSession(string directory)
             ".mkv" => formats.Contains("matroska"),
             ".eac3" => formats.Contains("eac3"),
             ".flac" => formats.Contains("flac"),
+            ".mp3" => formats.Contains("mp3"),
             _ => false,
         };
         var length = new FileInfo(input).Length;
@@ -280,7 +281,7 @@ public sealed class MediaSession(string directory)
             throw new InvalidDataException("成品大小、容器或轨道数量与预期不符，已保留源文件。");
         var videoCodec = video.Length == 0 ? "" : Field(video[0], "codec_name");
         var audioCodec = audio.Length == 0 ? "" : Field(audio[0], "codec_name");
-        var requiredAudio = ext switch { ".m4a" => "aac", ".eac3" => "eac3", ".flac" => "flac", _ => expected.AudioCodec };
+        var requiredAudio = ext switch { ".m4a" => "aac", ".eac3" => "eac3", ".flac" => "flac", ".mp3" => "mp3", _ => expected.AudioCodec };
         if (expected.VideoCodec.Length > 0 && expected.VideoCodec != videoCodec
             || requiredAudio.Length > 0 && requiredAudio != audioCodec)
             throw new InvalidDataException("成品编码与所选规格不符，已保留源文件。");
