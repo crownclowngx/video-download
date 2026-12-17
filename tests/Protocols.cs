@@ -35,7 +35,7 @@ try
         new("csv", "表格", "csv"), new("json", "结构化数据", "json")]);
     var data = new Resource("docs", "d1", "资料", "csv", "1", "场", TypeId: "data") { Profile = tables };
     var pdf = new Resource("docs", "pdf", "资料", "pdf", "1", "场", TypeId: "handout");
-    var audio = new Resource("tapes", "record", "录音", "m4a", "1", "场", TypeId: "sound", Media: true)
+    var audio = new Resource("tapes", "record", "录音", "m4a", "1", "场", TypeId: "sound")
     {
         Profile = new("recording", Media: new([new(MediaMode.Audio,
                 NativeFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "无损", "flac")])])),
@@ -261,6 +261,18 @@ try
     Check(lostChapters.Ready.Count == 0 && lostChapters.Changes.Single().Requested.Media!.EmbedChapters
         && !lostChapters.Changes.Single().Proposed.Media!.EmbedChapters, "历史章节能力消失不能静默降级");
 
+    var fixedReport = Item("memo", pdf);
+    var memo = Session(fixedReport);
+    memo.Restore([new(pdf.Reference, "past/memo.csv", new())]);
+    var extensionChange = await Inspect(memo);
+    Check(extensionChange.Ready.Count == 0 && extensionChange.Changes.Count == 1,
+        "固定 CSV 变 PDF 需确认，即使两次都是空选项");
+    memo.Override(fixedReport, extensionChange.Changes.Single().Proposed);
+    Check((await Inspect(memo)).Ready.Count == 1, "接受新固定后缀后重新核对");
+    var renamedMemo = Session(fixedReport);
+    renamedMemo.Restore([new(pdf.Reference, "archive/old.PDF", new())]);
+    Check((await Inspect(renamedMemo)).Ready.Count == 1, "改名、移动和后缀大小写不改变固定格式");
+
     var lazyRequests = 0;
     var lazy = new Node("lazy", "后续选项")
     {
@@ -278,7 +290,7 @@ try
     await explore.ResolveSelected(default);
     Check((await Inspect(explore)).Ready.Single().Node.Id == "leaf" && lazyRequests == 1, "直接选中补齐当前分支");
 
-    var fixedVideo = new Resource("docs", "fixed", "视频", "mp4", "", "", "movie", Media: true)
+    var fixedVideo = new Resource("docs", "fixed", "视频", "mp4", "", "", "movie")
     {
         Profile = new("fixed-video", Media: new([new(MediaMode.VideoAndAudio)])),
     };
@@ -292,6 +304,30 @@ try
     Check(Session(Item("lecture", fixedVideo), qualitySettings).Batch(fixedVideo).Media!.QualityLimit == 3
         && Session(Item("lecture", remapped), qualitySettings).Batch(remapped).Media!.QualityLimit == 0,
         "按站点和配置组记忆画质档位，不传播给另一站点");
+
+    var sized = qualitySession.Plan(dir).Single().Output;
+    var bandwidth = fixedVideo with { Profile = fixedVideo.Profile! with { Id = "bandwidth" } };
+    var switched = Session(Item("lecture", bandwidth));
+    switched.Restore([System.Text.Json.JsonSerializer.Deserialize<Output>(
+        System.Text.Json.JsonSerializer.Serialize(sized))!]);
+    var changedQuality = await Inspect(switched);
+    Check(changedQuality.Ready.Count == 0 && changedQuality.Changes.Single().Requested.Media!.QualityLimit == 3
+        && changedQuality.Changes.Single().Proposed.Media!.QualityLimit == 0,
+        "同一资源的画质档位跨配置组不能复用数值");
+    var unchanged = Session(Item("lecture", fixedVideo));
+    unchanged.Restore([sized]);
+    Check((await Inspect(unchanged)).Ready.Single().Output.Options.Media!.QualityLimit == 3,
+        "相同配置组的历史档位可直接复用");
+
+    var legacy = Session(Item("lecture", fixedVideo));
+    legacy.Restore([sized with { OptionScope = null }]);
+    Check((await Inspect(legacy)).Changes.Count == 1, "旧历史缺少画质作用域时要求确认");
+    var sameLimit = Session(Item("lecture", bandwidth));
+    sameLimit.SetBatch(bandwidth, sized.Options);
+    workspace.Data.Jobs.Add(new Job { Title = "档位", Source = "video", Directory = dir, Files = [new(sized)] });
+    Check((await Inspect(sameLimit)) is { Ready.Count: 1, Renamed.Count: 1 }
+        && (await Inspect(unchanged)).Ready.Count == 0, "同数值不同画质组按路径冲突处理，同组才判重");
+    workspace.Data.Jobs.Clear();
 
     var radio = audio with { Site = "docs", Profile = new("radio", Media: new([
         new(MediaMode.Audio, Containers: [new("m4a", "M4A", "m4a"), new("mka", "Matroska", "mka")])

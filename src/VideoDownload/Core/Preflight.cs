@@ -7,7 +7,8 @@ namespace VideoDownload.Core;
 public sealed class Preflight
 {
     public List<(Node Node, Output Output)> Ready { get; } = [];
-    public record SpecChange(Node Node, Options Requested, Options Proposed);
+    public record SpecChange(Node Node, Options Requested, Options Proposed,
+        string? PreviousExtension, string CurrentExtension);
     public List<SpecChange> Changes { get; } = [];
     public List<string> Problems { get; } = [];
     public HashSet<string> LoginSites { get; } = [];
@@ -22,7 +23,7 @@ public sealed class Preflight
     public bool Estimated { get; private set; }
 
     // 任务身份使用稳定引用、有效规格与规范化路径。
-    private readonly record struct Identity(ResourceRef File, Options Options, string Path)
+    private readonly record struct Identity(ResourceRef File, Options Options, string? Scope, string Path)
     {
         public static Identity For(Output output)
         {
@@ -32,6 +33,7 @@ public sealed class Preflight
             return new(
                 file,
                 output.Options,
+                output.OptionScope,
                 OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path
             );
         }
@@ -87,9 +89,10 @@ public sealed class Preflight
                 result.Problems.Add(name + " · 所选规格已不可用，请调整。");
                 continue;
             }
-            if (selection.ChangedIntent(node, output.Options) is { } requested)
+            if (selection.ChangedIntent(node, output) is { } requested)
             {
-                result.Changes.Add(new(node, requested, output.Options));
+                result.Changes.Add(new(node, requested.Requested, output.Options,
+                    requested.FixedExtension, Path.GetExtension(output.Path)));
                 result.Problems.Add(name + " · 原输出规格已变化，请确认当前规格。");
                 continue;
             }

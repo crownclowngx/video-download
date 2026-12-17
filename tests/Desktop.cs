@@ -441,6 +441,26 @@ foreach (var shape in new[] { "self", "child" })
     Click("返回");
 }
 Console.WriteLine("PASS 正文挂在自身或子节点时，附录预取和清单一致");
+// 同一引用、空选项、成品格式改变。检查取消与接受两条路径，避免仅比较空选项。
+var pastMemo = new Job
+{
+    Title = "旧讲义", Source = "self", Site = sampleSite.Id, Directory = dir, Finished = DateTime.Now,
+    Files = [new Entry(new(new(sampleSite.Id, "main"), Path.Combine(dir, "旧讲义.csv"), new())) { State = Status.Completed }],
+};
+queue.Jobs.Add(pastMemo);
+Click("历史记录");
+Click("再次下载");
+Click("加入队列");
+Expect(".csv → .pdf");
+Click("返回修改");
+Click("加入队列");
+Expect(".csv → .pdf");
+Click("采用当前规格并返回核对");
+Expect("加入队列");
+if (queue.Jobs.Count(j => j.Source == "self") != 1)
+    throw new Exception("接受固定格式变化不应自动提交");
+Click("下载队列");
+queue.Jobs.Remove(pastMemo);
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
@@ -627,7 +647,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
         {
             var radio = new Node("radio", "广播")
             {
-                File = new Resource(Id, "radio", "节目录音", "m4a", "1", "期", "radio", Media: true)
+                File = new Resource(Id, "radio", "节目录音", "m4a", "1", "期", "radio")
                 {
                     Profile = new("radio", Media: new([new(MediaMode.Audio, Containers: [
                         new("m4a", "M4A", "m4a"), new("mka", "Matroska", "mka")])])),
@@ -639,7 +659,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
         {
             var book = new Node("book", "有声书")
             {
-                File = new Resource(Id, "book", "读物", "m4a", "book", "本", "book", Media: true)
+                File = new Resource(Id, "book", "读物", "m4a", "book", "本", "book")
                 {
                     Profile = new(BookChapters ? "book" : "plain", Media: new([new(MediaMode.Audio, CanEmbedChapters: BookChapters),
                         new(MediaMode.Video, Containers: [new("mp4", "MP4", "mp4")])])),
@@ -652,7 +672,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
             if (Failures.TryDequeue(out var error))
                 throw error;
             var group = new Node("group", "访谈");
-            var file = new Resource(Id, "audio1", "录音", "m4a", "", "", "sound", Media: true)
+            var file = new Resource(Id, "audio1", "录音", "m4a", "", "", "sound")
                 { Profile = new("recordings", Media: new([new(MediaMode.Audio)])) };
             group.Children.Add(new("first", "第一份录音") { File = file });
             group.Children.Add(new("second", "第二份录音") { File = file with { Key = "audio2" } });
@@ -691,7 +711,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
             {
                 Profile = new("table", Formats: [new("csv", "CSV", "csv"), new("json", "JSON", "json")]),
             };
-            var sound = new Resource(Id, "record", "录音", "m4a", "1", "场", TypeId: "audio", Media: true)
+            var sound = new Resource(Id, "record", "录音", "m4a", "1", "场", TypeId: "audio")
             {
                 Profile = new("audio", Media: new([new(MediaMode.Audio,
                         NativeFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "FLAC", "flac")])])),

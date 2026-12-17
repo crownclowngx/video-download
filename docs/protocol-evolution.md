@@ -50,7 +50,7 @@ ISite 的主要操作是 Matches、Resolve、Inspect、Download。支持分享�
 | --- | --- | --- | --- |
 | Format | 声明互斥输出的普通文件 | 同配置组可统一设置和记忆 | 保存有效格式标识 |
 | Mode、Container | 任何声明可选容器的模式，含纯音频 | 可批量设置。固定容器不保存容器偏好 | 只保留适用字段 |
-| QualityLimit | 含视频的模式 | 同组批量设置与记忆，不读全局上限 | 保留数值上限 |
+| QualityLimit | 含视频的模式 | 同组批量设置与记忆，不读全局上限 | 正值附带配置组作用域，两者共同判重 |
 | Codec、Range、FrameRate | 含视频的模式 | 可批量设置和记忆 | 保留编码、动态范围、帧率 |
 | Audio、AudioBitrate | 含音频的模式 | 可批量设置和记忆 | 保留音频编码、码率 |
 | AudioTrack | 含音频的具体文件 | 禁止批量传播和写入偏好 | 单文件标识随任务保存，按稳定引用恢复 |
@@ -71,7 +71,7 @@ var data = new Resource("docs", "table-1", "数据表", "csv", "talk-1", "场", 
 
 无可选容器时，`MediaProfile.Effective` 清空容器偏好。原生音频后缀取自对应候选，固定后缀取自文件。带候选列表时保留失效的显式选择，由预检提示调整。
 
-普通文件省略 Profile。可转换文件使用 Formats，首项为默认格式。媒体设置 `Resource.Media = true`，通过 `OutputProfile.Media` 声明 `MediaProfile`，每个 `MediaModeProfile` 声明一种模式。`Containers` 用于独立选择容器，`NativeFiles` 用于按编码选择原生音频文件。两者互斥，都省略时使用固定后缀。原生音频候选以音频编码为标识，空标识表示自动选择。互斥候选的标识应唯一，显示名允许重复。静态候选不代表当前账号一定可用。
+普通文件省略 Profile。可转换文件使用 Formats，首项为默认格式。媒体仅通过 `OutputProfile.Media` 声明 `MediaProfile`，`Resource.Media` 据此计算，每个 `MediaModeProfile` 声明一种模式。`Containers` 用于独立选择容器，`NativeFiles` 用于按编码选择原生音频文件。两者互斥，都省略时使用固定后缀。原生音频候选以音频编码为标识，空标识表示自动选择。互斥候选的标识应唯一，显示名允许重复。静态候选不代表当前账号一定可用。
 
 
 | 文件 | 来源声明 | 选择后写入任务 |
@@ -107,7 +107,7 @@ var choice = profile.Effective(new(Media: new(MediaMode.Audio, Audio: "ALAC")));
 ## 3. 权限、来源与恢复
 
 - **权限**。由站点把登录、会员、试看、未发布等原因映射到通用结论。公开规格可选时允许跳过建议。已登录但无权访问返回 Denied，网络暂不可查返回 Unknown。按照[登录约定](authentication.md)只刷新受影响项，保留其他选择。只有界面需要不同操作时才增加通用动作，禁止解析提示语决定按钮。
-- **混合来源**。样本与预检通过 `Sites.Inspect` 按文件处理方查询。每个结果独立保留 `Availability.LoginSite`，优先采用显式授权来源，缺省回退到文件站点。延迟目录加载时，登录请求也要能定位到实际请求身份的处理方。分支可设置 Node.LoaderSite，LoginRequired.Site 可直接指定实际身份来源。队列保留 Entry.LoginSite，缺省使用文件处理方。登录后只解除匹配身份的待登录文件，手动暂停项保持原状态。
+- **混合来源**。样本与预检通过 `Sites.Inspect` 按文件处理方查询。每个结果独立保留 `Availability.LoginSite`，优先采用显式授权来源，缺省回退到文件站点。延迟目录加载时，登录请求也要能定位到实际请求身份的处理方。分支可设置 Node.LoaderSite，LoginRequired.Site 可直接指定实际身份来源。独立身份用 `IdentitySites` 声明。分页发现的授权目标也会使相关目录从首页重建，详见[登录约定](authentication.md)。队列保留 Entry.LoginSite，缺省使用文件处理方。登录后只解除匹配身份的待登录文件，手动暂停项保持原状态。
 - **校验与恢复**。复用共享媒体工具的策略在 `Inspect` 时确认目标格式有对应校验规则，执行时向 `Validate` 或 `Mux` 传入必填的 `MediaExpectation.Container`。例如录音可声明 `new MediaContainer("wav", "wav")`，M4A 可声明 `new MediaContainer("m4a", "mp4")`。工具分别核对目标后缀、FFprobe 格式名、轨道和编码，不维护各站点支持的格式列表。传输细节和不透明断点由站点维护。队列只解释恢复能力、保存状态和发布成品。
 
 ## 4. 目录分页
@@ -131,15 +131,19 @@ var choice = profile.Effective(new(Media: new(MediaMode.Audio, Audio: "ALAC")));
 ## 5. 任务持久化与回归
 
 - `Workspace` 按当前结构直接读写任务、历史和两级偏好。媒体选项使用 `Options.Media`，不迁移旧版平铺字段。
-- 工作区保存 `Output(ResourceRef File, string Path, Options Options)` 和任务状态。`ResourceRef` 只有 Site 和 Key。计数、展示和选择能力从当前节点读取。任务序列化排除 Profile、加载器、登录凭据和临时下载地址。重新启动后处理方应能只凭文件引用、Options 和路径完成任务。
+- 工作区保存 `Output(ResourceRef File, string Path, Options Options)`、可选的 `Output.OptionScope` 和任务状态。`ResourceRef` 只有 Site 和 Key。计数、展示和选择能力从当前节点读取。任务序列化排除 Profile、加载器、登录凭据和临时下载地址。重新启动后处理方应能只凭文件引用、Options 和路径完成任务。
 - [Preflight](../src/VideoDownload/Core/Preflight.cs) 按处理方、稳定资源键、对该文件生效的规格和规范化路径比较，排除显示名、候选列表及其他文件的偏好。同一批和未完成队列采用相同规则。不同资源占用同一路径仍走冲突处理。
 - [再次下载](../src/VideoDownload/UI/Archive.cs)重新解析入口，按稳定引用回填已有规格。同一资源有多种历史规格时提示重新确认。未匹配的文件沿用本次偏好。原始链接的初始勾选仍由来源决定。
+
+非零画质上限只在同一处理方、类型和配置定义内可比较。输出快照的 `OptionScope` 使用 `OptionGroup.PreferenceKey`，不保存候选或文案。来源改变画质数值的含义时应更换配置标识。再次下载或换号后单文件跨组时，提议移除旧上限，等待用户确认。缺少作用域的旧历史同样需要确认。已入队任务保留原始选项。最佳可用、普通文件及其他无组内选项的任务省略该字段。
+
+固定文件没有格式选项，历史恢复从原成品路径读取后缀。仅改目录、文件名或后缀大小写可直接恢复。固定 CSV 改成 PDF 时，在原规格确认窗口展示两个后缀，接受后再次预检。
 
 偏好可以回退。对历史或单文件明确规格，若候选仍存在但指定值失效，应要求调整。若能力消失导致有效规格变化，例如 JSON 变为固定 CSV、原有章节无法写入，`Preflight.Changes` 列出原规格和当前提议，受影响文件不进入 Ready。选择“采用当前规格并返回核对”仅更新对应位置的单文件选择。取消保留原意图，其他文件可单独提交。
 
 | 验证入口 | 覆盖重点 |
 | --- | --- |
-| [协议回归](../tests/Protocols.cs) | 同编号跨站提取与重试、无账号 PDF、关闭嵌套可选类型再恢复、历史规格变化、同编码多容器、画质隔离、未展开目录换号、同位置替换文件、权限隔离、分页失败和取消、分组偏好、章节判重、路径确认、任务保存与重启 |
+| [协议回归](../tests/Protocols.cs) | 跨页独立授权、完整分支路径、按需目录重放、固定后缀与画质作用域、同编号跨站提取与重试、无账号 PDF、关闭嵌套可选类型再恢复、历史规格变化、同编码多容器、画质隔离、未展开目录换号、同位置替换文件、权限隔离、分页失败和取消、分组偏好、章节判重、路径确认、任务保存与重启 |
 | [站点与队列回归](../tests/Regression.cs) | AAC 从 M4A 封装到 MKA、实际 M4A 双章节写入与校验、B 站合集定位、分 P、剧集、批量 MKV 与独立音频后缀、断点、附件补下 |
-| [桌面回归](../tests/Desktop.cs) | 独立授权方与资源库重试、历史章节差异、纯音频容器、退出选择页后换号、重试时授权目标变化、历史音轨、来源画质名称、有声书章节、CSV / JSON 单独覆盖与发布。固定响应驱动 B 站 P2 和整条视频切换、MKV / FLAC 与字幕预览 |
-| [界面验收](../design/acceptance.md) | T01–T06、A08–A14 和 S08–S18。真实站点权限、付费内容和断网场景仍需实测 |
+| [桌面回归](../tests/Desktop.cs) | 等价树附录预取、固定文件历史后缀确认、独立授权方与资源库重试、历史章节差异、纯音频容器、退出选择页后换号、重试时授权目标变化、历史音轨、来源画质名称、有声书章节、CSV / JSON 单独覆盖与发布。固定响应驱动 B 站 P2 和整条视频切换、MKV / FLAC 与字幕预览 |
+| [界面验收](../design/acceptance.md) | T01–T06、A08–A14 和 S08–S20。真实站点权限、付费内容和断网场景仍需实测 |

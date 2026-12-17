@@ -47,8 +47,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     public bool Numbered { get; set; } = true;
     private readonly Dictionary<TypeKey, bool> enabled = [];
     private readonly Dictionary<OptionGroup, Options> grouped = [];
-    private readonly Dictionary<(string Node, ResourceRef File), Options?> overrides = [];
-    private readonly Dictionary<ResourceRef, Options> history = [];
+    private readonly Dictionary<(string Node, ResourceRef File), OutputIntent?> overrides = [];
+    private readonly Dictionary<ResourceRef, OutputIntent> history = [];
     private readonly Dictionary<(ResourceRef File, Options Options), string> verified = [];
     // 明确勾选的节点若在新身份下消失，保留标题供用户在预检时确认。
     private readonly Dictionary<string, Dictionary<string, RefreshTarget>> missing = [];
@@ -101,27 +101,20 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         var group = OptionGroup.For(file);
         if (grouped.TryGetValue(group, out var value))
             return value;
-        Options?[] candidates = [
-            preferences.ProfilePreferences.GetValueOrDefault(group.PreferenceKey),
-            // 画质数值仅在同一配置组内可比较。
-            preferences.DefaultOptions is { Media: { } media } global
-                ? global with { Media = media with { QualityLimit = 0 } } : preferences.DefaultOptions,
-        ];
-        foreach (var candidate in candidates.OfType<Options>())
-        {
-            if ((profile.Media != null) != (candidate.Media != null))
-                continue;
-            var effective = profile.Effective(candidate.ForBatch());
-            if (profile.Supports(effective))
-                return grouped[group] = effective;
-        }
-        return grouped[group] = profile.Defaults;
+        return grouped[group] = profile.Preference(preferences.ProfilePreferences.GetValueOrDefault(group.PreferenceKey), true)
+            ?? profile.Preference(preferences.DefaultOptions, false)
+            ?? profile.Defaults;
     }
 
     public void SetBatch(Resource file, Options value) => grouped[OptionGroup.For(file)] = value.ForBatch();
 
     // null 是显式恢复统一设置，避免下一次预览再次套用历史值。
-    public void Override(Node node, Options? value) => overrides[Position(node)] = value;
+    public void Override(Node node, Options? value)
+    {
+        var file = node.File!;
+        overrides[Position(node)] = value == null ? null
+            : OutputIntent.For(file, value, verified.GetValueOrDefault((file.Reference, value)));
+    }
 
     private static (string Node, ResourceRef File) Position(Node node) =>
         (node.Id, node.File!.Reference);
@@ -134,14 +127,21 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         exceptions.Remove(node.Id);
     }
 
-    private Options? Individual(Node node) => overrides.TryGetValue(Position(node), out var value)
+    private OutputIntent? Individual(Node node) => overrides.TryGetValue(Position(node), out var value)
         ? value : history.GetValueOrDefault(node.File!.Reference);
 
     public bool HasOverride(Node node) => Individual(node) != null;
 
     // 偏好允许回退。历史和单文件指定的成品若因能力变化丢失选项，必须先确认。
-    internal Options? ChangedIntent(Node node, Options proposed) =>
-        Individual(node) is { } requested && requested != proposed ? requested : null;
+    internal OutputIntent? ChangedIntent(Node node, Output proposed)
+    {
+        if (Individual(node) is not { } intent)
+            return null;
+        if (intent.Requested != proposed.Options)
+            return intent;
+        return intent.FixedExtension is { Length: > 0 } ext
+            && !ext.Equals(Path.GetExtension(proposed.Path), StringComparison.OrdinalIgnoreCase) ? intent : null;
+    }
 
     // 历史按稳定引用回填，延迟加载的文件也可命中。多种历史规格不能任意选取其中一种。
     public bool Restore(IEnumerable<Output> outputs)
@@ -149,7 +149,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         bool ambiguous = false;
         foreach (var group in outputs.GroupBy(o => o.File))
         {
-            var choices = group.Select(o => o.Options).Distinct().ToList();
+            var choices = group.Select(OutputIntent.From).Distinct().ToList();
             if (choices.Count == 1)
                 history[group.Key] = choices[0];
             else
@@ -163,7 +163,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         var file = node.File!;
         if (file.Profile is not { } profile)
             return new();
-        return profile.Effective(Individual(node) ?? Batch(file));
+        return profile.Effective(Individual(node)?.ForCurrentGroup(file) ?? Batch(file));
     }
 
     /// <summary>刷新后按原节点和资源引用恢复预览。失效目录中的旧行不能继续使用。</summary>
@@ -528,7 +528,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
                     ext = "invalid";
                 var name = Safe(prefix + node.Title) + "." + ext;
                 outputs.Add(
-                    (node, new Output(file.Reference, Path.Combine(path, name), options))
+                    (node, new Output(file.Reference, Path.Combine(path, name), options)
+                        { OptionScope = OptionGroup.Scope(file, options) })
                 );
             }
             foreach (var child in node.CurrentChildren)

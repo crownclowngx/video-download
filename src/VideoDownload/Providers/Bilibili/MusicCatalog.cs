@@ -122,7 +122,7 @@ public sealed partial class BiliCatalog
         };
         if (removed)
             return node;
-        var file = new Resource("bili", part.Key, "音频", "m4a", "au" + id, "首", "music", Media: true)
+        var file = new Resource("bili", part.Key, "音频", "m4a", "au" + id, "首", "music")
             { Profile = MusicProfile };
         node.Children.Add(new(nodeId + ".media", title) { File = file });
         AddDetails(node, part, file, title, Name(data.S("cover"), data.S("cover_url")), data.S("intro"), "音频信息");
@@ -147,7 +147,7 @@ public sealed partial class BiliCatalog
             File = media with
             {
                 Key = (part with { Kind = kind, Language = reference }).Key,
-                Type = label, TypeId = kind, Extension = extension, Media = false,
+                Type = label, TypeId = kind, Extension = extension,
                 Default = false, Profile = null, Previewable = true,
             },
         };

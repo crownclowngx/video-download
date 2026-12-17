@@ -121,7 +121,7 @@ public sealed partial class BiliCatalog
     private static Node ReplayItem(Part part, string title, string id, string cover)
     {
         var node = new Node(id, title) { Label = "回放" };
-        var media = new Resource("bili", part.Key, "回放视频", "mp4", id, "段", "replay", true)
+        var media = new Resource("bili", part.Key, "回放视频", "mp4", id, "段", "replay")
             { Profile = ReplayProfile };
         node.Children.Add(new(id + ".media", title) { File = media });
         AddDetails(node, part, media, title, cover, "", "回放信息");

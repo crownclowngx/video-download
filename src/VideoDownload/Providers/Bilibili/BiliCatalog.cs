@@ -382,8 +382,7 @@ public sealed partial class BiliCatalog(BiliApi api)
             "mp4",
             countId,
             part.Course ? "课时" : part.Source == BiliSource.Interactive ? "片段" : part.Ep > 0 ? "集" : singleVideo ? "条视频" : "P",
-            TypeId: "video",
-            Media: true
+            TypeId: "video"
         ) { Profile = VideoProfile };
         node.Children.Add(new Node(id + ".media", title) { File = media });
         Node Attachment(string kind, string label, string suffix, string name, bool enabled = false,
@@ -394,7 +393,7 @@ public sealed partial class BiliCatalog(BiliApi api)
                 File = media with
                 {
                     Key = (part with { Kind = kind, Language = reference }).Key,
-                    Type = label, TypeId = kind, Extension = suffix, Media = false,
+                    Type = label, TypeId = kind, Extension = suffix,
                     Default = enabled, Profile = profile, Previewable = true,
                 },
             };
@@ -416,7 +415,6 @@ public sealed partial class BiliCatalog(BiliApi api)
                             TypeId = "cover",
                             Profile = null,
                             Extension = suffix,
-                            Media = false,
                             Default = false,
                             Previewable = true,
                         },

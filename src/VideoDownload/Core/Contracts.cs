@@ -16,7 +16,6 @@ public record Resource(
     string CountId,
     string Unit,
     [property: JsonRequired] string TypeId,
-    bool Media = false,
     bool Default = true,
     string? TypeScope = null,
     string? CountScope = null
@@ -26,6 +25,7 @@ public record Resource(
     [JsonIgnore] public TypeKey Kind => new(TypeScope ?? Site, TypeId);
     [JsonIgnore] public (string Scope, string Id) CountKey => (CountScope ?? Site, CountId);
     [JsonIgnore] public OutputProfile? Profile { get; init; }
+    [JsonIgnore] public bool Media => Profile?.Media != null;
     [JsonIgnore] public bool Previewable { get; init; }
 }
 
@@ -168,7 +168,12 @@ public record FilePreview(string? Text = null, byte[]? Image = null);
 /// <summary>跨进程定位同一份资源。任务不携带目录展示、选项候选或类型开关。</summary>
 public readonly record struct ResourceRef([property: JsonRequired] string Site, [property: JsonRequired] string Key);
 
-public record Output(ResourceRef File, string Path, Options Options);
+public record Output(ResourceRef File, string Path, Options Options)
+{
+    // 仅组内有意义的选项需要携带作用域。其余任务不依赖配置组名称。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OptionScope { get; init; }
+}
 
 /// <summary>
 /// 当前步骤可用的恢复方式。Bytes 允许按字节继续，Segment 仅保证已完成段，

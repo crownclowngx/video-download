@@ -191,7 +191,12 @@ public partial class MainWindow
             if (report.Changes.Count > 0)
             {
                 foreach (var change in report.Changes)
-                    blocked.Children.Add(Wrap($"{change.Node.Title} · {Describe(change.Requested)} → {Describe(change.Proposed)}"));
+                {
+                    var difference = change.Requested == change.Proposed && change.PreviousExtension is { Length: > 0 } ext
+                        ? $"{ext} → {change.CurrentExtension}"
+                        : $"{Describe(change.Requested)} → {Describe(change.Proposed)}";
+                    blocked.Children.Add(Wrap($"{change.Node.Title} · {difference}"));
+                }
                 blocked.Children.Add(B("采用当前规格并返回核对", () =>
                 {
                     dismiss?.Invoke();
