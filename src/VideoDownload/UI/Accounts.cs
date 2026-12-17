@@ -210,6 +210,8 @@ public partial class MainWindow
     private Task RefreshAccount(Selection s, string site, string? focusId = null) =>
         Run("正在刷新可用选项…", async ct =>
         {
+            foreach (var catalog in pending)
+                catalog.InvalidateIdentity(site);
             // 加载失败时也不能继续展示旧账号的可用规格。
             samples.Clear();
             checkedOptions.Clear();

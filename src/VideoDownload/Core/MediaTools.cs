@@ -27,7 +27,7 @@ public sealed record MediaContainer(string Extension, string ProbeFormat)
 public record MediaExpectation(
     MediaContainer Container,
     string VideoCodec = "", string AudioCodec = "", int Width = 0, int Height = 0,
-    decimal FrameRate = 0, int Chapters = 0);
+    decimal FrameRate = 0, int Chapters = 0, int MaxShortEdge = 0);
 
 /// <summary>
 /// 媒体工具只处理本地输入，不接触平台 Cookie 或 CDN 地址。
@@ -296,7 +296,7 @@ public sealed class MediaSession(string directory)
             if (!int.TryParse(Field(video[0], "width"), out var width) || width <= 0
                 || !int.TryParse(Field(video[0], "height"), out var height) || height <= 0
                 || expected.Width > 0 && width != expected.Width || expected.Height > 0 && height != expected.Height
-                || options.MaxHeight > 0 && Math.Min(width, height) > options.MaxHeight)
+                || expected.MaxShortEdge > 0 && Math.Min(width, height) > expected.MaxShortEdge)
                 throw new InvalidDataException("成品分辨率与所选规格不符，已保留源文件。");
             var rate = Field(video[0], "avg_frame_rate").Split('/', 2);
             if (expected.FrameRate > 0 && (rate.Length != 2

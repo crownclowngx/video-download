@@ -20,4 +20,22 @@
     <EmbeddedResource Include="../../design/assets/wave.svg" LogicalName="wave" />
     <EmbeddedResource Include="../../design/tokens.json" LogicalName="tokens" />
   </ItemGroup>
+  <!-- 独立编译仅用于检查依赖方向，检查产物留在 obj，不参与发布。 -->
+  <Target Name="CheckBoundaries" AfterTargets="Build" Condition="'$(CheckBoundaries)' == 'true'">
+    <ItemGroup>
+      <ContractSources Include="GlobalUsings.cs;$(GeneratedGlobalUsingsFile);Core/**/*.cs" />
+      <DesktopSources Include="@(ContractSources);MainWindow.cs;UI/**/*.cs" />
+      <DesktopFiles Include="@(AdditionalFiles)" Exclude="App.axaml" />
+      <FileWrites Include="$(IntermediateOutputPath)Core.Check.dll;$(IntermediateOutputPath)Desktop.Check.dll" />
+      <FrameworkRefs Include="@(ReferencePath)" Condition="'%(ReferencePath.FrameworkReferenceName)' == 'Microsoft.NETCore.App'" />
+    </ItemGroup>
+    <Csc Sources="@(ContractSources)" References="@(FrameworkRefs)" TargetType="Library"
+         NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
+         OutputAssembly="$(IntermediateOutputPath)Core.Check.dll" />
+    <Csc Sources="@(DesktopSources)" References="@(ReferencePath)" TargetType="Library"
+         NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
+         Analyzers="@(Analyzer)" AdditionalFiles="@(DesktopFiles)" AnalyzerConfigFiles="@(EditorConfigFiles)"
+         OutputAssembly="$(IntermediateOutputPath)Desktop.Check.dll" />
+    <Message Importance="high" Text="依赖检查通过。Core 可独立编译，界面可脱离具体站点编译。" />
+  </Target>
 </Project>

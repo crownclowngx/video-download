@@ -156,12 +156,19 @@ public partial class MainWindow
                         Row("音频码率", Pick((choices?.AudioBitrates ?? []).Prepend(0), o.AudioBitrate,
                             v => v == 0 ? "自动" : $"{v / 1000m:0.#} kb/s",
                             v => ChangeMedia(o with { AudioBitrate = v })));
-                    if (choices?.AudioTracks is { Length: > 1 } || o.AudioTrack != "")
+                    if ((target != null || nodes.Length == 1)
+                        && (choices?.AudioTracks is { Length: > 1 } || o.AudioTrack != ""))
                     {
                         var tracks = choices?.AudioTracks ?? [];
                         Row("音轨", Pick(tracks.Select(t => t.Id).Prepend(""), o.AudioTrack,
                             v => v == "" ? "自动" : tracks.FirstOrDefault(t => t.Id == v)?.Label ?? v,
-                            v => ChangeMedia(o with { AudioTrack = v })));
+                            v =>
+                            {
+                                var value = new Options(Media: o with { AudioTrack = v });
+                                s.Override(sample, value);
+                                message = "";
+                                Inspect(value);
+                            }));
                     }
                 }
             }

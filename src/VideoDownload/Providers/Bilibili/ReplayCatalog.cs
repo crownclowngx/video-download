@@ -33,15 +33,22 @@ public sealed partial class BiliCatalog
         if (kind == "slice")
         {
             var session = Slice.Read(reference);
-            var root = new Node("live-replay", "直播回放片段") { Folder = "replay" };
-            root.Children.AddRange(await ReplaySlices(session, "", ct));
+            var root = new Node("live-replay", "直播回放片段")
+            {
+                Folder = "replay", LoaderSite = "bili", RefreshOnIdentityChange = true,
+                LoadPage = async token => new(await ReplaySlices(session, "", token)),
+            };
+            await root.Expand(ct);
             return new("bili", root.Title, session.Page.AbsoluteUri, null, root, root.Id, [root.Id], [],
                 [new("replay", "新建回放文件夹")]);
         }
 
-        var result = new Node("replays", "我的直播回放");
-        var seen = new HashSet<long>();
-        async Task<ChildPage> Page(int page, CancellationToken token)
+        var result = new Node("replays", "我的直播回放")
+        {
+            LoaderSite = "bili", RefreshOnIdentityChange = true,
+            LoadPage = token => Page(1, [], token),
+        };
+        async Task<ChildPage> Page(int page, HashSet<long> seen, CancellationToken token)
         {
             const int size = 20;
             var data = await api.Get($"/xlive/app-blink/v1/anchorVideo/AnchorGetReplayList?page={page}&page_size={size}",
@@ -58,7 +65,7 @@ public sealed partial class BiliCatalog
                 var title = Name(info.S("title"), "直播回放");
                 var node = new Node("replay-" + row.N("replay_id"), title)
                 {
-                    Folder = "replay", LoaderSite = "bili",
+                    Folder = "replay", LoaderSite = "bili", RefreshOnIdentityChange = true,
                     Note = end <= start ? "直播尚未结束或回放尚未生成" : null,
                 };
                 if (key > 0 && start > 0 && end > start)
@@ -68,13 +75,12 @@ public sealed partial class BiliCatalog
                 }
                 nodes.Add(node);
             }
+            if (nodes.Count == 0 && page == 1)
+                return new([new("empty", "当前账号暂无可见的直播回放场次")]);
             return new(nodes, nodes.Count > 0 && data["pagination"].N("total") > (long)page * size
-                ? next => Page(page + 1, next) : null);
+                ? next => Page(page + 1, seen, next) : null);
         }
-        result.LoadPage = token => Page(1, token);
         await result.Expand(ct);
-        if (result.Children.Count == 0)
-            result.Note = "当前账号暂无可见的直播回放场次";
         return new("bili", result.Title, ReplayCenter, null, result, result.Id, [], [],
             [new("replay", "按场次建文件夹")]);
     }

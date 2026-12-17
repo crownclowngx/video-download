@@ -330,7 +330,8 @@ public sealed partial class BiliSite(
             var audio = !segmented && options.Mode != MediaMode.Video ? tracks[^1] : null;
             var expected = new MediaExpectation(ContainerFor(output), ProbeCodec(video?.Codec),
                 segmented && options.Mode == MediaMode.Audio ? "aac" : ProbeCodec(audio?.Codec),
-                video?.Width ?? 0, video?.PixelHeight ?? 0, options.FrameRate, chapters.Count);
+                video?.Width ?? 0, video?.PixelHeight ?? 0, options.FrameRate, chapters.Count,
+                MaxShortEdge: options.MaxHeight);
             void Verify() => progress.Report(new("正在校验成品", done, done, Recovery.Step));
             if (segmented && tracks.Count == 1 && chapters.Count == 0
                 && options.Mode == MediaMode.VideoAndAudio && options.Container == "MP4")

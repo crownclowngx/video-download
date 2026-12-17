@@ -47,19 +47,22 @@ public sealed class Preflight
         var result = new Preflight();
         foreach (var title in selection.MissingSelections)
             result.Problems.Add(title + " · 账号变化后未找到所选内容，请确认是否跳过。");
-        // 身份刷新失败只隔离该加载器返回的内容。保留问题提示，由用户明确确认部分提交。
+        // 加载失败只隔离该加载器返回的内容。保留问题提示，由用户明确确认部分提交。
         var stale = new HashSet<Node>();
         foreach (var branch in selection.PendingResolution())
         {
             if (stale.Contains(branch))
                 continue;
-            if (!branch.RefreshPending || branch.State != LoadState.Failed)
+            if (branch.State != LoadState.Failed || branch.Issue is not { } issue)
             {
                 result.Problems.Add("请先核对所选目录和附件。");
                 return result;
             }
             stale.UnionWith(branch.LoadedNodes);
-            result.Problems.Add(branch.Title + " · 账号变化后刷新失败，需重新核对。");
+            if (issue.RequiresLogin)
+                result.LoginSites.Add(issue.Site ?? selection.Catalog.Site);
+            result.Problems.Add(branch.Title + (branch.RefreshPending
+                ? " · 账号变化后刷新失败，需重新核对。" : " · 目录加载失败，请重试或跳过该分支。") + issue.Message);
         }
         var planned = selection.Plan(directory);
         // reserved 处理同一批次内的路径碰撞。已有任务和磁盘文件由工作区独立检查。

@@ -136,7 +136,8 @@ public sealed partial class BiliSite
         var expected = new MediaExpectation(ContainerFor(output),
             options.Mode == MediaMode.Audio || picked.Variant == null ? "" : ProbeCodec(VideoCodec(picked.Variant)),
             options.Mode == MediaMode.Video ? "" : audioCodec,
-            picked.Variant?.Width ?? 0, picked.Variant?.Height ?? 0, options.FrameRate, chapters.Count);
+            picked.Variant?.Width ?? 0, picked.Variant?.Height ?? 0, options.FrameRate, chapters.Count,
+            MaxShortEdge: options.MaxHeight);
         await session.Mux(inputs.ToArray(), false, output.Path, options, picked.Seconds, ct, expected, chapters,
             () => progress.Report(new("正在校验成品", done, done, Recovery.Step)));
 

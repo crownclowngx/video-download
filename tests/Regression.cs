@@ -424,6 +424,17 @@ if (OperatingSystem.IsWindows())
     Check(slices.Root.Walk().Count(n => n.File?.Media == true) == 1
         && slices.Root.Children.Any(n => n.Note?.Contains("不可点播") == true),
         "登录后逐段解析回放，重叠受限时段不生成任务");
+    var privateCatalog = await extended.Resolve("https://link.bilibili.com/p/center/index#/user-center/my-record", default);
+    var privateSession = new Selection(privateCatalog);
+    Check(privateCatalog.Root.HasMore && privateCatalog.Root.Children.Single().RefreshOnIdentityChange
+        && slices.Root.RefreshOnIdentityChange, "回放目录、场次与深链都声明账号依赖");
+    phaseB.ReplayOwner = "乙";
+    await privateSession.RefreshIdentity("bili", default);
+    Check(privateSession.Nodes.Count() == 1 && !privateSession.Plan(dir).Any(), "换号后不展示旧账号未选中的回放");
+    await privateSession.Expand(privateCatalog.Root, default);
+    await privateSession.Expand(privateCatalog.Root, default);
+    Check(privateCatalog.Root.Children.Select(n => n.Title).SequenceEqual(["乙1", "乙2"]),
+        "新账号从第一页重建回放游标与去重集合");
 }
 Check(phaseB.PrivateRequests <= 1 && !phaseB.CookieOnAssets, "权限接口与媒体请求凭据范围");
 
@@ -484,6 +495,22 @@ if (MediaTools.HasPair(toolDir))
     await session.Mux([Work("video.mp4"), Work("sound.m4a")], false, Work("out.mp4"), a, 3, ct,
         expected with { Chapters = 1 }, [new(0, 3000, "章节#一")]);
     Check(File.Exists(Work("out.mp4")), "FFmpeg DASH 原流合并与章节写入、FFprobe 核验");
+
+    await Encode(["-f", "lavfi", "-i", "color=black:size=180x320:rate=24", "-t", "1",
+        "-c:v", "libx264", Work("portrait.mp4")]);
+    var portrait = new MediaExpectation(new("mp4", "mp4"), "h264", Width: 180, Height: 320);
+    var videoOnly = new MediaOptions(Mode: MediaMode.Video, MaxHeight: 100);
+    await session.Validate(Work("portrait.mp4"), Work("portrait.mp4"), videoOnly, 1, portrait, ct);
+    await session.Validate(Work("portrait.mp4"), Work("portrait.mp4"), videoOnly, 1,
+        portrait with { MaxShortEdge = 180 }, ct);
+    try
+    {
+        await session.Validate(Work("portrait.mp4"), Work("portrait.mp4"), videoOnly, 1,
+            portrait with { MaxShortEdge = 179 }, ct);
+        throw new Exception("未落实来源声明的短边上限");
+    }
+    catch (InvalidDataException) { }
+    Console.WriteLine("PASS 仅按来源声明校验短边，不解释用户画质档位");
 
     phaseB.Assets["/song.m4a"] = await File.ReadAllBytesAsync(Work("sound.m4a"), ct);
     phaseB.RedirectMusic = true;
@@ -604,6 +631,7 @@ sealed class ExtendedResponses : HttpMessageHandler
     public int FullAssetReads;
     public int ProbeReads;
     public int PrivateRequests;
+    public string ReplayOwner = "甲";
     public bool ExpireRangeOnce;
     public bool TruncateRangeOnce;
     public bool ResumedRange;
@@ -688,6 +716,13 @@ sealed class ExtendedResponses : HttpMessageHandler
                 $$"""{"type":1,"size":{{Assets.GetValueOrDefault("/song.m4a")?.Length ?? 60000}},"cdns":["https://fixtures.bilivideo.com/song.m4a"]}""",
             "/xlive/web-room/v1/index/getInfoByRoom" => """{"room_info":{"live_status":1}}""",
             "/xlive/web-room/v1/record/getInfoByLiveRecord" => FixtureData("replay"),
+            "/xlive/app-blink/v1/anchorVideo/AnchorGetReplayList" when request.Headers.Contains("Cookie") =>
+                JsonSerializer.Serialize(new
+                {
+                    pagination = new { total = 21 },
+                    replay_info = new[] { new { replay_id = int.Parse(query["page"]!), live_key = 100,
+                        start_time = 10000, end_time = 10020, live_info = new { title = ReplayOwner + query["page"] } } },
+                }),
             "/xlive/web-room/v1/videoService/GetUserSliceStream" when query["live_uid"] == "10"
                 && u.Host == "api.live.bilibili.com" && request.Headers.Contains("Cookie") => Private(),
             _ => throw new InvalidOperationException("Unexpected fixture request " + path),

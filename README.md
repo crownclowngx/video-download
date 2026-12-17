@@ -34,10 +34,12 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 以下三个 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 
+加上 `-p:CheckBoundaries=true` 会在同一工程内额外检查两次编译。Core 只能使用 .NET 基础库，窗口和 UI 只能使用公共层及框架依赖，均不包含站点实现和启动入口。检查产物仅写入 obj。
+
 测试实际媒体封装时可将 `SHILIU_FFMPEG_DIR` 指向 FFmpeg 与 FFprobe 所在目录。存在已安装的 Windows 工具缓存时自动使用该目录。工具缺失时回归会标记媒体工具用例为跳过。
 
 ```powershell
-dotnet build -c Release
+dotnet build -c Release -p:CheckBoundaries=true
 dotnet run --file tests/Regression.cs
 dotnet run --file tests/Protocols.cs
 dotnet run --file tests/Desktop.cs

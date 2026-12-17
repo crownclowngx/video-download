@@ -49,9 +49,9 @@ public partial class MainWindow
             async ct =>
             {
                 var catalog = await sites.Match(source).Resolve(source, ct);
-                if (settings.Library.Any(b => b.Source == catalog.Source))
+                if (settings.Library.Any(b => b.Matches(catalog.Key, sites)))
                     throw new InvalidOperationException("资源库中已有此链接。");
-                settings.Library.Add(new(catalog.Title, catalog.Source, catalog.Cover));
+                settings.Library.Add(new(catalog.Title, catalog.Source, catalog.Cover, catalog.Site));
                 queue.Save();
             }
         );
@@ -104,7 +104,7 @@ public partial class MainWindow
                                             () =>
                                                 _ = Parse(
                                                     j.Source,
-                                                    j.Files.Select(f => f.Output)
+                                                    j.Files.Select(f => f.Output), sourceSite: j.Site
                                                 ),
                                             "retry",
                                             "muted"
@@ -139,7 +139,7 @@ public partial class MainWindow
                                 Pad(text, 20),
                                 H(
                                     8,
-                                    B("选择下载内容", () => _ = Parse(b.Source), "queue", "soft"),
+                                    B("选择下载内容", () => _ = Parse(b.Source, sourceSite: b.Site), "queue", "soft"),
                                     B(
                                         "",
                                         async () =>

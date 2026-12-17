@@ -2,7 +2,11 @@ using System.Text.Json.Serialization;
 
 namespace VideoDownload.Core;
 
-public record Bookmark(string Title, string Source, string? Cover);
+public record Bookmark(string Title, string Source, string? Cover, string? Site = null)
+{
+    public bool Matches(CatalogKey key, Sites sites) =>
+        Source == key.Source && (Site ?? sites.All.Values.FirstOrDefault(s => s.Matches(Source))?.Id) == key.Site;
+}
 
 public enum Status
 {
@@ -50,6 +54,7 @@ public sealed class Job
     public Guid Id { get; init; } = Guid.NewGuid();
     public required string Title { get; init; }
     public required string Source { get; init; }
+    public string? Site { get; init; }
     public string? Cover { get; init; }
     public required string Directory { get; init; }
     public required List<Entry> Files { get; init; }

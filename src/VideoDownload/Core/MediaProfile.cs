@@ -8,7 +8,7 @@ public enum MediaMode
 }
 
 /// <summary>
-/// 提交时冻结的输出意图。MaxHeight 为零表示最佳可用，非零是上限。
+/// 提交时冻结的输出意图。MaxHeight 为零表示最佳可用，非零是来源声明的清晰度上限，像素校验由来源指定。
 /// 编码、音频和动态范围的空值表示自动匹配，具体可用组合由处理方复查。
 /// </summary>
 public record MediaOptions(
@@ -22,7 +22,11 @@ public record MediaOptions(
     long AudioBitrate = 0,
     string AudioTrack = "",
     bool EmbedChapters = false
-);
+)
+{
+    // 音轨标识只在当前资源内稳定，不能随整个配置组传播。
+    internal MediaOptions ForBatch() => this with { AudioTrack = "" };
+}
 
 /// <summary>当前身份下的动态候选，既不参与任务判重，也不写入工作区。</summary>
 public record MediaAvailability(

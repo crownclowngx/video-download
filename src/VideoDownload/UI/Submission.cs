@@ -132,24 +132,14 @@ public partial class MainWindow
         {
             await Run("正在核对目录和附件…", async ct =>
             {
-                try
+                var failures = await s.ResolveBranches(ct);
+                if (failures.Count == 0)
                 {
-                    await s.ResolveSelected(ct);
                     await Probe(s, ct);
+                    return;
                 }
-                catch (Exception e) when (!ct.IsCancellationRequested)
-                {
-                    if (e is LoginRequired login)
-                        needsLogin = login.Site ?? s.Catalog.Site;
-                    if (!s.HasFailedRefresh())
-                        throw;
-                    var partial = await Preflight.Check(s, saveTo, sites, workspaceRef, ct);
-                    if (partial.Ready.Count == 0)
-                        throw;
-                    if (e is LoginRequired && needsLogin != null)
-                        partial.LoginSites.Add(needsLogin);
-                    report = partial;
-                }
+                report = await Preflight.Check(s, saveTo, sites, workspaceRef, ct);
+                needsLogin = report.LoginSites.FirstOrDefault();
             });
         }
         else
@@ -220,6 +210,7 @@ public partial class MainWindow
         {
             Title = title,
             Source = catalog.Source,
+            Site = catalog.Site,
             Cover = catalog.Cover,
             Directory = saveTo,
             Files = readyFiles.Select(p => new Entry(p.Output)).ToList(),

@@ -59,7 +59,21 @@ public record Catalog(
     string[] Initial,
     Scope[] Scopes,
     FolderRule[] Folders
-);
+)
+{
+    public CatalogKey Key => new(Site, Source);
+
+    internal Node[] InvalidateIdentity(string site)
+    {
+        var affected = Root.Walk().Where(n => n.RefreshOnIdentityChange
+            && (n.LoaderSite ?? n.File?.Site ?? Site) == site).ToArray();
+        foreach (var node in affected)
+            node.InvalidateFiles();
+        return affected;
+    }
+}
+
+public readonly record struct CatalogKey(string Site, string Source);
 
 /// <summary>
 /// 资源树中的一次出现。Id 在当前树内唯一，不能用标题、可见行号或磁盘路径代替。
@@ -95,18 +109,26 @@ public sealed class Node(string id, string title)
     private NodePages? pages;
     public bool HasMore => pages?.HasMore == true;
     public LoadState State => pages?.State ?? LoadState.Complete;
+    internal LoadIssue? Issue => pages?.Issue;
     internal bool RefreshPending => pages?.RefreshPending == true;
-    internal IEnumerable<Node> LoadedNodes => pages?.LoadedNodes ?? [];
+    internal IEnumerable<Node> LoadedRoots => pages?.LoadedRoots ?? [];
+    internal IEnumerable<Node> LoadedNodes => LoadedRoots.SelectMany(child => child.Walk());
+    // 旧树仅用于恢复选择，不能展示、检查规格或加入任务。静态子节点仍有效。
+    internal IEnumerable<Node> CurrentChildren => RefreshPending ? Children.Except(LoadedRoots) : Children;
+    internal IEnumerable<Node> CurrentTree() => CurrentChildren.SelectMany(n => n.CurrentTree()).Prepend(this);
     public IEnumerable<Node> Walk() => Children.SelectMany(n => n.Walk()).Prepend(this);
 
     public Task Expand(CancellationToken token) => pages?.Expand(token) ?? Task.CompletedTask;
-    internal Task Refresh(IEnumerable<string> targets, CancellationToken token) =>
+    internal Task Refresh(IEnumerable<RefreshTarget> targets, CancellationToken token) =>
         pages?.Expand(token, targets) ?? Task.CompletedTask;
     public void InvalidateFiles() => pages?.InvalidateFiles();
 }
 
 /// <summary>只持久化影响成品的选项。固定文件不携带媒体配置。</summary>
-public record Options(string Format = "", MediaOptions? Media = null);
+public record Options(string Format = "", MediaOptions? Media = null)
+{
+    internal Options ForBatch() => Media == null ? this : this with { Media = Media.ForBatch() };
+}
 
 /// <summary>
 /// 描述一次操作的可用性，和账号是否已登录分别判断。Suggested 可直接提交，Required 才阻塞。

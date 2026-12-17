@@ -28,19 +28,21 @@ public partial class MainWindow
     private readonly Dictionary<OptionGroup, string> editing = [];
     private string? needsLogin;
     private readonly Queue<Catalog> pending = [];
+    private readonly HashSet<CatalogKey> resolved = [];
     private string remainingInput = "";
-    private record ParseFailure(string Input, string Reason, string? LoginSite = null);
+    private record ParseFailure(string Input, string Reason, string? LoginSite = null, string? SourceSite = null);
     private List<ParseFailure> parseErrors = [];
 
     /// <summary>
     /// 每行独立路由和解析，成功结果按输入顺序逐个确认，失败的原文留在地址框。
     /// 登录后最多自动重试一次，避免同一权限错误反复触发登录。
     /// </summary>
-    private async Task Parse(string raw, IEnumerable<Output>? preferences = null, bool afterLogin = false)
+    private async Task Parse(string raw, IEnumerable<Output>? preferences = null, bool afterLogin = false,
+        string? sourceSite = null)
     {
         if (busy != null)
             return;
-        var lines = raw.Split(
+        List<string> lines = sourceSite != null ? [raw] : raw.Split(
                 ['\n', '\r'],
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
             )
@@ -59,6 +61,7 @@ public partial class MainWindow
             return;
         }
         pending.Clear();
+        resolved.Clear();
         var errors = new List<ParseFailure>();
         parseErrors = errors;
         var status = Wrap("");
@@ -66,7 +69,6 @@ public partial class MainWindow
             "正在解析链接…",
             async ct =>
             {
-                var resolved = new HashSet<(string Site, string Source)>();
                 for (var i = 0; i < lines.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -74,18 +76,18 @@ public partial class MainWindow
                     status.Text = $"正在解析 {i + 1} / {lines.Count} · 已识别 {resolved.Count} 条";
                     try
                     {
-                        var site = sites.Match(line);
+                        var site = sourceSite == null ? sites.Match(line) : sites.All[sourceSite];
                         var catalog = await site.Resolve(line, ct);
-                        if (resolved.Add((catalog.Site, catalog.Source)))
+                        if (resolved.Add(catalog.Key))
                             pending.Enqueue(catalog);
                     }
                     catch (LoginRequired e)
                     {
-                        errors.Add(new(line, e.Message, e.Site ?? sites.Match(line).Id));
+                        errors.Add(new(line, e.Message, e.Site ?? sourceSite ?? sites.Match(line).Id, sourceSite));
                     }
                     catch (Exception e) when (!ct.IsCancellationRequested)
                     {
-                        errors.Add(new(line, LocalData.Reason(e)));
+                        errors.Add(new(line, LocalData.Reason(e), SourceSite: sourceSite));
                     }
                 }
                 ct.ThrowIfCancellationRequested();
@@ -101,7 +103,7 @@ public partial class MainWindow
         if (blocked.Length > 0 && errors.Count == blocked.Length && selection == null && !afterLogin)
         {
             if (await Login(blocked[0].LoginSite!))
-                await Parse(raw, preferences, true);
+                await Parse(raw, preferences, true, sourceSite);
         }
         else if (blocked.Length > 0)
         {
@@ -132,15 +134,15 @@ public partial class MainWindow
         bool Reveal(Node node)
         {
             var childHit = false;
-            foreach (var child in node.Children)
+            foreach (var child in node.CurrentChildren)
                 childHit |= Reveal(child);
             if (childHit)
                 selection.Expanded.Add(node.Id);
             return childHit || catalog.Initial.Contains(node.Id) || node.Id == catalog.Focus;
         }
         Reveal(catalog.Root);
-        if (catalog.Root.Children.Count == 1)
-            selection.Expanded.Add(catalog.Root.Children[0].Id);
+        if (catalog.Root.CurrentChildren.Take(2).ToArray() is [var only])
+            selection.Expanded.Add(only.Id);
         await Probe(selection, ct);
     }
 
@@ -235,15 +237,15 @@ public partial class MainWindow
             T("/", 14, "SecondaryText"),
             T("选择下载内容", 14, "Text", true)
         );
-        var saved = settings.Library.Any(b => b.Source == catalog.Source);
+        var saved = settings.Library.Any(b => b.Matches(catalog.Key, sites));
         var store = B(
             saved ? "已在资源库" : "存入资源库",
             () =>
             {
                 if (!saved)
-                    settings.Library.Add(new(catalog.Title, catalog.Source, catalog.Cover));
+                    settings.Library.Add(new(catalog.Title, catalog.Source, catalog.Cover, catalog.Site));
                 else
-                    settings.Library.RemoveAll(b => b.Source == catalog.Source);
+                    settings.Library.RemoveAll(b => b.Matches(catalog.Key, sites));
                 queue.Save();
                 Draw();
             },
@@ -349,7 +351,7 @@ public partial class MainWindow
             if (node.File != null && (node.Children.Count > 0 || node.HasMore))
                 visible.Add(new(node, depth + 1, true));
             var content = RowContent(node);
-            foreach (var child in content.Children)
+            foreach (var child in content.CurrentChildren)
                 Flatten(child, depth + 1);
             if (s.CanExpand(content))
                 visible.Add(new(content, depth + 1, false, true));
@@ -359,13 +361,13 @@ public partial class MainWindow
         {
             var (node, depth, self, more) = item;
             if (more)
-                return Pad(B(node.State == LoadState.Failed ? "重试加载" : "加载更多",
+                return Pad(B(node.State == LoadState.Failed ? "重试加载" : node.RefreshPending ? "重新加载" : "加载更多",
                     () => _ = LoadBranch(s, ct => s.Expand(node, ct)), "down", "accent"), depth * 16);
             var content = RowContent(node);
             var branch = !self && (node.HasMore || node.Children.Count > 0);
             var file = branch ? null : node.File;
             var open = s.Expanded.Contains(node.Id);
-            var all = (branch ? node.Walk() : [node])
+            var all = (branch ? node.CurrentTree() : [node])
                 .Where(n =>
                     n.File != null
                     && s.Enabled(n.File)
@@ -387,7 +389,7 @@ public partial class MainWindow
                     Draw();
                 }
             );
-            tick.IsEnabled = all.Count != 0 || branch && node.Walk().Any(n => n.HasMore);
+            tick.IsEnabled = all.Count != 0 || branch && node.CurrentTree().Any(n => n.HasMore);
             tick.Width = 25;
             Avalonia.Automation.AutomationProperties.SetName(tick, node.Title);
             void Expand()
@@ -455,7 +457,7 @@ public partial class MainWindow
                 caret,
                 tick,
                 Icon(
-                    branch && content.Children.Any(n => n.File?.Media == true) ? "video"
+                    branch && content.CurrentChildren.Any(n => n.File?.Media == true) ? "video"
                         : branch ? "folder"
                         : file?.Media == true ? "video"
                         : "file",
@@ -507,7 +509,7 @@ public partial class MainWindow
             Flatten(catalog.Root, 0);
         else
         {
-            foreach (var n in rootContent.Children)
+            foreach (var n in rootContent.CurrentChildren)
                 Flatten(n, 0);
             if (s.CanExpand(rootContent))
                 visible.Add(new(rootContent, 0, false, true));
@@ -689,18 +691,21 @@ public partial class MainWindow
             return;
         await Run("正在重新解析链接…", async ct =>
         {
-            var site = sites.Match(failure.Input);
+            var site = failure.SourceSite == null ? sites.Match(failure.Input) : sites.All[failure.SourceSite];
             var result = await site.Resolve(failure.Input, ct);
             ct.ThrowIfCancellationRequested();
+            if (resolved.Add(result.Key))
+            {
+                if (selection == null)
+                    await StartPicker(result, null, ct);
+                else
+                    pending.Enqueue(result);
+            }
             parseErrors.Remove(failure);
             var before = remainingInput;
             remainingInput = string.Join(Environment.NewLine, parseErrors.Select(f => f.Input));
             if (input == before)
                 input = remainingInput;
-            if (selection == null)
-                await StartPicker(result, null, ct);
-            else if (selection.Catalog.Source != result.Source && pending.All(p => p.Source != result.Source))
-                pending.Enqueue(result);
         });
     }
 }

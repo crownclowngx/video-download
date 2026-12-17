@@ -203,6 +203,47 @@ if (queue.Jobs.Count != 2)
 Console.WriteLine("PASS 跨站预览取消后保留选择，授权成功后按原格式恢复");
 Click("返回");
 Console.WriteLine("PASS 样本与预检使用同一授权站点，继承勾选不阻塞提交");
+// 不同站点可各自使用同一局部来源。重试、存入资源库与再打开都按处理方隔离。
+Controls<TextBox>().First().Text = "local-A\nlocal-B";
+Click("解析链接");
+Expect("站点甲资料");
+Click("存入资源库");
+Click("解析结果");
+Click("重试");
+Click("下一条");
+Expect("站点乙资料");
+Click("存入资源库");
+if (workspace.Data.Library.Count(b => b.Source == "shared") != 2)
+    throw new Exception("相同本地引用在不同站点应独立收藏");
+Click("资源库");
+var reopenPartner = Controls<Button>().Last(b => AutomationProperties.GetName(b) == "选择下载内容");
+reopenPartner.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+Expect("站点乙资料");
+Click("下载队列");
+Console.WriteLine("PASS 同源字符串的跨站重试、收藏和重新打开互不覆盖");
+Controls<TextBox>().First().Text = "local-A\nprivate";
+Click("解析链接");
+Click("设置");
+Click("重新登录");
+Expect("演示账号");
+Click("完成");
+Click("下一条");
+if (Controls<TextBlock>().Any(t => t.Text?.Contains("旧资料") == true))
+    throw new Exception("待选目录仍显示旧身份内容");
+Click("重新加载");
+Expect("新资料");
+Click("返回");
+Controls<TextBox>().First().Text = "recordings";
+Click("解析链接");
+Click("更多媒体选项");
+if (Controls<ComboBox>().Any(c => c.Items.Cast<string>().Contains("主音轨")))
+    throw new Exception("批量设置不应暴露资源专属音轨");
+SelectValue("2 · 第二份录音");
+SelectValue("主音轨");
+Expect("单独设置 1 项");
+Click("恢复统一设置");
+Click("返回");
+Console.WriteLine("PASS 统一设置隐藏具体音轨，单文件仍可选择与恢复");
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
@@ -329,10 +370,48 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
     public string Id => site;
     public string Name => Id == "partner" ? "合作站点" : "测试站点";
 
-    public bool Matches(string input) => Id == "test" && input is "sample" or "mixed" or "cross";
+    private bool firstAttempt = true;
+    public bool Matches(string input) => Id == "test" ? input is "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings"
+        : input == "local-B";
 
     public Task<Catalog> Resolve(string input, CancellationToken ct)
     {
+        if (input == "private")
+        {
+            var sequence = 0;
+            var folder = new Node("private", "私人目录")
+            {
+                LoaderSite = Id, RefreshOnIdentityChange = true,
+                LoadPage = _ => Task.FromResult(new ChildPage([new Node("file", ++sequence == 1 ? "旧资料" : "新资料")
+                    { File = new(Id, "local", "资料", "txt", "", "", "doc") }])),
+            };
+            return Load();
+            async Task<Catalog> Load()
+            {
+                await folder.Expand(ct);
+                return new(Id, folder.Title, input, null, folder, null, [], [], []);
+            }
+        }
+        if (input == "recordings")
+        {
+            var group = new Node("group", "访谈");
+            var file = new Resource(Id, "audio1", "录音", "m4a", "", "", "sound", Media: true)
+                { Profile = new("recordings", Media: new([MediaMode.Audio])) };
+            group.Children.Add(new("first", "第一份录音") { File = file });
+            group.Children.Add(new("second", "第二份录音") { File = file with { Key = "audio2" } });
+            return Task.FromResult(new Catalog(Id, group.Title, input, null, group, null, [group.Id], [], []));
+        }
+        if (input is "local-A" or "local-B" or "shared")
+        {
+            if (input == "local-B" && firstAttempt)
+            {
+                firstAttempt = false;
+                throw new IOException("模拟重试");
+            }
+            var title = Id == "test" ? "站点甲资料" : "站点乙资料";
+            var item = new Node("entry", title) { File = new(Id, "doc", "文档", "txt", "", "", "doc") };
+            return Task.FromResult(new Catalog(Id, title, "shared", null, item, null, ["entry"], [], []));
+        }
         if (input == "cross")
         {
             var rootNode = new Node("archive", "跨站资料");
@@ -409,6 +488,8 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
             : Task.FromResult<FilePreview?>(new("已授权预览 " + options.Format));
 
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct) =>
+        file.TypeId == "sound" ? Task.FromResult(new Availability(Media: new(AudioTracks:
+            [new(file.Key + "-main", "主音轨"), new(file.Key + "-alt", "备用音轨")]))) :
         file.Key == "remote" ? throw new LoginRequired("请授权共享讲义", "partner")
             : Task.FromResult(new Availability());
 

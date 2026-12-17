@@ -16,12 +16,12 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     public bool Numbered { get; set; } = true;
     private readonly Dictionary<TypeKey, bool> enabled = [];
     private readonly Dictionary<OptionGroup, Options> grouped = [];
-    private readonly Dictionary<string, Options?> overrides = [];
+    private readonly Dictionary<(string Node, string Site, string Key), Options?> overrides = [];
     private readonly Dictionary<(string Site, string Key), Options> history = [];
     private readonly Dictionary<(string Site, string Key, Options Options), string> verified = [];
     // 明确勾选的节点若在新身份下消失，保留标题供用户在预检时确认。
-    private readonly Dictionary<string, Dictionary<string, string>> missing = [];
-    public IEnumerable<string> MissingSelections => missing.Values.SelectMany(items => items.Values);
+    private readonly Dictionary<string, Dictionary<string, RefreshTarget>> missing = [];
+    public IEnumerable<string> MissingSelections => missing.Values.SelectMany(items => items.Values).Select(t => t.Title);
     private readonly Settings preferences = settings ?? new();
 
     public bool Enabled(TypeKey key, bool initial)
@@ -51,19 +51,19 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         {
             if ((profile.Media != null) != (candidate.Media != null))
                 continue;
-            var effective = profile.Effective(candidate);
+            var effective = profile.Effective(candidate.ForBatch());
             if (profile.Supports(effective))
                 return grouped[group] = effective;
         }
         return grouped[group] = profile.Defaults;
     }
 
-    public void SetBatch(Resource file, Options value) => grouped[OptionGroup.For(file)] = value;
+    public void SetBatch(Resource file, Options value) => grouped[OptionGroup.For(file)] = value.ForBatch();
 
     // null 是显式恢复统一设置，避免下一次预览再次套用历史值。
-    public void Override(Node node, Options? value) => overrides[node.Id] = value;
+    public void Override(Node node, Options? value) => overrides[(node.Id, node.File!.Site, node.File.Key)] = value;
 
-    private Options? Individual(Node node) => overrides.TryGetValue(node.Id, out var value)
+    private Options? Individual(Node node) => overrides.TryGetValue((node.Id, node.File!.Site, node.File.Key), out var value)
         ? value : history.GetValueOrDefault((node.File!.Site, node.File.Key));
 
     public bool HasOverride(Node node) => Individual(node) != null;
@@ -103,7 +103,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         if (node?.File is not { Previewable: true } current || current.Site != file.Site
             || current.Key != file.Key || For(node) != options)
             return null;
-        return Nodes.Any(n => n.RefreshPending && n.LoadedNodes.Contains(node)) ? null : node;
+        return node;
     }
 
     public void Remember(IEnumerable<Output> submitted)
@@ -122,7 +122,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         _ => true
     );
     private readonly Dictionary<string, bool> exceptions = [];
-    public IEnumerable<Node> Nodes => Catalog.Root.Walk();
+    public IEnumerable<Node> Nodes => Catalog.Root.CurrentTree();
 
     /// <summary>
     /// 切换快捷范围时替换选择并清除局部例外。类型开关、目录偏好和已提交记录继续保留。
@@ -210,15 +210,11 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
 
     public bool HasPendingResolution() => PendingResolution().Any();
 
-    public bool HasFailedRefresh() => PendingResolution().Any(n => n.RefreshPending && n.State == LoadState.Failed);
-
     public async Task RefreshIdentity(string site, CancellationToken token, string? focusId = null)
     {
         // 先标记所有相关目录，再发请求。即使中途取消，其余旧内容也不能直接提交。
-        var affected = Nodes.Where(n => n.RefreshOnIdentityChange
-            && (n.LoaderSite ?? n.File?.Site ?? Catalog.Site) == site).ToArray();
-        foreach (var node in affected)
-            node.InvalidateFiles();
+        var affected = Catalog.InvalidateIdentity(site);
+        verified.Clear();
 
         var flags = Effective();
         var replaced = new HashSet<Node>();
@@ -254,17 +250,28 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         if (!node.RefreshPending)
         {
             await node.Expand(token);
+            ReconcileMissing();
             return;
         }
 
-        var targets = new Dictionary<string, string>(missing.GetValueOrDefault(node.Id) ?? []);
-        foreach (var child in node.LoadedNodes)
+        var targets = new Dictionary<string, RefreshTarget>(missing.GetValueOrDefault(node.Id) ?? []);
+        var path = new List<string>();
+        RefreshTarget? focus = null;
+        void Collect(Node child)
         {
+            path.Add(child.Id);
             if (branches.GetValueOrDefault(child.Id)
                 || (exceptions.GetValueOrDefault(child.Id) && !Submitted.Contains(child.Id)))
-                targets[child.Id] = child.Title;
+                targets[child.Id] = new(child.Title, path.ToArray());
+            if (child.Id == focusId && !targets.ContainsKey(child.Id))
+                focus = new(child.Title, path.ToArray());
+            foreach (var descendant in child.Children)
+                Collect(descendant);
+            path.RemoveAt(path.Count - 1);
         }
-        await node.Refresh(focusId == null ? targets.Keys : targets.Keys.Append(focusId), token);
+        foreach (var child in node.LoadedRoots)
+            Collect(child);
+        await node.Refresh(focus == null ? targets.Values : targets.Values.Append(focus), token);
         if (node.RefreshPending)
             return;
 
@@ -274,13 +281,49 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
             missing.Remove(node.Id);
         else
             missing[node.Id] = targets;
+        ReconcileMissing();
+    }
+
+    private void ReconcileMissing()
+    {
+        if (missing.Count == 0)
+            return;
+        var found = Nodes.Select(n => n.Id).ToHashSet();
+        foreach (var (owner, targets) in missing.ToArray())
+        {
+            foreach (var id in targets.Keys.Where(found.Contains).ToArray())
+                targets.Remove(id);
+            if (targets.Count == 0)
+                missing.Remove(owner);
+        }
     }
 
     /// <summary>每批结果可能增加新的待展开分支，持续检查到已选范围完整。</summary>
     public async Task ResolveSelected(CancellationToken token)
     {
-        while (PendingResolution().FirstOrDefault() is { } next)
-            await Expand(next, token);
+        var failures = await ResolveBranches(token);
+        if (failures.Count > 0)
+            ExceptionDispatchInfo.Throw(failures[0].Error);
+    }
+
+    // 本轮每个失败加载器只尝试一次，继续处理所有独立的选中分支。
+    internal record BranchFailure(Node Branch, Exception Error);
+    internal async Task<List<BranchFailure>> ResolveBranches(CancellationToken token)
+    {
+        var failures = new List<BranchFailure>();
+        var blocked = new HashSet<Node>();
+        while (PendingResolution().FirstOrDefault(n => !blocked.Contains(n)) is { } next)
+        {
+            token.ThrowIfCancellationRequested();
+            try { await Expand(next, token); }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                blocked.Add(next);
+                blocked.UnionWith(next.LoadedNodes);
+                failures.Add(new(next, e));
+            }
+        }
+        return failures;
     }
 
     /// <summary>
@@ -316,7 +359,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
                     (node, new Output(file, Path.Combine(path, name), options))
                 );
             }
-            foreach (var child in node.Children)
+            foreach (var child in node.CurrentChildren)
                 Visit(child, path, number);
         }
         Visit(Catalog.Root, directory, null);

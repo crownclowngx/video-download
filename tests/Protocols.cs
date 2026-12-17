@@ -74,6 +74,21 @@ try
     Check(reopened.For(b).Format == "csv", "按稳定引用回填文件规格");
     reopened.Override(b, null);
     Check(reopened.For(b).Format == "json", "明确恢复统一设置");
+    var recordingSettings = new Settings();
+    var exact = new Options(Media: new(MediaMode.Audio, Audio: "AAC", AudioTrack: "rec-1-local"));
+    recordingSettings.ProfilePreferences[OptionGroup.For(audio).PreferenceKey] = exact;
+    var other = Item("rec-2", audio with { Key = "record-2" });
+    var recordings = Session(new Node("tracks", "访谈") { Children = { c, other } }, recordingSettings);
+    Check(recordings.For(other).Media!.AudioTrack == "", "读取旧分组偏好时隔离录音专属音轨");
+    recordings.SetBatch(audio, exact);
+    recordings.Override(c, exact);
+    var tracks = recordings.Plan(dir).Select(p => p.Output).ToArray();
+    recordings.Remember(tracks);
+    var recovered = Session(recordings.Catalog.Root, recordingSettings);
+    Check(tracks[0].Options == exact && tracks[1].Options.Media is { Audio: "AAC", AudioTrack: "" }
+        && recordingSettings.ProfilePreferences.Values.Single().Media!.AudioTrack == ""
+        && recovered.Restore(tracks) && recovered.For(c) == exact && recovered.For(other).Media!.AudioTrack == "",
+        "单文件音轨只随对应资源恢复，不进入统一设置和长期偏好");
     var attempts = 0;
     Task<ChildPage> Next(CancellationToken ct)
     {
@@ -272,6 +287,56 @@ try
     Check(privateSelection.Plan(dir).Single().Output.File.Key == "v2",
         "普通目录可单独声明身份依赖，无需可选附件类型");
 
+    var nestedVersion = 0;
+    var unrelated = 0;
+    var failLeaf = false;
+    Task<ChildPage> LeafPage(CancellationToken token) => failLeaf ? throw new IOException("内页失败")
+        : Task.FromResult(new ChildPage([Item("deep-pdf", previewResource with { Key = "stable" }, $"第{nestedVersion}版")]));
+    var topicId = "topic";
+    Node Topic() => new(topicId, "专题")
+    {
+        LoadOnlyOnDemand = true,
+        LoadPage = token => Task.FromResult(new ChildPage([], LeafPage)),
+    };
+    var conference = new Node("conference", "会议")
+    {
+        RefreshOnIdentityChange = true, LoaderSite = "docs",
+        LoadPage = token => Task.FromResult(new ChildPage([new Node("year", "年度")
+        {
+            Children = { Topic(), new Node("elsewhere", "未探索") { LoadPage = _ =>
+                { unrelated++; return Task.FromResult(new ChildPage([])); } } },
+        }])),
+    };
+    var deep = Session(conference);
+    deep.Select();
+    await deep.Expand(conference, default);
+    var topic = deep.Nodes.Single(n => n.Id == "topic");
+    await deep.Expand(topic, default);
+    await deep.Expand(topic, default);
+    var leaf = topic.Children.Single();
+    deep.Toggle(leaf, true, self: true);
+    nestedVersion++;
+    failLeaf = true;
+    try { await deep.RefreshIdentity("docs", default); } catch (IOException) { }
+    Check(conference.State == LoadState.Failed && !(await Inspect(deep)).Ready.Any(), "内层加载失败不发布半棵新树");
+    failLeaf = false;
+    await deep.ResolveSelected(default);
+    Check((await Inspect(deep)).Ready.Single().Node.Title == "第1版" && !deep.MissingSelections.Any()
+        && unrelated == 0, "换号后沿稳定路径找回嵌套分页单选，不探索旁支");
+    deep.Select();
+    nestedVersion++;
+    await deep.RefreshIdentity("docs", default, leaf.Id);
+    Check((await deep.ResolvePreview(leaf.Id, leaf.File!, new(), default))?.Title == "第2版"
+        && !deep.Plan(dir).Any() && unrelated == 0, "未选中的深层预览按路径恢复");
+    deep.Toggle(deep.Nodes.Single(n => n.Id == leaf.Id), true, self: true);
+    topicId = "relocated";
+    await deep.RefreshIdentity("docs", default);
+    Check(deep.MissingSelections.Count() == 1, "路径改变时不盲目探索所有新分支");
+    var relocated = deep.Nodes.Single(n => n.Id == topicId);
+    await deep.Expand(relocated, default);
+    await deep.Expand(relocated, default);
+    Check(!deep.MissingSelections.Any() && (await Inspect(deep)).Ready.Single().Node.Id == leaf.Id,
+        "普通展开重新找到明确勾选的文件后清除缺失项");
     var expired = false;
     var failedRefresh = new Node("private-docs", "账号目录")
     {
@@ -298,10 +363,37 @@ try
         && partial.Problems.Count == 1,
         "单选旧附件刷新失败时只允许确认提交其余公开文件");
 
+    var publicPages = new Node("public-pages", "公开材料")
+    {
+        LoadPage = _ => Task.FromResult(new ChildPage([], _ =>
+            Task.FromResult(new ChildPage([Item("public-page", pdf with { Key = "public-page" })])))),
+    };
+    publicRoot.Children.Add(publicPages);
+    split.Toggle(publicPages, true);
+    try { await split.ResolveSelected(default); } catch (IOException) { }
+    var independentResult = await Inspect(split);
+    Check(independentResult.Ready.Select(e => e.Node.Id).SequenceEqual(["slides", "public-page"])
+        && independentResult.Problems.Count == 1, "前序刷新失败仍补齐后续公开目录所有分页");
+    split.Submitted.Add("public-page");
     expired = false;
     split.Submitted.Add("slides");
     await split.ResolveSelected(default);
     Check((await Inspect(split)).Ready.Single().Node.Id == "stale", "刷新重试不重复提交独立目录");
+
+    var protectedFolder = new Node("locked", "内部资料")
+    {
+        LoaderSite = "tapes", LoadPage = _ => throw new LoginRequired("验证身份"),
+    };
+    var freeFolder = new Node("public", "公开资料")
+    {
+        LoadPage = _ => Task.FromResult(new ChildPage([Item("public-note", pdf)])),
+    };
+    var separated = Session(new Node("separate", "跨站") { Children = { protectedFolder, freeFolder } });
+    try { await separated.ResolveSelected(default); } catch (LoginRequired) { }
+    var separateReport = await Inspect(separated);
+    Check(separateReport.Ready.Single().Node.Id == "public-note" && separateReport.Problems.Count == 1
+        && separateReport.LoginSites.SetEquals(["tapes"]),
+        "首次加载受限时仍允许独立的公开分支提交");
 
     var late = new TaskCompletionSource<ChildPage>();
     var inFlight = new Node("waiting", "换号") { LoadPage = _ => late.Task, RefreshOnIdentityChange = true };
