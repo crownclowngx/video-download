@@ -72,4 +72,5 @@ dotnet run --file tests/Desktop.cs
 | 接入站点登录 | [通用登录能力与站点策略](docs/authentication.md) · [账号交互](design/accounts.md) |
 | 新增平台、资源类型或登录方式 | [资源选择规则](design/flows.md) · [站点登录](design/accounts.md) |
 | 开发 B 站下载适配器 | [阶段 B 实施计划](docs/bilibili/phase-b-implementation-plan.md) · [阶段 B 验收记录](docs/bilibili/phase-b-verification.md) · [阶段 A 实施计划](docs/bilibili/phase-a-implementation-plan.md) · [阶段 A 验收记录](docs/bilibili/phase-a-verification.md) · [首版与阶段 0 记录](docs/bilibili/bilibili-download-adapter.md) |
+| 开发高级下载与性能优化 | [阶段 C 实施计划](docs/bilibili/phase-c-implementation-plan.md) · [阶段 C 开发文档](docs/bilibili/phase-c-development.md) |
 | 核对改动 | [验收用例](design/acceptance.md) |

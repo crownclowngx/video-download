@@ -71,6 +71,8 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 B 站 V1.0 的实施顺序见 [阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。构建、离线用例和真实账号待验项见 [阶段 A 验收记录](bilibili/phase-a-verification.md)。新增内容入口的路线与实测见 [阶段 B 实施计划](bilibili/phase-b-implementation-plan.md) 和 [阶段 B 验收记录](bilibili/phase-b-verification.md)。首版解析与传输设计、阶段 0 交付记录见 [Bilibili 下载适配器开发计划（历史）](bilibili/bilibili-download-adapter.md)。
 
+高级下载与性能优化的交付范围、量化验收和技术约定见 [阶段 C 实施计划](bilibili/phase-c-implementation-plan.md) 和 [阶段 C 开发文档](bilibili/phase-c-development.md)。
+
 - **层级变化**。在目录中插入一个仅用于组织的节点，原快捷范围仍指向同一批文件，计数和保存路径保持不变。
 - **跨站点会议**。资源库的一场报告可以同时引用视频站点和独立的 PDF。只选公开讲义时，无需登录视频站点。订阅内容变化不改变已提交的任务。
 
