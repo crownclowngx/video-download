@@ -325,9 +325,28 @@ Check(interrupted.Finished != null && fake.MainCount == 1
     && new Workspace(local).Data.Jobs.Single(j => j.Id == interrupted.Id).Finished != null,
     "重启恢复已经验证并发布的文件");
 
+restored.Data.Parallel = 1;
+Job Papers(string label) => new()
+{
+    Title = label, Source = "docs", Directory = dir,
+    Files = Enumerable.Range(1, 2).Select(number =>
+        new Entry(new(file.Reference, Path.Combine(dir, $"{label}-{number}.pdf"), new()))).ToList()
+};
+var large = Papers("A");
+var small = Papers("B");
+queue.Jobs.AddRange([large, small]);
+await Pump();
+await Pump();
+Check(large.Files[0].Done && small.Files[0].Done && !large.Files[1].Done, "同一空位按任务轮换，单次只发布一个文件");
+queue.Prioritize(small);
+await Pump();
+Check(small.Finished != null && large.Finished == null, "手动优先控制下一次调度");
+await Pump();
+
 var phaseB = new ExtendedResponses();
 using var extendedApi = new BiliApi(phaseB);
-var extended = new BiliSite(extendedApi, new BiliCatalog(extendedApi), new BiliTransfer(extendedApi, new Bandwidth()),
+var extendedBudget = new Bandwidth();
+var extended = new BiliSite(extendedApi, new BiliCatalog(extendedApi), new BiliTransfer(extendedApi, extendedBudget),
     new MediaTools(local, restored));
 var expanded = extended.ExtractInputs("课 https://m.bilibili.com/cheese/play/ep730，歌曲au101\n歌单 https://www.bilibili.com/audio/am55").ToArray();
 Check(expanded.Length == 3 && !extended.Matches("https://evil.test/audio/au101")
@@ -572,6 +591,16 @@ if (MediaTools.HasPair(toolDir))
     }
     phaseB.Assets["/vod/joined.ts"] = ts.SelectMany(segment => segment).ToArray();
     phaseB.Playlists["/vod/main.m3u8"] = tsManifest.AppendLine("#EXT-X-ENDLIST").ToString();
+    // 直播滑动窗口评估。连续、重叠及断档窗口都不能作为已结束回放进入点播。
+    var closedPlaylist = phaseB.Playlists["/vod/main.m3u8"];
+    foreach (var start in new[] { 50, 51, 55 })
+    {
+        phaseB.Playlists["/vod/main.m3u8"] = $"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{start}\n"
+            + $"#EXTINF:1,\n{start}.ts\n#EXTINF:1,\n{start + 1}.ts\n";
+        var active = await extended.Inspect(replayFile, replayOptions, ct);
+        Check(active.Access == Access.Denied && active.Message.Contains("尚未结束"), $"活动滑动窗口 {start} 不发布成品");
+    }
+    phaseB.Playlists["/vod/main.m3u8"] = closedPlaylist;
     var hlsWork = Directory.CreateDirectory(Work("hls")).FullName;
     var replayOutput = new Output(replayFile.Reference, Path.Combine(hlsWork, "verified.mp4"), replayOptions);
     await extended.Download(replayOutput, hlsWork, false, new Progress<Transfer>(), ct);
@@ -646,6 +675,111 @@ if (MediaTools.HasPair(toolDir))
     }
     catch (InvalidDataException) { }
     Check(File.Exists(Work("video.mp4")) && File.Exists(Work("sound.m4a")), "错误成品被拒并保留输入");
+    if (int.TryParse(Environment.GetEnvironmentVariable("SHILIU_BATCH_MINUTES"), out var minutes))
+    {
+        var duration = TimeSpan.FromMinutes(minutes);
+        var batch = Directory.CreateDirectory(Work("batch")).FullName;
+        var clock = Stopwatch.StartNew();
+        var process = Process.GetCurrentProcess();
+        var batchLocal = new LocalData(batch);
+        var batchState = new Workspace(batchLocal);
+        batchState.Data.Parallel = 1;
+        var batchSites = new Sites([extended], []);
+        var batchQueue = new DownloadQueue(batchSites, batchState, extendedBudget);
+        phaseB.Assets["/lesson.mp4"] = File.ReadAllBytes(Work("out.mp4"));
+        phaseB.Assets["/video.mp4"] = File.ReadAllBytes(Work("video.mp4"));
+        phaseB.Assets["/sound.m4a"] = File.ReadAllBytes(Work("sound.m4a"));
+        var startedHandles = process.HandleCount;
+        var peakHandles = startedHandles;
+        var countFiles = 0;
+        long maxWork = 0, maxTemporary = 0;
+        do
+        {
+            if (countFiles == 50)
+            {
+                phaseB.Playlists["/vod/main.m3u8"] = closedPlaylist;
+                phaseB.TruncateRangeOnce = true;
+                phaseB.ResumedRange = false;
+            }
+            if (countFiles == 100)
+                phaseB.LimitLyricOnce = true;
+            if (countFiles == 200)
+            {
+                var unavailable = Directory.CreateDirectory(batchLocal.Location("workspace.json.new"));
+                batchQueue.Save();
+                Check(batchQueue.StorageError != null, "批量队列遇到状态写入失败时显示错误");
+                unavailable.Delete();
+                batchQueue.Save();
+                Check(batchQueue.StorageError == null, "解除写入阻塞后可恢复保存");
+            }
+            if (countFiles == 250)
+            {
+                batchQueue.Shutdown();
+                batchState = new Workspace(batchLocal);
+                batchQueue = new DownloadQueue(batchSites, batchState, extendedBudget);
+                Check(batchQueue.Jobs.Sum(job => job.Files.Count(file => file.Done)) == 250,
+                    "批量队列重载后归档与成品一致");
+            }
+            phaseB.BatchDash = countFiles % 10 == 0;
+            var files = new List<Entry>();
+            foreach (var (fileRef, options, ext) in new[]
+            {
+                (courseFile.Reference, courseFile.Profile!.Defaults, "mp4"),
+                (songFile.Reference, songOptions, "m4a"),
+                (lyrics.Reference, new Options(), "lrc"),
+                (replayFile.Reference, replayOptions, "mp4"),
+                (courseFile.Reference, courseFile.Profile.Defaults, "mp4")
+            })
+                files.Add(new Entry(new(fileRef, Path.Combine(batch, $"{countFiles + files.Count}.{ext}"), options)));
+            var group = new Job { Title = "批量稳定性", Source = course.Source, Files = files, Directory = batch };
+            batchQueue.Jobs.Add(group);
+            foreach (var entry in files)
+            {
+                var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Notify()
+                {
+                    if (batchQueue.Idle && entry.State != Status.Waiting)
+                        idle.TrySetResult();
+                }
+                batchQueue.Changed += Notify;
+                batchQueue.Pump();
+                var groupIdle = idle.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                var privateFolder = Path.Combine(batch, ".shiliu-" + entry.Id.ToString("N"));
+                while (!groupIdle.IsCompleted)
+                {
+                    await Task.WhenAny(groupIdle, Task.Delay(20));
+                    try
+                    {
+                        if (Directory.Exists(privateFolder))
+                            maxTemporary = Math.Max(maxTemporary, Directory.EnumerateFiles(privateFolder, "*",
+                                SearchOption.AllDirectories).Sum(file => new FileInfo(file).Length));
+                    }
+                    catch (IOException) { } // 发布与清理可能在枚举期间移走文件。
+                }
+                await groupIdle;
+                batchQueue.Changed -= Notify;
+                if (entry.State != Status.Completed || new FileInfo(entry.Output.Path).Length != entry.Length)
+                    throw new Exception(entry.Error + " " + entry.Output.Path);
+                countFiles++;
+                process.Refresh();
+                peakHandles = Math.Max(peakHandles, process.HandleCount);
+                maxWork = Math.Max(maxWork, process.WorkingSet64);
+                var delay = duration * (Math.Min(countFiles, 500) / 500d) - clock.Elapsed;
+                if (delay > TimeSpan.Zero)
+                    await Task.Delay(delay);
+            }
+            if (countFiles % 50 == 0)
+                Console.WriteLine($"Batch {countFiles}, {clock.Elapsed}");
+        } while (countFiles < 500 || clock.Elapsed < duration);
+        process.Refresh();
+        Check(!phaseB.LimitLyricOnce && !phaseB.TruncateRangeOnce && phaseB.ResumedRange,
+            "批量任务完成限流重试与 HLS 断流续传");
+        Check(!Directory.EnumerateDirectories(batch, ".shiliu-*").Any()
+            && batchQueue.Jobs.Count == countFiles / 5 && batchQueue.PendingCleanup.Length == 0
+            && batchQueue.Jobs.All(j => j.Finished != null)
+            && batchQueue.Jobs.SelectMany(j => j.Files).Select(e => e.Output.Path).Distinct().Count() == countFiles,
+            $"批量 {countFiles} 文件 {clock.Elapsed}，句柄 {startedHandles}/{peakHandles}/{process.HandleCount}，工作集采样峰值 {maxWork}，暂存采样峰值 {maxTemporary}");
+    }
 }
 else
     Console.WriteLine("SKIP 实际媒体工具不可用，可通过 SHILIU_FFMPEG_DIR 指定。");
@@ -659,14 +793,14 @@ sealed class ExtendedResponses : HttpMessageHandler
     public readonly Dictionary<string, byte[]> Assets = [];
     public readonly Dictionary<string, string> Playlists = [];
     public long GraphVersion = 1;
-    public bool FullInsteadOfPreview;
+    public bool FullInsteadOfPreview, BatchDash;
     public bool UseMusicSnapshot;
     public bool CookieOnAssets;
     public int FullAssetReads;
     public int ProbeReads;
     public int PrivateRequests;
     public string ReplayOwner = "甲";
-    public bool ExpireRangeOnce;
+    public bool ExpireRangeOnce, LimitLyricOnce;
     public bool TruncateRangeOnce;
     public bool ResumedRange;
     public bool RedirectMusic;
@@ -682,6 +816,13 @@ sealed class ExtendedResponses : HttpMessageHandler
             CookieOnAssets |= request.Headers.Contains("Cookie");
         if (Playlists.TryGetValue(path, out var hls))
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(hls) });
+        if (path == "/lrc/demo.lrc" && LimitLyricOnce)
+        {
+            LimitLyricOnce = false;
+            var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            limited.Headers.RetryAfter = new(TimeSpan.FromSeconds(1));
+            return Task.FromResult(limited);
+        }
         if (path == "/lrc/demo.lrc")
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[00:00.00]示例歌词") });
         if (path == "/song.m4a" && RedirectMusic)
@@ -697,7 +838,7 @@ sealed class ExtendedResponses : HttpMessageHandler
         }
         if (Assets.TryGetValue(path, out var bytes))
         {
-            if (path == "/vod/joined.ts" && ExpireRangeOnce)
+            if (path == "/vod/joined.ts" && request.Headers.Range!.Ranges.Single().From == 0 && ExpireRangeOnce)
             {
                 ExpireRangeOnce = false;
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
@@ -706,9 +847,9 @@ sealed class ExtendedResponses : HttpMessageHandler
             var start = (int)(range.From ?? 0);
             var end = (int)(range.To ?? bytes.Length - 1);
             if (start == end)
-                ProbeReads++;
+                Interlocked.Increment(ref ProbeReads);
             else
-                FullAssetReads++;
+                Interlocked.Increment(ref FullAssetReads);
             var responseEnd = end;
             if (path == "/vod/joined.ts" && start == 0 && end > 4 && TruncateRangeOnce)
             {
@@ -733,9 +874,14 @@ sealed class ExtendedResponses : HttpMessageHandler
             "/pugv/view/web/season/v2" => FixtureData("course"),
             "/pgc/view/web/season" => """{"season_id":40,"title":"番剧","episodes":[{"id":730,"aid":1,"cid":1,"title":"片段"}]}""",
             "/pugv/player/web/playurl" when query["ep_id"] == "731" => null,
+            "/pugv/player/web/playurl" when BatchDash => """
+                {"timelength":3000,"dash":{"video":[{"id":16,"codecs":"avc1","width":320,"height":180,
+                "baseUrl":"https://fixtures.bilivideo.com/video.mp4"}],
+                "audio":[{"id":30280,"codecs":"mp4a","baseUrl":"https://fixtures.bilivideo.com/sound.m4a"}]}}
+                """,
             "/pugv/player/web/playurl" => $$"""
                 {"timelength":3000,"is_preview":{{(query["ep_id"] == "732" && !FullInsteadOfPreview ? 1 : 0)}},
-                  "quality":16,"durl":[{"order":1,"size":6,"length":3000,"url":"https://fixtures.bilivideo.com/lesson.mp4"}]}
+                  "quality":16,"durl":[{"order":1,"size":{{Assets.GetValueOrDefault("/lesson.mp4")?.Length ?? 6}},"length":3000,"url":"https://fixtures.bilivideo.com/lesson.mp4"}]}
                 """,
             "/x/web-interface/nav" => """{"wbi_img":{"img_url":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png","sub_url":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png"}}""",
             "/x/web-interface/view" => FixtureData("interactive"),

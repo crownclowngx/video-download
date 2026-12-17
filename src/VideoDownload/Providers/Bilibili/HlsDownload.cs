@@ -14,7 +14,7 @@ public sealed partial class BiliSite
 
     private async Task<HlsPlaylist> ReadHls(Uri uri, CancellationToken ct)
     {
-        var (bytes, finalUri) = await ReadAssetResponse(uri, ct, redirects: true);
+        var (bytes, finalUri) = await transfer.ReadAssetResponse(uri, ct, redirects: true);
         return HlsPlaylist.Parse(finalUri, Decode(bytes));
     }
 
@@ -125,6 +125,7 @@ public sealed partial class BiliSite
             throw new InvalidOperationException("HLS 音轨的输出后缀已变化，请重新确认保存清单。");
         var totalSegments = picked.First.Segments.Count + (picked.Second?.Segments.Count ?? 0);
         var finished = 0;
+        var meter = new BiliTransfer.RateMeter();
         long done = 0;
         var inputs = new List<string> { await LocalList("hls0", picked.First) };
         if (picked.Second != null)
@@ -152,59 +153,78 @@ public sealed partial class BiliSite
                 .Append("#EXT-X-TARGETDURATION:").Append(targetDuration).Append('\n')
                 .Append("#EXT-X-MEDIA-SEQUENCE:").Append(list.Sequence).Append('\n')
                 .Append("#EXT-X-PLAYLIST-TYPE:VOD\n");
-            HlsInput? previousMap = null;
-            var name = "";
-            for (var i = 0; i < list.Segments.Count; i++)
+            // 枚举器按播放顺序构造清单，下载完成顺序只影响进度。
+            IEnumerable<(HlsInput Input, string Name, string Index, string Map, decimal Seconds)> Parts()
             {
-                var segment = list.Segments[i];
-                if (segment.Discontinuity)
-                    manifest.AppendLine("#EXT-X-DISCONTINUITY");
-                if (segment.Map != previousMap)
+                HlsInput? previousMap = null;
+                var name = "";
+                for (var i = 0; i < list.Segments.Count; i++)
                 {
-                    if (segment.Map == null)
-                        throw new InvalidOperationException("HLS 清单切换到无初始化段的分片，无法安全封装。");
-                    name = $"init{i}.mp4";
-                    done += await Stored(segment.Map, name, $"map-{i}", "", 0);
-                    manifest.Append("#EXT-X-MAP:URI=\"").Append(name).AppendLine("\"");
-                    previousMap = segment.Map;
+                    var segment = list.Segments[i];
+                    if (segment.Discontinuity)
+                        manifest.AppendLine("#EXT-X-DISCONTINUITY");
+                    if (segment.Map != previousMap)
+                    {
+                        if (segment.Map == null)
+                            throw new InvalidOperationException("HLS 清单切换到无初始化段的分片，无法安全封装。");
+                        name = $"init{i}.mp4";
+                        yield return (segment.Map, name, $"map-{i}", "", 0);
+                        manifest.Append("#EXT-X-MAP:URI=\"").Append(name).AppendLine("\"");
+                        previousMap = segment.Map;
+                    }
+                    name = $"segment{i}." + (segment.Map == null ? "ts" : "m4s");
+                    yield return (segment.Input, name, $"{list.Sequence + i}", segment.Map?.Uri.AbsolutePath ?? "",
+                        segment.Seconds);
+                    manifest.Append("#EXTINF:").Append(segment.Seconds.ToString(CultureInfo.InvariantCulture))
+                        .AppendLine(",").AppendLine(name);
                 }
-                name = $"segment{i}." + (segment.Map == null ? "ts" : "m4s");
-                done += await Stored(segment.Input, name, $"{list.Sequence + i}", segment.Map?.Uri.AbsolutePath ?? "",
-                    segment.Seconds);
-                finished++;
-                manifest.Append("#EXTINF:").Append(segment.Seconds.ToString(CultureInfo.InvariantCulture))
-                    .AppendLine(",").AppendLine(name);
             }
+
+            var sync = new object();
+            var settings = new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct };
+            await Parallel.ForEachAsync(Parts(), settings, async (part, token) =>
+            {
+                long received = 0, highWater = -1;
+                var input = part.Input;
+                var variant = picked.Variant;
+                var identity = $"{p.Key}|{label}|{picked.Audio?.Id}|{variant?.Rate}|{variant?.Codecs}|"
+                    + $"{variant?.Width}x{variant?.Height}|{variant?.Frames}|{variant?.Range}|"
+                    + $"{part.Index}|{part.Seconds.ToString(CultureInfo.InvariantCulture)}|{part.Map}|{input.Uri.AbsolutePath}|{input.Range}";
+                var path = Path.Combine(folder, part.Name);
+                void Report(long bytes, long? total, Recovery recovery, double speed)
+                {
+                    lock (sync)
+                    {
+                        // 首次报告是已复用长度，后续只统计超过本片历史位置的新增字节。
+                        if (highWater >= 0 && bytes > highWater)
+                            meter.Add(bytes - highWater);
+                        highWater = Math.Max(highWater, bytes);
+                        done += bytes - received;
+                        received = bytes;
+                        progress.Report(new($"下载 HLS 分片 {Math.Min(totalSegments, finished + 1)}/{totalSegments}",
+                            done, null, Recovery.Segment, meter.Speed));
+                        if (meter.ShouldReport)
+                            meter.Reported();
+                    }
+                }
+                // 已结束的播放列表以分片为最小恢复单位，版本变更仅重取该片。
+                await transfer.Fetch([input.Uri], path, identity, input.Range?.Length ?? 0, true, Report, token,
+                    input.Range, recheck: true,
+                    waiting: stage =>
+                    {
+                        lock (sync)
+                            progress.Report(new(stage, done, null, Recovery.Segment));
+                    });
+                lock (sync)
+                {
+                    if (part.Seconds > 0)
+                        finished++;
+                }
+            });
             manifest.AppendLine("#EXT-X-ENDLIST");
             await File.WriteAllTextAsync(target, manifest.ToString(), ct);
             return target;
 
-            async Task<long> Stored(HlsInput input, string file, string index, string mapPath, decimal seconds)
-            {
-                long received = 0;
-                var variant = picked.Variant;
-                var identity = $"{p.Key}|{label}|{picked.Audio?.Id}|{variant?.Rate}|{variant?.Codecs}|"
-                    + $"{variant?.Width}x{variant?.Height}|{variant?.Frames}|{variant?.Range}|"
-                    + $"{index}|{seconds.ToString(CultureInfo.InvariantCulture)}|{mapPath}|{input.Uri.AbsolutePath}|{input.Range}";
-                var path = Path.Combine(folder, file);
-                void Report(long bytes, long? total, Recovery recovery, double speed)
-                {
-                    received = bytes;
-                    progress.Report(new($"下载 HLS 分片 {finished + 1}/{totalSegments}", done + bytes,
-                        null, recovery == Recovery.Bytes ? recovery : Recovery.Segment, speed));
-                }
-                try
-                {
-                    await transfer.Fetch([input.Uri], path, identity, input.Range?.Length ?? 0, restart, Report, ct,
-                        input.Range, recheck: true);
-                }
-                catch (RestartRequired) when (!restart)
-                {
-                    await transfer.Fetch([input.Uri], path, identity, input.Range?.Length ?? 0, true, Report, ct,
-                        input.Range, recheck: true);
-                }
-                return received;
-            }
         }
     }
 

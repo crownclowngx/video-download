@@ -6,6 +6,10 @@
 
 ![深色队列与五种任务状态](screens/queue.png)
 
+## 阶段 C 暂存管理
+
+从设置打开「管理暂存文件」，核对无待清理文件和有残留文件两种状态。深色 1280 × 850 和浅色 900 × 640 由桌面回归导出，按 Q06、Q07 复现。[暂存管理图册](gallery.html#temporary) · [验收步骤](acceptance.md)
+
 ## 首版桌面实测
 
 [深色 1280 × 850](screens/desktop-media.png) · [浅色 900 × 640](screens/desktop-compact.png) · [试用更多媒体选项](preview.html?media=1#bili)

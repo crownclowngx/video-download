@@ -117,7 +117,7 @@ public sealed partial class BiliSite
                     new(ContainerFor(output), AudioCodec: ProbeCodec(track.Codec)), track.Id, track.Size);
                 return;
             }
-            catch (HttpRequestException e) when (attempt == 0 && Refreshable(e))
+            catch (HttpRequestException e) when (attempt < 2 && Refreshable(e))
             {
                 progress.Report(new("正在刷新下载地址"));
             }
@@ -135,7 +135,7 @@ public sealed partial class BiliSite
             {
                 done = count;
                 progress.Report(new("正在下载媒体", count, total, mode, speed));
-            }, ct);
+            }, ct, waiting: stage => progress.Report(new(stage, done, null, Recovery.Checking)));
         void Verify() => progress.Report(new("正在校验成品", done, done, Recovery.Step));
         if (output.Options.Media!.Mode is MediaMode.Audio or MediaMode.VideoAndAudio)
         {

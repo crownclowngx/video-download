@@ -397,9 +397,7 @@ public partial class MainWindow
         switch (state)
         {
             case Status.Waiting:
-                queue.Jobs.Remove(job);
-                queue.Jobs.Insert(0, job);
-                queue.Save();
+                queue.Prioritize(job);
                 break;
             case Status.Login:
                 await Login(job.Files.First(f => f.State == Status.Login).RequiredSite);

@@ -8,6 +8,7 @@ public sealed class Selection
     private readonly SelectionState state;
     private readonly SelectionRecovery recovery;
     private readonly OutputPlanner planner;
+    private int selectionVersion;
 
     public Selection(Catalog catalog, Settings? settings = null)
     {
@@ -30,7 +31,11 @@ public sealed class Selection
 
     public bool Enabled(TypeKey key, bool initial) => state.Enabled(key, initial);
     public bool Enabled(Resource file) => state.Enabled(file);
-    public void Enable(TypeKey key, bool value) => state.Enable(key, value);
+    public void Enable(TypeKey key, bool value)
+    {
+        selectionVersion++;
+        state.Enable(key, value);
+    }
     public bool IsSubmitted(Node node) => state.IsSubmitted(node);
     public void MarkSubmitted(Node node) => state.MarkSubmitted(node);
     public Dictionary<string, bool> Effective() => state.Effective();
@@ -38,12 +43,14 @@ public sealed class Selection
 
     public void Select(params string[] targets)
     {
+        selectionVersion++;
         recovery.Clear();
         state.Select(targets);
     }
 
     public void Toggle(Node node, bool value, bool self = false)
     {
+        selectionVersion++;
         recovery.ForgetMissing(node, self);
         state.Toggle(node, value, self);
     }
@@ -90,6 +97,7 @@ public sealed class Selection
 
     public Task RefreshIdentity(string site, CancellationToken token, string? focusId = null)
     {
+        selectionVersion++;
         planner.InvalidateExtensions();
         return recovery.RefreshIdentity(site, token, focusId);
     }
@@ -127,15 +135,29 @@ public sealed class Selection
     {
         var failures = new List<BranchFailure>();
         var blocked = new HashSet<Node>();
-        while (PendingResolution().FirstOrDefault(n => !blocked.Contains(n)) is { } next)
+        while (true)
         {
-            token.ThrowIfCancellationRequested();
-            try { await Expand(next, token); }
-            catch (Exception e) when (!token.IsCancellationRequested)
+            // 普通追加页不会替换同批已定位节点。遇到身份重建或缺失路径时逐次重算。
+            var version = selectionVersion;
+            var batch = PendingResolution().Where(n => !blocked.Contains(n)).ToList();
+            if (batch.Count == 0)
+                break;
+            if (batch.Any(n => n.RefreshPending) || MissingSelections.Any())
+                batch = [batch[0]];
+            foreach (var next in batch)
             {
-                blocked.Add(next);
-                blocked.UnionWith(next.LoadedNodes);
-                failures.Add(new(next, e));
+                token.ThrowIfCancellationRequested();
+                if (version != selectionVersion)
+                    break;
+                if (blocked.Contains(next))
+                    continue;
+                try { await Expand(next, token); }
+                catch (Exception e) when (!token.IsCancellationRequested)
+                {
+                    blocked.Add(next);
+                    blocked.UnionWith(next.LoadedNodes);
+                    failures.Add(new(next, e));
+                }
             }
         }
         return failures;

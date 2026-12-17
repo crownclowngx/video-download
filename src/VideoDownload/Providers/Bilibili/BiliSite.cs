@@ -259,7 +259,7 @@ public sealed partial class BiliSite(
                     return;
                 }
             }
-            catch (HttpRequestException e) when (attempt == 0 && Refreshable(e))
+            catch (HttpRequestException e) when (attempt < 2 && Refreshable(e))
             {
                 continue;
             }
@@ -286,6 +286,7 @@ public sealed partial class BiliSite(
                         : t.Height == 0 ? "下载音频"
                         : "下载视频";
                     long received = 0;
+                    var recovery = Recovery.Checking;
                     await transfer.Fetch(
                         t.Urls,
                         names[i],
@@ -296,6 +297,7 @@ public sealed partial class BiliSite(
                         (bytes, total, mode, speed) =>
                         {
                             received = bytes;
+                            recovery = mode;
                             var remaining = tracks.Skip(i + 1).ToList();
                             // 当前片段的实际长度优先，后续片段尚未取得长度时使用可用估算，否则报告未知总量。
                             var full = remaining.Any(x => x.Size <= 0)
@@ -313,14 +315,15 @@ public sealed partial class BiliSite(
                                 )
                             );
                         },
-                        token
+                        token,
+                        waiting: stage => progress.Report(new(stage, done + received, null, recovery))
                     );
                     done += received;
                 }
             }
-            // 临时地址可能过期，回到播放接口刷新一次。已有片段仍须通过身份和摘要校验。
+            // 临时地址可能过期，回到播放接口有限刷新。已有片段仍须通过身份和摘要校验。
             catch (HttpRequestException e)
-                when (attempt == 0
+                when (attempt < 2
                     && e.StatusCode
                         is HttpStatusCode.Forbidden
                             or HttpStatusCode.Gone

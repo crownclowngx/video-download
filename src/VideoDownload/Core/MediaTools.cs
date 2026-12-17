@@ -45,6 +45,7 @@ public sealed class MediaTools(LocalData data, Workspace workspace)
     private const string Version = "8.1.2";
     private const string Hash = "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec";
     private readonly SemaphoreSlim gate = new(1);
+    private readonly SemaphoreSlim processing = new(1, 1);
     private readonly HashSet<string> checkedTools = new(StringComparer.OrdinalIgnoreCase);
 
     internal static string Tool(string directory, string name) =>
@@ -73,7 +74,7 @@ public sealed class MediaTools(LocalData data, Workspace workspace)
         // 同一文件的合并和校验使用同一对工具。切换设置只影响后续启动的文件。
         var custom = workspace.Data.MediaToolDirectory;
         var directory = custom ?? AutomaticDirectory();
-        var session = new MediaSession(directory);
+        var session = new MediaSession(directory, processing);
         await gate.WaitAsync(ct);
         try
         {
@@ -151,13 +152,37 @@ public sealed class MediaTools(LocalData data, Workspace workspace)
 /// 一份媒体文件使用的 FFmpeg 和 FFprobe 工具会话。构造时固定工具目录，
 /// 封装、直接保存前校验和最终验证均可使用同一对工具。
 /// </summary>
-public sealed class MediaSession(string directory)
+public sealed class MediaSession
 {
+    private readonly string directory;
+    private readonly SemaphoreSlim processing;
+
+    public MediaSession(string directory) : this(directory, new SemaphoreSlim(1, 1)) { }
+
+    internal MediaSession(string directory, SemaphoreSlim processing)
+    {
+        this.directory = directory;
+        this.processing = processing;
+    }
+
     /// <summary>
     /// ArgumentList 分隔每个参数，文件名中的空格无需拼接命令行。
     /// 同时读取输出和错误管道，避免进程写满管道后阻塞。取消时等待子进程释放文件句柄。
     /// </summary>
     internal async Task<string> Run(string name, List<string> args, CancellationToken ct)
+    {
+        await processing.WaitAsync(ct);
+        try
+        {
+            return await RunProcess(name, args, ct);
+        }
+        finally
+        {
+            processing.Release();
+        }
+    }
+
+    private async Task<string> RunProcess(string name, List<string> args, CancellationToken ct)
     {
         var info = new ProcessStartInfo(MediaTools.Tool(directory, name))
         {

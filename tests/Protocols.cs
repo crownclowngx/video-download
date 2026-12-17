@@ -1142,6 +1142,107 @@ try
         "重启后按历史有效规格判重");
     otherLabel.SetBatch(data, new(Format: "unknown"));
     Check((await Inspect(otherLabel)).Ready.Count == 0, "明确规格失效不可静默替换");
+    var largeConference = new Node("largeConference", "课程资料");
+    var fetches = 0;
+    for (var index = 0; index < 1000; index++)
+    {
+        var code = index.ToString();
+        largeConference.Children.Add(new Node("lecture" + code, "报告" + code)
+        {
+            LoadPage = _ =>
+            {
+                fetches++;
+                return Task.FromResult(new ChildPage([Item("paper" + code, pdf with { Key = code })]));
+            },
+        });
+    }
+    var allPapers = Session(largeConference);
+    allPapers.Toggle(largeConference.Children[10], false);
+    await allPapers.ResolveSelected(default);
+    Check(fetches == 999 && allPapers.Plan(dir).Select(x => x.Output.File.Key)
+        .SequenceEqual(Enumerable.Range(0, 1000).Except([10]).Select(n => n.ToString())),
+        "批量补齐独立报告时保留排除项、原始顺序和文件引用");
+
+    var delayedPage = new TaskCompletionSource<ChildPage>();
+    var expandedAfterCancel = false;
+    var schedules = new Node("schedules", "报告日程");
+    schedules.Children.Add(new Node("first-day", "首日") { LoadPage = _ => delayedPage.Task });
+    var secondDay = new Node("second-day", "次日")
+    {
+        LoadPage = _ =>
+        {
+            expandedAfterCancel = true;
+            return Task.FromResult(new ChildPage([]));
+        }
+    };
+    schedules.Children.Add(secondDay);
+    var agenda = Session(schedules);
+    var loadingAgenda = agenda.ResolveSelected(default);
+    agenda.Toggle(secondDay, false);
+    delayedPage.SetResult(new ChildPage([]));
+    await loadingAgenda;
+    Check(!expandedAfterCancel, "等待前一页时取消的分支不会被旧批次继续展开");
+
+    var pool = new Bandwidth();
+    using var hostA = await pool.Acquire("a", default);
+    using var hostB = await pool.Acquire("a", default);
+    using var cancelSlot = new CancellationTokenSource();
+    var third = pool.Acquire("a", cancelSlot.Token);
+    using var separate = await pool.Acquire("b", default);
+    using var fourth = await pool.Acquire("b", default);
+    var fifth = pool.Acquire("c", default);
+    Check(!third.IsCompleted && !fifth.IsCompleted, "主机达到配额时其他来源仍可使用全局空位");
+    cancelSlot.Cancel();
+    try { await third; throw new Exception("排队取消失败"); }
+    catch (OperationCanceledException) { }
+    pool.Configure(5, 0);
+    using var added = await fifth.WaitAsync(TimeSpan.FromSeconds(1));
+    pool.Configure(1, 0);
+    var waitingSlot = pool.Acquire("a", default);
+    separate.Dispose();
+    hostA.Dispose();
+    using var nextLease = await waitingSlot.WaitAsync(TimeSpan.FromSeconds(1));
+    Check(pool.MiB == 0, "取消、升档和降档均能释放配额，重复释放安全");
+
+    var cleanupData = new LocalData(Path.Combine(dir, "cleanup"));
+    var savedQueue = new Workspace(cleanupData);
+    var chapter = new Entry(new(pdf.Reference, Path.Combine(dir, "chapter.pdf"), new())) { State = Status.Paused };
+    var chapterJob = new Job { Title = "资料", Directory = dir, Source = "docs", Files = [chapter] };
+    savedQueue.Data.Jobs.Add(chapterJob);
+    var retained = new TemporaryOutput(chapter.Id, chapter.Output.Path);
+    var stage = Directory.CreateDirectory(Path.Combine(dir, ".shiliu-" + chapter.Id.ToString("N"), "group"));
+    var partialPath = Path.Combine(stage.FullName, "piece");
+    File.WriteAllText(partialPath, "partial");
+    File.WriteAllText(chapter.Output.Path, "unrelated");
+    savedQueue.Data.PendingCleanup.Add(retained);
+    var retireQueue = new DownloadQueue(sites, savedQueue, new Bandwidth());
+    Check(retireQueue.PendingCleanup.Length == 0, "设置页隐藏仍可恢复的暂存");
+    await retireQueue.Cleanup([retained], delete: true);
+    Check(File.Exists(partialPath), "即使登记错误也保留未完成任务的暂存");
+    using (var lockedInput = File.Open(partialPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        await retireQueue.Skip(chapterJob, chapter);
+    var retryCleanup = new DownloadQueue(sites, new Workspace(cleanupData), new Bandwidth());
+    if (OperatingSystem.IsWindows())
+        Check(retryCleanup.PendingCleanup.Length == 1, "文件被占用时持久化待清理名单");
+    if (OperatingSystem.IsWindows())
+    {
+        var preview = await retryCleanup.Cleanup(retryCleanup.PendingCleanup, delete: false);
+        Check(preview.Bytes == 7 && File.Exists(partialPath), "查看暂存占用不删除内容");
+    }
+    await retryCleanup.Cleanup(retryCleanup.PendingCleanup, delete: true);
+    Check(!File.Exists(partialPath) && File.ReadAllText(chapter.Output.Path) == "unrelated"
+        && new Workspace(cleanupData).Data.PendingCleanup.Count == 0, "重启后仅清理私有目录，保留目标文件");
+
+    var invalid = new TemporaryOutput(Guid.NewGuid(), chapter.Output.Path);
+    var foreign = Path.Combine(dir, ".shiliu-" + invalid.Id.ToString("N"));
+    File.WriteAllText(foreign, "not a work directory");
+    var pendingState = new Workspace(cleanupData);
+    pendingState.Data.PendingCleanup.Add(invalid);
+    var pendingQueue = new DownloadQueue(sites, pendingState, new Bandwidth());
+    var cleanupResult = await pendingQueue.Cleanup([invalid], delete: true);
+    Check(cleanupResult.Errors.Count == 1 && pendingQueue.PendingCleanup.Length == 1 && File.Exists(foreign),
+        "暂存目录被外部文件替换时保留登记与文件");
+
 }
 finally { Directory.Delete(dir, true); }
 

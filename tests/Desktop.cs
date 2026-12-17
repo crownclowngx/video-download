@@ -20,7 +20,8 @@ AppBuilder
 var dir = Directory.CreateTempSubdirectory("shiliu-desktop-").FullName;
 var local = new LocalData(dir);
 var workspace = new Workspace(local);
-workspace.Data.Directory = dir;
+var samplePath = Path.Combine(Path.GetPathRoot(dir)!, "课程资料");
+workspace.Data.Directory = samplePath;
 var auth = new FixtureAuth();
 var playback = new PlaybackResponses();
 using var api = new BiliApi(playback);
@@ -65,6 +66,22 @@ void Expect(string text)
     Console.WriteLine("PASS " + text);
 }
 Expect("粘贴链接开始下载");
+var cleanupScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
+Click("设置");
+SelectValue("3");
+SelectValue("2 MB/s");
+if (workspace.Data.Parallel != 3 || workspace.Data.Limit != 2)
+    throw new Exception("下载预算没有更新");
+Click("管理暂存文件");
+Expect("暂无待清理");
+if (!string.IsNullOrWhiteSpace(cleanupScreens))
+    Capture(cleanupScreens, "temporary-dark");
+Click("关闭");
+Click("设置");
+SelectValue("2");
+SelectValue("不限速");
+Click("完成");
+workspace.Data.Directory = dir;
 var input = Controls<TextBox>().First();
 input.Focus();
 input.Text = "sample";
@@ -90,11 +107,28 @@ Click("历史记录");
 Expect("演示课程");
 Click("资源库");
 Expect("演示课程");
+workspace.Data.Directory = samplePath;
 Click("选择下载内容");
 Expect("1 节  ·  3 个文件");
 Click("设置");
 Expect("全部站点与账号");
 Expect("合作站点");
+var retired = new TemporaryOutput(Guid.NewGuid(), Path.Combine(dir, "completed.mp4"));
+var privatePath = Directory.CreateDirectory(Path.Combine(dir, ".shiliu-" + retired.Id.ToString("N"), "video"));
+File.WriteAllBytes(Path.Combine(privatePath.FullName, "input.ts"), new byte[24576]);
+workspace.Data.PendingCleanup.Add(retired);
+queue.Save();
+Click("管理暂存文件");
+Expect("待清理 1 项");
+if (!string.IsNullOrWhiteSpace(cleanupScreens))
+    Capture(cleanupScreens, "temporary-compact");
+workspace.Data.Directory = dir;
+Click("确认清理");
+Expect("已释放");
+if (Directory.Exists(privatePath.FullName) || new Workspace(local).Data.PendingCleanup.Count != 0)
+    throw new Exception("暂存清理未落盘");
+Click("关闭");
+Click("设置");
 
 // 从已有选择进入账号管理。取消第一次验证，再允许第二次完成，确认只恢复发起位置。
 Click("登录");

@@ -175,7 +175,7 @@ public partial class MainWindow
             async () =>
             {
                 if (await Tell("确认移除？", "将清除该任务的临时进度，保留已保存的成品文件。", "移除"))
-                    queue.Remove(job);
+                    await queue.Remove(job);
             },
             "",
             "error"
@@ -253,7 +253,7 @@ public partial class MainWindow
                 actions.Children.Add(B("跳过", async () =>
                 {
                     if (await Tell("跳过这个文件？", "已完成文件会保留，此文件的临时进度将清除。", "跳过"))
-                        queue.Skip(job, file);
+                        await queue.Skip(job, file);
                 }, "", "muted"));
             if (running || file.State == Status.Completed)
                 actions.Children.Add(

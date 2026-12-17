@@ -27,10 +27,25 @@ internal static class ReadJson
 /// B 站共享网络客户端。关闭自动 Cookie 与自动重定向，按请求目的控制身份传递。
 /// 接口请求按需携带登录状态，媒体和图片请求只使用各自的资源地址。
 /// </summary>
-public sealed class BiliApi : IDisposable
+public sealed partial class BiliApi : IDisposable
 {
     internal readonly HttpClient Client;
-    internal string Cookie = "";
+    internal readonly HttpClient MediaClient;
+    private string cookieValue = "";
+    internal string Cookie
+    {
+        get => Volatile.Read(ref cookieValue);
+        set
+        {
+            lock (catalogLock)
+            {
+                Volatile.Write(ref cookieValue, value);
+                catalogVersion++;
+                cache.Clear();
+                pending.Clear();
+            }
+        }
+    }
     private string? mixin;
     private DateTime expires;
 
@@ -40,26 +55,41 @@ public sealed class BiliApi : IDisposable
     private string rejection = "";
     private const string ApiRoot = "https://api.bilibili.com";
 
-    public BiliApi()
-        : this(
-            new HttpClientHandler
-            {
-                AllowAutoRedirect = false,
-                UseCookies = false,
-                AutomaticDecompression = DecompressionMethods.All,
-            }
-        ) { }
+    public BiliApi() : this(Handler(DecompressionMethods.All))
+    {
+        // API、字幕、弹幕等仍按 HTTP 编码解压。Range 必须读取未转换的原始字节。
+        MediaClient = CreateClient(Handler(DecompressionMethods.None));
+    }
+
+    private static HttpClientHandler Handler(DecompressionMethods compression) => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = compression,
+    };
 
     public BiliApi(HttpMessageHandler handler)
     {
-        Client = new(handler) { Timeout = TimeSpan.FromSeconds(25) };
-        Client.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        );
-        Client.DefaultRequestHeaders.Referrer = new("https://www.bilibili.com/");
+        Client = CreateClient(handler);
+        MediaClient = Client;
     }
 
-    public void Dispose() => Client.Dispose();
+    private static HttpClient CreateClient(HttpMessageHandler handler)
+    {
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        );
+        client.DefaultRequestHeaders.Referrer = new("https://www.bilibili.com/");
+        return client;
+    }
+
+    public void Dispose()
+    {
+        if (MediaClient != Client)
+            MediaClient.Dispose();
+        Client.Dispose();
+    }
 
     /// <summary>
     /// 只向固定的站点接口域名附带身份。校验新账号时可以显式传入候选凭据，成功前不替换现有会话。

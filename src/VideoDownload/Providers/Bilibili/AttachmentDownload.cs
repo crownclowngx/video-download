@@ -96,40 +96,8 @@ public sealed partial class BiliSite
         }
     }
 
-    /// <summary>
-    /// 在同一个超时预算内读取附件响应头和正文。流式限制大小，覆盖服务端没有声明长度的情形。
-    /// uri 由本站接口地址或已校验的资源 URL 构成。
-    /// </summary>
     private async Task<byte[]> ReadAsset(Uri uri, CancellationToken ct) =>
-        (await ReadAssetResponse(uri, ct)).Bytes;
-
-    private async Task<(byte[] Bytes, Uri FinalUri)> ReadAssetResponse(Uri uri, CancellationToken ct,
-        bool redirects = false, int hops = 0)
-    {
-        const int limit = 16 * 1024 * 1024;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(45));
-        using var response = await api.Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-        if (redirects && (int)response.StatusCode is >= 300 and < 400)
-        {
-            if (hops >= 4 || response.Headers.Location == null)
-                throw new InvalidOperationException("媒体清单重定向无效。");
-            var next = BiliApi.Asset(new Uri(uri, response.Headers.Location).AbsoluteUri);
-            return await ReadAssetResponse(next, deadline.Token, redirects, hops + 1);
-        }
-        response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-        using var bytes = new MemoryStream();
-        var buffer = new byte[32768];
-        int read;
-        while ((read = await stream.ReadAsync(buffer, deadline.Token)) > 0)
-        {
-            if (bytes.Length + read > limit)
-                throw new InvalidDataException("站点返回的附件超过大小限制。");
-            bytes.Write(buffer, 0, read);
-        }
-        return (bytes.ToArray(), uri);
-    }
+        (await transfer.ReadAssetResponse(uri, ct)).Bytes;
 
     private async Task<FilePreview> ExtendedAttachment(Part part, CancellationToken ct)
     {
@@ -177,7 +145,7 @@ public sealed partial class BiliSite
             var address = new UriBuilder(source) { Host = host }.Uri;
             try
             {
-                return (await ReadAssetResponse(address, ct, redirects: true)).Bytes;
+                return (await transfer.ReadAssetResponse(address, ct, redirects: true)).Bytes;
             }
             catch (HttpRequestException e) when (host != hosts[^1] && (e.StatusCode == null
                 || e.StatusCode is System.Net.HttpStatusCode.NotFound or >= System.Net.HttpStatusCode.InternalServerError))

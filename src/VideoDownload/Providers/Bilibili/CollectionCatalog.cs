@@ -39,9 +39,9 @@ public sealed partial class BiliCatalog
         JsonObject? metadata = null;
         var source = $"https://space.bilibili.com/{mid}/lists/{id}?type={(series ? "series" : "season")}";
         var reference = new Uri(source);
-        async Task<ChildPage> Read(int page, HashSet<long> preceding, CancellationToken token)
+        async Task<ChildPage> Read(int page, System.Collections.Immutable.ImmutableHashSet<long> preceding, CancellationToken token)
         {
-            var result = await api.Get(
+            var result = await api.CatalogData(
                 series ? $"/x/series/archives?mid={mid}&series_id={id}&pn={page}&ps={pageSize}"
                     : $"/x/polymer/web-space/seasons_archives_list?mid={mid}&season_id={id}&page_num={page}&page_size={pageSize}",
                 token, reference);
@@ -56,11 +56,11 @@ public sealed partial class BiliCatalog
             token.ThrowIfCancellationRequested();
             metadata ??= result["meta"] as JsonObject;
             // 返回的下一页持有新集合。若调用方取消并丢弃本页，重试仍从原集合开始去重。
-            var seen = new HashSet<long>(preceding);
+            var seen = preceding.ToBuilder();
             return new(
                 rows.Where(v => v.N("aid") > 0 && seen.Add(v.N("aid")))
                     .Select(v => CollectionVideo(v.N("aid"), v.S("title"))).ToList(),
-                next ? t => Read(page + 1, seen, t) : null);
+                next ? t => Read(page + 1, seen.ToImmutable(), t) : null);
         }
         var first = await Read(1, [], ct);
         if (first.Items.Count == 0)

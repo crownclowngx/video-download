@@ -11,9 +11,22 @@ namespace VideoDownload;
 
 public partial class MainWindow
 {
-    /// <summary>
-    /// 账号行取自已注册的站点能力。没有登录策略的站点只显示可用状态。
-    /// </summary>
+    private async Task ManageTemporary()
+    {
+        var items = queue.PendingCleanup;
+        var summary = await queue.Cleanup(items, delete: false);
+        var text = items.Length == 0 ? "暂无待清理的暂存文件。"
+            : $"待清理 {items.Length} 项，共 {Bytes(summary.Bytes)}。\n\n"
+                + string.Join("\n", items.Select(item => Path.GetFileName(item.Target)).Concat(summary.Errors));
+        text += "\n\n下载中、已暂停和可恢复的文件会继续保留。";
+        if (await Tell("管理暂存文件", text, items.Length > 0 ? "确认清理" : null))
+        {
+            var result = await queue.Cleanup(items, delete: true);
+            await Tell("清理结果", $"已释放 {Bytes(result.Bytes)}。\n" + string.Join("\n", result.Errors));
+        }
+    }
+
+    /// <summary>按已注册的站点能力显示账号与登录操作。</summary>
     private void Preferences()
     {
         var data = V(
@@ -57,6 +70,7 @@ public partial class MainWindow
                 "outline"
             ),
             MediaToolSettings(),
+            B("管理暂存文件", () => _ = ManageTemporary(), "folder", "outline"),
             Line(Pad(T("全部站点与账号", 16, "Text", true), 0, 12), true)
         );
         foreach (var site in sites.All.Keys.Union(sites.Accounts.Keys))

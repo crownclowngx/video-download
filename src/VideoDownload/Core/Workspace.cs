@@ -96,6 +96,7 @@ public sealed class Settings
     public string? MediaToolDirectory { get; set; }
     public int Parallel { get; set; } = 2;
     public int Limit { get; set; }
+    public List<TemporaryOutput> PendingCleanup { get; set; } = [];
     public List<Job> Jobs { get; set; } = [];
     public List<Bookmark> Library { get; set; } = [];
     public Options? DefaultOptions { get; set; }

@@ -143,7 +143,7 @@ public sealed partial class BiliCatalog(BiliApi api)
     }
 
     internal Task<JsonObject> View(string query, CancellationToken ct) =>
-        api.Get("/x/web-interface/view?" + query, ct);
+        api.CatalogData("/x/web-interface/view?" + query, ct, cacheResult: true);
 
     /// <summary>
     /// 保留用户命中的视频详情。合集接口常只给每条作品的代表片段，

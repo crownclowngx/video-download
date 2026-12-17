@@ -24,6 +24,8 @@ dotnet run --project src/VideoDownload
 
 互动视频可展开选项，在「下载此路径的片段」一行选中已进入路径。音频可单独保存站点提供的 LRC 歌词。回放只接受当前身份可点播的场次与时段，站点返回明文 HLS 时按播放列表下载并校验分片。具体入口、覆盖范围和实测结果见 [阶段 B 验收记录](docs/bilibili/phase-b-verification.md)。
 
+「设置」可调整同时运行的任务数和全局下载限速。长视频满足范围请求和版本校验条件时会自动分块，已完成块可在重启后复用。合并和校验共用一个处理槽。清理失败的暂存项可在「设置 → 管理暂存文件」查看并重试。
+
 在队列点任务名或「…」查看文件明细。按保存目录展开文件，点「定位当前」跳到正在下载的文件，点文件旁的文件夹按钮打开所在目录。历史记录也可查看同一棵目录树。
 
 Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `tool\ffprobe.exe`。也可以在「设置 → FFmpeg 工具目录」选择同时包含两个程序的目录，手动选择优先。自动模式下没有随包工具时使用 `%LOCALAPPDATA%\Shiliu\tools\8.1.2`，缺失时首次下载媒体会从 GitHub 下载固定版本并校验压缩包摘要。其他系统可回退到 PATH。
@@ -32,7 +34,7 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 ## 开发验证
 
-以下三个 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
+以下 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 
 加上 `-p:CheckBoundaries=true` 会在同一工程内额外检查两次编译。Core 只能使用 .NET 基础库，窗口和 UI 只能使用公共层及框架依赖，均不包含站点实现和启动入口。检查产物仅写入 obj。
 
@@ -43,7 +45,10 @@ dotnet build -c Release -p:CheckBoundaries=true
 dotnet run --file tests/Regression.cs
 dotnet run --file tests/Protocols.cs
 dotnet run --file tests/Desktop.cs
+dotnet run --file tests/PhaseC.cs
 ```
+
+调度限速、目录基准、本地 HTTP 吞吐、批量长测和访客实测的复现方法见 [阶段 C 验收记录](docs/bilibili/phase-c-verification.md)。
 
 ## 体验设计原型
 
@@ -74,5 +79,5 @@ dotnet run --file tests/Desktop.cs
 | 接入站点登录 | [通用登录能力与站点策略](docs/authentication.md) · [账号交互](design/accounts.md) |
 | 新增平台、资源类型或登录方式 | [资源选择规则](design/flows.md) · [站点登录](design/accounts.md) |
 | 开发 B 站下载适配器 | [阶段 B 实施计划](docs/bilibili/phase-b-implementation-plan.md) · [阶段 B 验收记录](docs/bilibili/phase-b-verification.md) · [阶段 A 实施计划](docs/bilibili/phase-a-implementation-plan.md) · [阶段 A 验收记录](docs/bilibili/phase-a-verification.md) · [首版与阶段 0 记录](docs/bilibili/bilibili-download-adapter.md) |
-| 开发高级下载与性能优化 | [阶段 C 实施计划](docs/bilibili/phase-c-implementation-plan.md) · [阶段 C 开发文档](docs/bilibili/phase-c-development.md) |
+| 开发高级下载与性能优化 | [阶段 C 实施计划](docs/bilibili/phase-c-implementation-plan.md) · [阶段 C 开发文档](docs/bilibili/phase-c-development.md) · [阶段 C 验收记录](docs/bilibili/phase-c-verification.md) |
 | 核对改动 | [验收用例](design/acceptance.md) |
