@@ -356,7 +356,8 @@ public sealed partial class BiliSite(
                 }
             }
             progress.Report(new("正在合并媒体", done, done, Recovery.Step));
-            await session.Mux(names, segmented, output.Path, options, media.Seconds, token, expected, chapters, Verify);
+            var mapping = new MediaMapping(Audio: new(segmented ? 0 : names.Length - 1));
+            await session.Mux(names, segmented, output.Path, options, media.Seconds, token, expected, mapping, chapters, Verify);
             return;
         }
     }

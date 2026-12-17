@@ -149,6 +149,6 @@ public sealed partial class BiliSite
             catch (InvalidDataException) { }
         }
         progress.Report(new("正在封装媒体", done, done, Recovery.Step));
-        await session.Mux([path], false, output.Path, output.Options.Media!, part.Seconds, ct, expected, verifying: Verify);
+        await session.Mux([path], false, output.Path, output.Options.Media!, part.Seconds, ct, expected, new(), verifying: Verify);
     }
 }

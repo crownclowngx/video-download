@@ -483,12 +483,12 @@ if (MediaTools.HasPair(toolDir))
     var radio = broadcast.Effective(new(MediaMode.Audio, Audio: "AAC", Container: "mka"));
     var radioPath = Work("broadcast." + broadcast.Choice(radio)!.Extension);
     await session.Mux([Work("sound.m4a")], false, radioPath, radio, 3, ct,
-        new(new("mka", "matroska"), AudioCodec: "aac"));
+        new(new("mka", "matroska"), AudioCodec: "aac"), new());
     Check(File.Exists(radioPath), "AAC 从 M4A 无损封装到 MKA，FFprobe 独立核对容器与编码");
     var book = new MediaProfile([new(MediaMode.Audio, CanEmbedChapters: true)]);
     var narration = book.Effective(new(MediaMode.Audio, EmbedChapters: true));
     await session.Mux([Work("sound.m4a")], false, Work("book.m4a"), narration, 3, ct,
-        new(new("m4a", "mp4"), AudioCodec: "aac", Chapters: 2),
+        new(new("m4a", "mp4"), AudioCodec: "aac", Chapters: 2), new(),
         [new(0, 1000, "引言"), new(1000, 3000, "正文")]);
     Check(narration.EmbedChapters && File.Exists(Work("book.m4a")), "有声书纯音频写入两章并通过 FFprobe 校验");
     // 独立录音来源选择 WAV，无需把 WAV 加到共享工具或 B 站的格式列表中。
@@ -506,8 +506,14 @@ if (MediaTools.HasPair(toolDir))
     var expected = new MediaExpectation(new("mp4", "mp4"), "h264", "aac", 320, 180, 24);
     var a = new MediaOptions(Container: "MP4", FrameRate: 24);
     await session.Mux([Work("video.mp4"), Work("sound.m4a")], false, Work("out.mp4"), a, 3, ct,
-        expected with { Chapters = 1 }, [new(0, 3000, "章节#一")]);
+        expected with { Chapters = 1 }, new(Audio: new(1)), [new(0, 3000, "章节#一")]);
     Check(File.Exists(Work("out.mp4")), "FFmpeg DASH 原流合并与章节写入、FFprobe 核验");
+
+    await Encode(["-i", Work("lossless.m4a"), "-i", Work("sound.m4a"), "-map", "0:a", "-map", "1:a",
+        "-c", "copy", Work("dual.m4a")]);
+    await session.Mux([Work("dual.m4a"), Work("video.mp4")], false, Work("lecture.mp4"), a, 3, ct,
+        expected, new(Video: new(1), Audio: new(0, 1)));
+    Check(File.Exists(Work("lecture.mp4")), "讲座按映射使用第二个输入的视频与第一个输入的第二条音轨");
 
     await Encode(["-f", "lavfi", "-i", "color=black:size=180x320:rate=24", "-t", "1",
         "-c:v", "libx264", Work("portrait.mp4")]);
@@ -610,7 +616,7 @@ if (MediaTools.HasPair(toolDir))
     for (var i = 1; i <= 2; i++)
         await Encode([.. videoInput, .. audioInput, "-t", "3", "-c:v", "libx264", "-c:a", "aac", Work($"segment{i}.flv")]);
     await session.Mux([Work("segment1.flv"), Work("segment2.flv")], true, Work("concat.mkv"),
-        new(Container: "MKV"), 6, ct, expected with { Container = new("mkv", "matroska"), FrameRate = 0 });
+        new(Container: "MKV"), 6, ct, expected with { Container = new("mkv", "matroska"), FrameRate = 0 }, new());
     Check(File.Exists(Work("concat.mkv")), "真实 FLV 有序分段无损封装");
     try
     {

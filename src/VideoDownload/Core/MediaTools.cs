@@ -5,6 +5,12 @@ using System.Text;
 
 namespace VideoDownload.Core;
 
+/// <summary>输入及该类型内的轨道均从零编号。有序分段拼接后视为一个输入。</summary>
+public readonly record struct MediaStream(int Input, int Track = 0);
+
+/// <summary>调用方明确指定轨道。单文件的默认映射取首个视频轨和首个音频轨。</summary>
+public readonly record struct MediaMapping(MediaStream Video = default, MediaStream Audio = default);
+
 /// <summary>供媒体封装使用的章节标记。起止值是从作品开始计算的毫秒数。</summary>
 public record MediaChapter(long StartMs, long EndMs, string Title);
 
@@ -196,6 +202,7 @@ public sealed class MediaSession(string directory)
         long seconds,
         CancellationToken ct,
         MediaExpectation expected,
+        MediaMapping mapping,
         IReadOnlyList<MediaChapter>? chapters = null,
         Action? verifying = null
     )
@@ -233,10 +240,16 @@ public sealed class MediaSession(string directory)
             args.AddRange(["-f", "ffmetadata", "-i", metadata, "-map_chapters",
                 (segmented ? 1 : inputs.Length).ToString(CultureInfo.InvariantCulture)]);
         }
+        void Map(MediaStream stream, string kind)
+        {
+            if (stream.Input < 0 || stream.Input >= (segmented ? 1 : inputs.Length) || stream.Track < 0)
+                throw new ArgumentOutOfRangeException(nameof(mapping), "媒体输入或轨道编号无效。");
+            args.AddRange(["-map", $"{stream.Input}:{kind}:{stream.Track}"]);
+        }
         if (options.Mode != MediaMode.Audio)
-            args.AddRange(["-map", "0:v:0"]);
+            Map(mapping.Video, "v");
         if (options.Mode != MediaMode.Video)
-            args.AddRange(["-map", !segmented && inputs.Length > 1 ? "1:a:0" : "0:a:0"]);
+            Map(mapping.Audio, "a");
         args.AddRange(["-c", "copy", output]);
         await Run("ffmpeg", args, ct);
         verifying?.Invoke();

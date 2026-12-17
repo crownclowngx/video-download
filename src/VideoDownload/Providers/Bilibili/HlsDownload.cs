@@ -138,7 +138,8 @@ public sealed partial class BiliSite
             options.Mode == MediaMode.Video ? "" : audioCodec,
             picked.Variant?.Width ?? 0, picked.Variant?.Height ?? 0, options.FrameRate, chapters.Count,
             MaxShortEdge: options.QualityLimit);
-        await session.Mux(inputs.ToArray(), false, output.Path, options, picked.Seconds, ct, expected, chapters,
+        await session.Mux(inputs.ToArray(), false, output.Path, options, picked.Seconds, ct, expected,
+            new(Audio: new(picked.Second == null ? 0 : 1)), chapters,
             () => progress.Report(new("正在校验成品", done, done, Recovery.Step)));
 
         async Task<string> LocalList(string label, HlsMedia list)
