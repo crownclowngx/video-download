@@ -8,7 +8,6 @@ public sealed class Selection
     private readonly SelectionState state;
     private readonly SelectionRecovery recovery;
     private readonly OutputPlanner planner;
-    private int selectionVersion;
 
     public Selection(Catalog catalog, Settings? settings = null)
     {
@@ -33,7 +32,7 @@ public sealed class Selection
     public bool Enabled(Resource file) => state.Enabled(file);
     public void Enable(TypeKey key, bool value)
     {
-        selectionVersion++;
+        recovery.InvalidateBatch();
         state.Enable(key, value);
     }
     public bool IsSubmitted(Node node) => state.IsSubmitted(node);
@@ -43,14 +42,14 @@ public sealed class Selection
 
     public void Select(params string[] targets)
     {
-        selectionVersion++;
+        recovery.InvalidateBatch();
         recovery.Clear();
         state.Select(targets);
     }
 
     public void Toggle(Node node, bool value, bool self = false)
     {
-        selectionVersion++;
+        recovery.InvalidateBatch();
         recovery.ForgetMissing(node, self);
         state.Toggle(node, value, self);
     }
@@ -97,7 +96,7 @@ public sealed class Selection
 
     public Task RefreshIdentity(string site, CancellationToken token, string? focusId = null)
     {
-        selectionVersion++;
+        recovery.InvalidateBatch();
         planner.InvalidateExtensions();
         return recovery.RefreshIdentity(site, token, focusId);
     }
@@ -129,37 +128,6 @@ public sealed class Selection
             ExceptionDispatchInfo.Throw(failures[0].Error);
     }
 
-    // 本轮每个失败加载器只尝试一次，继续处理所有独立的选中分支。
-    internal record BranchFailure(Node Branch, Exception Error);
-    internal async Task<List<BranchFailure>> ResolveBranches(CancellationToken token)
-    {
-        var failures = new List<BranchFailure>();
-        var blocked = new HashSet<Node>();
-        while (true)
-        {
-            // 普通追加页不会替换同批已定位节点。遇到身份重建或缺失路径时逐次重算。
-            var version = selectionVersion;
-            var batch = PendingResolution().Where(n => !blocked.Contains(n)).ToList();
-            if (batch.Count == 0)
-                break;
-            if (batch.Any(n => n.RefreshPending) || MissingSelections.Any())
-                batch = [batch[0]];
-            foreach (var next in batch)
-            {
-                token.ThrowIfCancellationRequested();
-                if (version != selectionVersion)
-                    break;
-                if (blocked.Contains(next))
-                    continue;
-                try { await Expand(next, token); }
-                catch (Exception e) when (!token.IsCancellationRequested)
-                {
-                    blocked.Add(next);
-                    blocked.UnionWith(next.LoadedNodes);
-                    failures.Add(new(next, e));
-                }
-            }
-        }
-        return failures;
-    }
+    internal Task<List<SelectionRecovery.BranchFailure>> ResolveBranches(CancellationToken token) =>
+        recovery.ResolveBranches(token);
 }

@@ -130,6 +130,10 @@ var choice = profile.Effective(new(Media: new(MediaMode.Audio, Audio: "ALAC")));
 
 ## 5. 任务持久化与回归
 
+队列需要确定每份输出的同卷工作目录、何时能调度下一份输出和何时可以退出。[ITemporaryStorage](../src/VideoDownload/Core/ITemporaryStorage.cs) 提供目录准备、清理及占用状态。完成、移除或跳过时，队列把输出 ID 和目标路径写入 `PendingCleanup`，与任务状态一起原子保存。旧快照缺省为空。保存失败时保留磁盘数据，清理失败时保留登记。调度槽在清理前即可复用，窗口退出等待所有占用结束。
+
+[通用回归](../tests/Protocols.cs) 使用两个独立文档处理方。第一份 PDF 等待清理时，第二个处理方已能进入运行并等待共享主机配额。它完成后关闭队列，须等第一份清理完成才报告空闲。另模拟移除时快照被占用，确认可恢复任务和暂存仍在。
+
 - `Workspace` 按当前结构直接读写任务、历史和两级偏好。媒体选项使用 `Options.Media`，不迁移旧版平铺字段。
 - 工作区保存 `Output(ResourceRef File, string Path, Options Options)`、可选的 `Output.OptionScope` 和任务状态。`ResourceRef` 只有 Site 和 Key。计数、展示和选择能力从当前节点读取。任务序列化排除 Profile、加载器、登录凭据和临时下载地址。重新启动后处理方应能只凭文件引用、Options 和路径完成任务。
 - [Preflight](../src/VideoDownload/Core/Preflight.cs) 按处理方、稳定资源键、对该文件生效的规格和规范化路径比较，排除显示名、候选列表及其他文件的偏好。同一批和未完成队列采用相同规则。不同资源占用同一路径仍走冲突处理。

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using VideoDownload.Infrastructure.Media;
 
 namespace VideoDownload.Providers.Bilibili;
 
@@ -181,7 +182,11 @@ public sealed partial class BiliSite
             }
 
             var sync = new object();
-            var settings = new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct };
+            var settings = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = api.Policy.HlsParallelism,
+                CancellationToken = ct
+            };
             await Parallel.ForEachAsync(Parts(), settings, async (part, token) =>
             {
                 long received = 0, highWater = -1;

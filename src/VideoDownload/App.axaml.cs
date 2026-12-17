@@ -2,6 +2,9 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Microsoft.Extensions.DependencyInjection;
+using VideoDownload.Infrastructure.Media;
+using VideoDownload.Infrastructure.Network;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Providers.Bilibili;
 
 namespace VideoDownload;
@@ -25,6 +28,8 @@ public partial class App : Application
                 .AddSingleton(LocalData.Default())
                 .AddSingleton<Workspace>()
                 .AddSingleton<Bandwidth>()
+                .AddSingleton<ITransferBudget>(provider => provider.GetRequiredService<Bandwidth>())
+                .AddSingleton<ITemporaryStorage, TemporaryCleanup>()
                 .AddSingleton<MediaTools>()
                 .AddBilibili()
                 .AddSingleton<Sites>()

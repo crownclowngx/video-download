@@ -2,6 +2,8 @@
 #:property PublishAot=false
 using System.Diagnostics;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Media;
+using VideoDownload.Infrastructure.Network;
 using VideoDownload.Providers.Bilibili;
 
 // 仅使用访客身份。显式传入公开样本，测试结束即清理本次生成的媒体。
@@ -17,7 +19,7 @@ try
     if (!MediaTools.HasPair(workspace.Data.MediaToolDirectory))
         throw new InvalidOperationException("请指定 SHILIU_FFMPEG_DIR。");
     using var api = new BiliApi();
-    var site = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new()), new MediaTools(data, workspace));
+    var site = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth()), new MediaTools(data, workspace));
     foreach (var input in args.Where(value => !value.StartsWith("--")))
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));

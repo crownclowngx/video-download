@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using VideoDownload.Infrastructure.Network;
 
 namespace VideoDownload.Providers.Bilibili;
 
@@ -13,13 +14,14 @@ public readonly record struct MediaByteRange(long Start, long Length)
 /// B 站的 HTTP 文件传输实现。完整片段以本地摘要复核，半成品必须再向服务器确认版本。
 /// 断点只保存媒体身份、长度、强 ETag 和完成摘要，不持久化带时效的 CDN 地址。
 /// </summary>
-public sealed partial class BiliTransfer(BiliApi api, Bandwidth bandwidth)
+public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth)
 {
     /// <summary>
     /// Digest 仅在流写入完毕且文件已刷盘后生成。长度相等但没有完成摘要时，不能直接作为合并输入。
     /// </summary>
     private record Checkpoint(string Identity, string? ETag, long? Length, string? Digest, long? EntityLength = null,
-        string? Origin = null, Dictionary<long, string>? Blocks = null, int Version = 1);
+        string? Origin = null, Dictionary<long, string>? Blocks = null, int Version = 1,
+        int? BlockSize = null);
 
     private static async Task<string> Digest(string path, CancellationToken ct)
     {
@@ -55,7 +57,8 @@ public sealed partial class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                     report, ct, slice, recheck, waiting);
                 return;
             }
-            catch (HttpRequestException e) when (attempt < 2 && !ct.IsCancellationRequested && Transient(e))
+            catch (HttpRequestException e)
+                when (attempt < api.Policy.NetworkRetries && !ct.IsCancellationRequested && Transient(e))
             {
                 waiting?.Invoke(e.StatusCode == HttpStatusCode.TooManyRequests
                     ? "等待服务器限流解除" : $"网络中断，准备第 {attempt + 1} 次重试");
@@ -104,7 +107,7 @@ public sealed partial class BiliTransfer(BiliApi api, Bandwidth bandwidth)
         }
         // 进度条可能早于或晚于磁盘写入。实际续传位置只取本地文件长度。
         var offset = File.Exists(path) ? new FileInfo(path).Length : 0;
-        if (saved != null && saved.Version != 1)
+        if (saved != null && saved.Version is not (1 or 2))
         {
             if (!restart)
                 throw new RestartRequired("暂存版本无法识别，请确认重下。");
@@ -256,6 +259,8 @@ public sealed partial class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                 entityLength,
                 Origin(lease.Uri)
             );
+            var ranges = api.Policy.Ranges;
+            var blockSize = ranges?.BlockSize ?? 0;
             bool split = false;
             var meter = new RateMeter();
             long position = offset;
@@ -280,7 +285,7 @@ public sealed partial class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 while (true)
                 {
-                    var count = position < BlockSize ? (int)Math.Min(buffer.Length, BlockSize - position) : buffer.Length;
+                    var count = position < blockSize ? (int)Math.Min(buffer.Length, blockSize - position) : buffer.Length;
                     var n = await Read(input, buffer.AsMemory(0, count), timeout, ct);
                     if (n == 0)
                         break;
@@ -291,9 +296,9 @@ public sealed partial class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                     position += n;
                     meter.Add(n);
                     // 直接复用首块，不额外探测。快速源与主动限速的传输继续沿用同一响应。
-                    if (offset == 0 && !recheck && slice == null && resume == Recovery.Bytes
-                        && length >= SplitThreshold && position == BlockSize && bandwidth.MiB == 0
-                        && meter.ElapsedMilliseconds >= 120 && lease.Uri == uri)
+                    if (ranges != null && position == blockSize && offset == 0 && !recheck && slice == null
+                        && resume == Recovery.Bytes && lease.Uri == uri && bandwidth.MiB == 0
+                        && length is long total && ranges.ShouldSplit(total, meter.ElapsedMilliseconds))
                     {
                         split = true;
                         break;
@@ -316,7 +321,12 @@ public sealed partial class BiliTransfer(BiliApi api, Bandwidth bandwidth)
             lease.Dispose();
             if (split)
             {
-                var blocks = checkpoint with { Blocks = new() { [0] = await Digest(path, ct) } };
+                var blocks = checkpoint with
+                {
+                    Version = 2,
+                    BlockSize = blockSize,
+                    Blocks = new() { [0] = await Digest(path, ct) }
+                };
                 LocalData.Atomic(meta, JsonSerializer.SerializeToUtf8Bytes(blocks));
                 await FetchBlocks(uri, path, blocks, report, waiting, ct);
                 return;
@@ -384,7 +394,8 @@ public sealed partial class BiliTransfer(BiliApi api, Bandwidth bandwidth)
                 }
                 return (bytes.ToArray(), lease.Uri);
             }
-            catch (HttpRequestException e) when (attempt < 2 && !ct.IsCancellationRequested && Transient(e))
+            catch (HttpRequestException e)
+                when (attempt < api.Policy.NetworkRetries && !ct.IsCancellationRequested && Transient(e))
             {
                 await Backoff(attempt, ct);
             }

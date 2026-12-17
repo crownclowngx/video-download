@@ -6,43 +6,30 @@ namespace VideoDownload.Core;
 /// 队列拥有调度与文件状态，站点拥有实际下载步骤。所有状态迁移在调用方的 UI 上下文串行完成。
 /// 不同任务可并发，同一任务每次只执行一个文件，避免同一断点被多个执行实例同时写入。
 /// </summary>
-public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth bandwidth)
+public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporaryStorage temporary)
 {
     private readonly Dictionary<Guid, CancellationTokenSource> running = [];
     private bool closing;
-    private readonly Dictionary<Guid, long> turns = [];
-    private long turn;
-    private readonly HashSet<TemporaryOutput> cleaning = [];
-    public bool Idle => running.Count == 0 && cleaning.Count == 0;
-    public string? StorageError { get; private set; }
+    private readonly JobRotation rotation = new();
+    public bool Idle => running.Count == 0 && !temporary.Busy;
+    public string? StorageError => workspace.StorageError;
     public event Action? Changed;
     public List<Job> Jobs => workspace.Data.Jobs;
 
     /// <summary>
     /// 状态保存失败时阻止新任务启动。现有临时文件保留，等待存储恢复。
     /// </summary>
-    public void Save() => Persist(true);
-
-    private void Persist(bool notify)
+    public void Save()
     {
-        try
-        {
-            workspace.Save();
-            StorageError = null;
-        }
-        catch (Exception e)
-        {
-            StorageError = "任务保存失败 · " + LocalData.Reason(e);
-        }
-        if (notify)
-            Changed?.Invoke();
+        workspace.TrySave();
+        Changed?.Invoke();
     }
 
     public void Prioritize(Job job)
     {
         if (job.State != Status.Waiting || !Jobs.Remove(job))
             return;
-        turns[job.Id] = -1;
+        rotation.Prioritize(job);
         Jobs.Insert(0, job);
         Save();
     }
@@ -52,11 +39,8 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
     /// </summary>
     public void Pump()
     {
-        bandwidth.Configure(workspace.Data.Parallel, workspace.Data.Limit);
-        foreach (
-            var job in Jobs.Where(j => j.Finished == null && !running.ContainsKey(j.Id))
-                .OrderBy(j => turns.GetValueOrDefault(j.Id)).ToList()
-        )
+        var candidates = Jobs.Where(j => j.Finished == null && !running.ContainsKey(j.Id));
+        foreach (var job in rotation.Order(candidates).ToList())
         {
             if (closing || StorageError != null || running.Count >= workspace.Data.Parallel)
                 break;
@@ -135,7 +119,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
         if (running.ContainsKey(job.Id))
             return;
         Jobs.Remove(job);
-        turns.Remove(job.Id);
+        rotation.Forget(job);
         await Retire(job.Files.Where(file => !file.Done));
     }
 
@@ -145,61 +129,18 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
         var records = files.Select(TemporaryOutput.For).ToArray();
         var pending = workspace.Data.PendingCleanup;
         pending.AddRange(records.Except(pending).ToArray());
-        Persist(false);
-        if (StorageError == null)
-            await Cleanup(records, delete: true);
-        else
+        if (!workspace.TrySave())
+        {
             Changed?.Invoke();
-    }
-
-    // 预览和实际清理都按最新状态过滤，旧的确认清单不能授权删除正在使用的目录。
-    public TemporaryOutput[] PendingCleanup
-    {
-        get
-        {
-            var retained = Jobs.Where(job => job.Finished == null).SelectMany(job => job.Files)
-                .Where(file => !file.Done).Select(file => file.Id).ToHashSet();
-            return workspace.Data.PendingCleanup.Where(record =>
-                !cleaning.Contains(record) && !retained.Contains(record.Id)).ToArray();
+            return;
         }
-    }
 
-    public async Task<(long Bytes, List<string> Errors)> Cleanup(IEnumerable<TemporaryOutput> records, bool delete)
-    {
-        long bytes = 0;
-        var errors = new List<string>();
-        var pending = workspace.Data.PendingCleanup;
-        var batch = records.Intersect(PendingCleanup).ToArray();
-        if (delete && StorageError != null)
-            return (0, [StorageError]);
-
-        cleaning.UnionWith(batch);
-        var changed = false;
-        try
-        {
-            foreach (var record in batch)
-            {
-                try
-                {
-                    bytes += await Task.Run(() => record.Inspect(delete));
-                    if (delete)
-                        changed |= pending.Remove(record);
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-                {
-                    errors.Add(Path.GetFileName(record.Target) + " · " + LocalData.Reason(e));
-                }
-            }
-        }
-        finally
-        {
-            cleaning.ExceptWith(batch);
-            if (changed)
-                Persist(false);
-            if (delete)
-                Changed?.Invoke();
-        }
-        return (bytes, errors);
+        // 先登记清理占用，再通知窗口补位。清理结束时再通知等待空闲的调用方。
+        var cleanup = temporary.Cleanup(records, delete: true);
+        if (!cleanup.IsCompleted)
+            Changed?.Invoke();
+        await cleanup;
+        Changed?.Invoke();
     }
 
     private record Publication(long Length, string Sha256);
@@ -230,10 +171,13 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
             && await Fingerprint(target, ct) == expected;
     }
 
-    private static void Finish(Job job)
+    private void Finish(Job job)
     {
         if (job.Files.All(f => f.Done))
+        {
             job.Finished = DateTime.Now;
+            rotation.Forget(job);
+        }
     }
 
     /// <summary>
@@ -243,7 +187,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
     private async Task Run(Job job, Entry entry)
     {
         using var cancel = new CancellationTokenSource();
-        turns[job.Id] = ++turn;
+        rotation.Started(job);
         running.Add(job.Id, cancel);
         var ct = cancel.Token;
         entry.State = Status.Running;
@@ -262,7 +206,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
             if (StorageError != null)
                 throw new IOException(StorageError);
             var output = entry.Output;
-            var work = TemporaryOutput.For(entry).DirectoryPath();
+            var work = temporary.DirectoryPath(entry);
             var staging = Path.Combine(work, "finished" + Path.GetExtension(output.Path));
             var journal = Path.Combine(work, "publication.json");
             var site = sites.All[output.File.Site];
@@ -277,7 +221,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
                             return;
                         throw new IOException("目标文件已存在，请另存。");
                     }
-                    TemporaryOutput.Prepare(work);
+                    temporary.Prepare(work);
                     await site.Download(
                         output with
                         {
@@ -330,8 +274,6 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, Bandwidth ba
         {
             running.Remove(job.Id);
             Finish(job);
-            if (job.Finished != null)
-                turns.Remove(job.Id);
             if (entry.State == Status.Completed)
                 await Retire([entry]);
             else

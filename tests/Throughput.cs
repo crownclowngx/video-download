@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Network;
 using VideoDownload.Providers.Bilibili;
 
 // 回环源按每条请求独立限速。用真实 HTTP 核对传输耗时、重传与内容。

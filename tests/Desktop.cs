@@ -10,6 +10,9 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using VideoDownload;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Media;
+using VideoDownload.Infrastructure.Network;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Providers.Bilibili;
 
 AppBuilder
@@ -25,13 +28,15 @@ workspace.Data.Directory = samplePath;
 var auth = new FixtureAuth();
 var playback = new PlaybackResponses();
 using var api = new BiliApi(playback);
-var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth()),
-    new MediaTools(local, workspace));
+var bandwidth = new Bandwidth();
+var temporary = new TemporaryCleanup(workspace);
+var mediaTools = new MediaTools(local, workspace);
+var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, bandwidth), mediaTools);
 var partner = new FixtureAuth("partner");
 var sampleSite = new FixtureSite(partner: partner);
 var sites = new Sites([sampleSite, new FixtureSite("second"), new FixtureSite("storage", partner), bili], [auth, partner]);
-var queue = new DownloadQueue(sites, workspace, new Bandwidth());
-var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace), new InputResolver(sites));
+var queue = new DownloadQueue(sites, workspace, temporary);
+var window = new MainWindow(sites, queue, workspace, mediaTools, new InputResolver(sites), bandwidth, temporary);
 window.Show();
 void Spin(int ms = 100)
 {
@@ -70,7 +75,7 @@ var cleanupScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
 Click("设置");
 SelectValue("3");
 SelectValue("2 MB/s");
-if (workspace.Data.Parallel != 3 || workspace.Data.Limit != 2)
+if (workspace.Data.Parallel != 3 || workspace.Data.Limit != 2 || bandwidth.MiB != 2)
     throw new Exception("下载预算没有更新");
 Click("管理暂存文件");
 Expect("暂无待清理");
@@ -80,6 +85,8 @@ Click("关闭");
 Click("设置");
 SelectValue("2");
 SelectValue("不限速");
+if (bandwidth.MiB != 0)
+    throw new Exception("共享限速没有解除");
 Click("完成");
 workspace.Data.Directory = dir;
 var input = Controls<TextBox>().First();

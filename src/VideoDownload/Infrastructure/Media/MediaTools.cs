@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace VideoDownload.Core;
+namespace VideoDownload.Infrastructure.Media;
 
 /// <summary>输入及该类型内的轨道均从零编号。有序分段拼接后视为一个输入。</summary>
 public readonly record struct MediaStream(int Input, int Track = 0);
@@ -39,13 +39,13 @@ public record MediaExpectation(
 /// 媒体工具只处理本地输入，不接触平台 Cookie 或 CDN 地址。
 /// 优先使用手动指定的目录，其次是应用旁的 tool。Windows 缺少工具时安装到用户目录。
 /// </summary>
-public sealed class MediaTools(LocalData data, Workspace workspace)
+public sealed class MediaTools(LocalData data, Workspace workspace, int parallelism = 1)
 {
     // 升级时同时核对版本、来源和摘要。运行时不从下载源读取摘要作为信任依据。
     private const string Version = "8.1.2";
     private const string Hash = "db580001caa24ac104c8cb856cd113a87b0a443f7bdf47d8c12b1d740584a2ec";
     private readonly SemaphoreSlim gate = new(1);
-    private readonly SemaphoreSlim processing = new(1, 1);
+    private readonly SemaphoreSlim processing = new(parallelism, parallelism);
     private readonly HashSet<string> checkedTools = new(StringComparer.OrdinalIgnoreCase);
 
     internal static string Tool(string directory, string name) =>

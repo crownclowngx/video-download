@@ -55,7 +55,11 @@ public sealed partial class BiliApi : IDisposable
     private string rejection = "";
     private const string ApiRoot = "https://api.bilibili.com";
 
-    public BiliApi() : this(Handler(DecompressionMethods.All))
+    internal BiliDownloadPolicy Policy { get; }
+
+    public BiliApi() : this(BiliDownloadPolicy.Default) { }
+
+    public BiliApi(BiliDownloadPolicy policy) : this(Handler(DecompressionMethods.All), policy)
     {
         // API、字幕、弹幕等仍按 HTTP 编码解压。Range 必须读取未转换的原始字节。
         MediaClient = CreateClient(Handler(DecompressionMethods.None));
@@ -68,8 +72,10 @@ public sealed partial class BiliApi : IDisposable
         AutomaticDecompression = compression,
     };
 
-    public BiliApi(HttpMessageHandler handler)
+    public BiliApi(HttpMessageHandler handler, BiliDownloadPolicy? policy = null)
     {
+        Policy = policy ?? BiliDownloadPolicy.Default;
+        Policy.Validate();
         Client = CreateClient(handler);
         MediaClient = Client;
     }

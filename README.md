@@ -36,7 +36,7 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 以下 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 
-加上 `-p:CheckBoundaries=true` 会在同一工程内额外检查两次编译。Core 只能使用 .NET 基础库，窗口和 UI 只能使用公共层及框架依赖，均不包含站点实现和启动入口。检查产物仅写入 obj。
+加上 `-p:CheckBoundaries=true` 会分别编译 Core、Core 加基础设施、再加窗口与 UI。前两次只引用 .NET 基础库，三次都排除站点和启动入口。检查产物仅写入 obj。
 
 测试实际媒体封装时可将 `SHILIU_FFMPEG_DIR` 指向 FFmpeg 与 FFprobe 所在目录。存在已安装的 Windows 工具缓存时自动使用该目录。工具缺失时回归会标记媒体工具用例为跳过。
 
@@ -48,7 +48,7 @@ dotnet run --file tests/Desktop.cs
 dotnet run --file tests/PhaseC.cs
 ```
 
-调度限速、目录基准、本地 HTTP 吞吐、批量长测和访客实测的复现方法见 [阶段 C 验收记录](docs/bilibili/phase-c-verification.md)。
+站点在注册时组合下载策略，见 [B 站策略配置](docs/bilibili/phase-c-development.md#阶段-c1-站点策略配置)。调度限速、目录基准、本地 HTTP 吞吐、批量长测和访客实测的复现方法见 [阶段 C 验收记录](docs/bilibili/phase-c-verification.md)。
 
 ## 体验设计原型
 

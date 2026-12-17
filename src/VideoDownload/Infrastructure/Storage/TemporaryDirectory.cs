@@ -1,16 +1,15 @@
-namespace VideoDownload.Core;
+namespace VideoDownload.Infrastructure.Storage;
 
 /// <summary>只从已登记的成品路径与文件 ID 推导私有目录。工作区不接受任意待删除目录。</summary>
-public sealed record TemporaryOutput(Guid Id, string Target)
+internal static class TemporaryDirectory
 {
-    internal static TemporaryOutput For(Entry file) => new(file.Id, file.Output.Path);
-
-    internal string DirectoryPath()
+    internal static string PathFor(TemporaryOutput output)
     {
-        if (Id == Guid.Empty || string.IsNullOrWhiteSpace(Target) || !Path.IsPathFullyQualified(Target)
-            || Path.GetDirectoryName(Path.GetFullPath(Target)) is not { } folder)
+        var target = output.Target;
+        if (output.Id == Guid.Empty || string.IsNullOrWhiteSpace(target) || !Path.IsPathFullyQualified(target)
+            || Path.GetDirectoryName(Path.GetFullPath(target)) is not { } folder)
             throw new IOException("暂存记录无法验证。");
-        return Path.Combine(folder, ".shiliu-" + Id.ToString("N"));
+        return Path.Combine(folder, ".shiliu-" + output.Id.ToString("N"));
     }
 
     private static bool CheckPath(string path)
@@ -50,9 +49,9 @@ public sealed record TemporaryOutput(Guid Id, string Target)
         }
     }
 
-    internal long Inspect(bool delete)
+    internal static long Inspect(TemporaryOutput output, bool delete)
     {
-        var path = DirectoryPath();
+        var path = PathFor(output);
         if (!CheckPath(path))
             return 0;
         var directory = new DirectoryInfo(path);

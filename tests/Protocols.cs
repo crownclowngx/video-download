@@ -1,6 +1,8 @@
 #:project ../src/VideoDownload/VideoDownload.csproj
 #:property PublishAot=false
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Network;
+using VideoDownload.Infrastructure.Storage;
 
 static void Check(bool condition, string name)
 {
@@ -1125,7 +1127,7 @@ try
     queued.LoginSite = "tapes";
     roundTrip.Save();
     var afterLogin = new Workspace(local);
-    var queue = new DownloadQueue(sites, afterLogin, new Bandwidth());
+    var queue = new DownloadQueue(sites, afterLogin, new TemporaryCleanup(afterLogin));
     var pending = afterLogin.Data.Jobs.Last().Files.Single();
     queue.Authenticated("docs");
     Check(pending.State == Status.Login, "错误的身份不能解除登录阻塞");
@@ -1215,13 +1217,14 @@ try
     File.WriteAllText(partialPath, "partial");
     File.WriteAllText(chapter.Output.Path, "unrelated");
     savedQueue.Data.PendingCleanup.Add(retained);
-    var retireQueue = new DownloadQueue(sites, savedQueue, new Bandwidth());
-    Check(retireQueue.PendingCleanup.Length == 0, "设置页隐藏仍可恢复的暂存");
-    await retireQueue.Cleanup([retained], delete: true);
+    var retireStorage = new TemporaryCleanup(savedQueue);
+    var retireQueue = new DownloadQueue(sites, savedQueue, retireStorage);
+    Check(retireStorage.PendingCleanup.Length == 0, "设置页隐藏仍可恢复的暂存");
+    await retireStorage.Cleanup([retained], delete: true);
     Check(File.Exists(partialPath), "即使登记错误也保留未完成任务的暂存");
     using (var lockedInput = File.Open(partialPath, FileMode.Open, FileAccess.Read, FileShare.None))
         await retireQueue.Skip(chapterJob, chapter);
-    var retryCleanup = new DownloadQueue(sites, new Workspace(cleanupData), new Bandwidth());
+    var retryCleanup = new TemporaryCleanup(new Workspace(cleanupData));
     if (OperatingSystem.IsWindows())
         Check(retryCleanup.PendingCleanup.Length == 1, "文件被占用时持久化待清理名单");
     if (OperatingSystem.IsWindows())
@@ -1233,20 +1236,107 @@ try
     Check(!File.Exists(partialPath) && File.ReadAllText(chapter.Output.Path) == "unrelated"
         && new Workspace(cleanupData).Data.PendingCleanup.Count == 0, "重启后仅清理私有目录，保留目标文件");
 
+    // 已完结状态尚未落盘时，即使手动提交清理也必须保留可恢复数据。
+    var failedSave = new Workspace(cleanupData);
+    var failedStorage = new TemporaryCleanup(failedSave);
+    var failedQueue = new DownloadQueue(sites, failedSave, failedStorage);
+    var draft = new Entry(new(pdf.Reference, Path.Combine(dir, "draft.pdf"), new()));
+    var draftJob = new Job { Title = "草稿", Directory = dir, Source = "docs", Files = [draft] };
+    failedQueue.Jobs.Add(draftJob);
+    failedQueue.Save();
+    var draftDirectory = Directory.CreateDirectory(failedStorage.DirectoryPath(draft));
+    var blockedSave = Directory.CreateDirectory(cleanupData.Location("workspace.json.new"));
+    await failedQueue.Remove(draftJob);
+    var refused = await failedStorage.Cleanup(failedStorage.PendingCleanup, delete: true);
+    Check(failedQueue.StorageError != null && refused.Errors.Count == 1 && Directory.Exists(draftDirectory.FullName)
+        && new Workspace(cleanupData).Data.Jobs.Any(j => j.Id == draftJob.Id), "移除保存失败时保留原任务和断点");
+    blockedSave.Delete();
+    failedQueue.Save();
+    await failedStorage.Cleanup(failedStorage.PendingCleanup, delete: true);
+    Check(!Directory.Exists(draftDirectory.FullName) && failedQueue.StorageError == null, "重新保存后允许清理");
+
     var invalid = new TemporaryOutput(Guid.NewGuid(), chapter.Output.Path);
     var foreign = Path.Combine(dir, ".shiliu-" + invalid.Id.ToString("N"));
     File.WriteAllText(foreign, "not a work directory");
     var pendingState = new Workspace(cleanupData);
     pendingState.Data.PendingCleanup.Add(invalid);
-    var pendingQueue = new DownloadQueue(sites, pendingState, new Bandwidth());
+    var pendingQueue = new TemporaryCleanup(pendingState);
     var cleanupResult = await pendingQueue.Cleanup([invalid], delete: true);
     Check(cleanupResult.Errors.Count == 1 && pendingQueue.PendingCleanup.Length == 1 && File.Exists(foreign),
         "暂存目录被外部文件替换时保留登记与文件");
 
+    // 两个独立处理方使用同一个公共队列。第二个只申请网络配额，无需声明任何分块能力。
+    var mixedLocal = new LocalData(Path.Combine(dir, "mixed"));
+    var mixedState = new Workspace(mixedLocal);
+    mixedState.Data.Parallel = 1;
+    var held = new DelayedCleanup(new TemporaryCleanup(mixedState));
+    var network = new Bandwidth();
+    var archiveSite = new Provider("archive", network);
+    var mixedQueue = new DownloadQueue(new Sites([docs, archiveSite], []), mixedState, held);
+    Job Document(string site) => new()
+    {
+        Directory = dir, Source = "docs", Title = site,
+        Files = [new Entry(new(new(site, "paper"), Path.Combine(dir, site + ".pdf"), new()))]
+    };
+    var firstJob = Document("docs");
+    var secondJob = Document("archive");
+    mixedQueue.Jobs.AddRange([firstJob, secondJob]);
+    var firstPublished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var secondCleaned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var allIdle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    mixedQueue.Changed += () =>
+    {
+        if (firstJob.Finished != null && held.Busy)
+            firstPublished.TrySetResult();
+        if (secondJob.Finished != null && mixedState.Data.PendingCleanup.Count == 1)
+            secondCleaned.TrySetResult();
+        if (mixedQueue.Idle)
+            allIdle.TrySetResult();
+    };
+    var timeout = TimeSpan.FromSeconds(5);
+    using var heldSlot = await network.Acquire("docs.example", default);
+    using var secondSlot = await network.Acquire("docs.example", default);
+    mixedQueue.Pump();
+    await firstPublished.Task.WaitAsync(timeout);
+    Check(new Workspace(mixedLocal).Data.PendingCleanup.Single().Id == firstJob.Files[0].Id
+        && !mixedQueue.Idle, "普通文件发布和清理登记同时落盘，关窗仍需等待");
+    mixedQueue.Pump();
+    await archiveSite.Requested.Task.WaitAsync(timeout);
+    Check(secondJob.State == Status.Running && !archiveSite.Acquired,
+        "慢清理期间另一站点获得任务槽并遵守共享主机预算");
+    secondSlot.Dispose();
+    await secondCleaned.Task.WaitAsync(timeout);
+    mixedQueue.Shutdown();
+    Check(archiveSite.Acquired && !mixedQueue.Idle && File.ReadAllText(secondJob.Files[0].Output.Path) == "archive",
+        "部分能力站点独立完成发布，关窗等待第一份清理");
+    held.Release.TrySetResult();
+    await allIdle.Task.WaitAsync(timeout);
+    Check(new Workspace(mixedLocal).Data.PendingCleanup.Count == 0, "跨站任务完成后全部清理登记已撤销");
 }
 finally { Directory.Delete(dir, true); }
 
-sealed class Provider(string id) : ISite
+sealed class DelayedCleanup(ITemporaryStorage inner) : ITemporaryStorage
+{
+    public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool waiting;
+    public bool Busy => waiting || inner.Busy;
+    public string DirectoryPath(Entry file) => inner.DirectoryPath(file);
+    public void Prepare(string path) => inner.Prepare(path);
+    public TemporaryOutput[] PendingCleanup => inner.PendingCleanup;
+
+    public async Task<(long Bytes, List<string> Errors)> Cleanup(IEnumerable<TemporaryOutput> records, bool delete)
+    {
+        if (!waiting)
+        {
+            waiting = true;
+            await Release.Task;
+            waiting = false;
+        }
+        return await inner.Cleanup(records, delete);
+    }
+}
+
+sealed class Provider(string id, ITransferBudget? budget = null) : ISite
 {
     public string Id => id;
     public string Name => id;
@@ -1260,6 +1350,18 @@ sealed class Provider(string id) : ISite
         Task.FromResult(new Catalog(Id, Id, input, null, new("root", Id), null, [], [], []));
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct) =>
         LoginTarget == null ? Task.FromResult(Result) : throw new LoginRequired("授权", LoginTarget);
-    public Task Download(Output output, string work, bool restart, IProgress<Transfer> progress, CancellationToken ct)
-        => throw new NotSupportedException();
+    public readonly TaskCompletionSource Requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool Acquired { get; private set; }
+    public async Task Download(Output output, string work, bool restart, IProgress<Transfer> progress, CancellationToken ct)
+    {
+        if (budget != null)
+        {
+            var slot = budget.Acquire("docs.example", ct);
+            Requested.TrySetResult();
+            using var lease = await slot;
+            Acquired = true;
+            await budget.Wait(id.Length, ct);
+        }
+        await File.WriteAllTextAsync(output.Path, id, ct);
+    }
 }

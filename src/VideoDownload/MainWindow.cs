@@ -5,6 +5,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using VideoDownload.Infrastructure.Media;
+using VideoDownload.Infrastructure.Network;
 using static VideoDownload.Ui;
 
 namespace VideoDownload;
@@ -20,6 +22,8 @@ public partial class MainWindow : Window
     private readonly DownloadQueue queue;
     private readonly Settings settings;
     private readonly MediaTools mediaTools;
+    private readonly Bandwidth bandwidth;
+    private readonly ITemporaryStorage temporary;
     private readonly ShellView view = new();
     private ContentControl Header => view.Header;
     private ContentControl Footer => view.Footer;
@@ -45,13 +49,17 @@ public partial class MainWindow : Window
     private readonly string[] titles = ["下载队列", "历史记录", "资源库"];
     private readonly string[] icons = ["queue", "history", "lib"];
 
-    public MainWindow(Sites sites, DownloadQueue queue, Workspace workspace, MediaTools mediaTools, InputResolver inputs)
+    public MainWindow(Sites sites, DownloadQueue queue, Workspace workspace, MediaTools mediaTools,
+        InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary)
     {
         this.sites = sites;
         this.inputs = inputs;
         this.queue = queue;
         settings = workspace.Data;
         this.mediaTools = mediaTools;
+        this.bandwidth = bandwidth;
+        this.temporary = temporary;
+        bandwidth.Configure(settings.Parallel, settings.Limit);
         workspaceRef = workspace;
         Title = "拾流";
         Width = 1280;

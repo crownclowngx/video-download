@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Network;
 using VideoDownload.Providers.Bilibili;
 
 static void Check(bool passed, string description)
@@ -34,6 +35,13 @@ try
     var saved = JsonNode.Parse(meta)!["Blocks"]!.AsObject();
     Check(saved.Count >= 2 && !meta.Contains("private"), "取消后已完成块具有摘要且没有临时签名");
     source.Interrupt = null;
+
+    // 用阶段 C 的 V1 布局恢复，禁止通过文件长度跳过未写入的洞。
+    var legacy = JsonNode.Parse(meta)!.AsObject();
+    legacy["Version"] = 1;
+    legacy.Remove("BlockSize");
+    meta = legacy.ToJsonString();
+    File.WriteAllText(path + ".json", meta);
     // 模拟乱序写入把文件扩至末尾，但后续块来不及提交清单的磁盘现场。
     using (var sparse = File.OpenWrite(path))
         sparse.SetLength(source.Payload.Length);
@@ -79,6 +87,55 @@ try
         new(1L << 33, 37));
     Check(watch.Elapsed >= TimeSpan.FromSeconds(1) && new FileInfo(path + ".slice").Length == 37,
         "遵守 429 冷却并正确读取 8 GiB 偏移");
+    var basicSource = new Objects();
+    using var basicApi = new BiliApi(basicSource, BiliDownloadPolicy.Basic);
+    var basic = new BiliTransfer(basicApi, budget);
+    Task Load(BiliTransfer client, string file, CancellationToken token = default) =>
+        client.Fetch([url], file, "media", basicSource.Payload.Length, false, (_, _, _, _) => { }, token);
+
+    var basicPath = path + ".basic";
+    await Load(basic, basicPath);
+    Check(basicSource.Offsets.Count == 1 && (await File.ReadAllBytesAsync(basicPath)).SequenceEqual(basicSource.Payload),
+        "关闭优化后符合分块条件的新文件仍只请求一次");
+    basicSource.FailBlockOnce = true;
+    try { await Load(basic, path + ".error"); throw new Exception("不应重试"); }
+    catch (HttpRequestException) { }
+    Check(basicSource.Offsets.Count == 2, "基础模式不自动重试传输错误");
+    basicSource.Offsets.Clear();
+    File.WriteAllText(path + ".json", meta);
+    await Load(basic, path);
+    Check(basicSource.Offsets.Count > 0 && saved.All(item => !basicSource.Offsets.Contains(long.Parse(item.Key)))
+        && (await File.ReadAllBytesAsync(path)).SequenceEqual(basicSource.Payload),
+        "关闭分块后按 V1 清单只补缺块");
+
+    var customized = BiliDownloadPolicy.Basic with
+    {
+        Ranges = new BiliRangePolicy(BlockSize: 4 << 20, ProbeMilliseconds: 0)
+    };
+    var customSource = new Objects();
+    using var customApi = new BiliApi(customSource, customized);
+    using var interruptCustom = new CancellationTokenSource();
+    customSource.Interrupt = interruptCustom;
+    var customPath = path + ".custom";
+    try
+    {
+        await Load(new BiliTransfer(customApi, budget), customPath, interruptCustom.Token);
+        throw new Exception("自定义分块未触发");
+    }
+    catch (OperationCanceledException) when (interruptCustom.IsCancellationRequested) { }
+    var customPoint = JsonNode.Parse(File.ReadAllText(customPath + ".json"))!;
+    var credited = customPoint["Blocks"]!.AsObject();
+    basicSource.Offsets.Clear();
+    await Load(basic, customPath);
+    Check((int)customPoint["BlockSize"]! == 4 << 20 && customSource.Offsets.Contains(4 << 20)
+        && credited.All(item => !basicSource.Offsets.Contains(long.Parse(item.Key)))
+        && (await File.ReadAllBytesAsync(customPath)).SequenceEqual(basicSource.Payload),
+        "仅开启自定义分块时保存布局，切回单路后按原块长恢复");
+    var basicCatalog = new BiliCatalog(basicApi);
+    await Task.WhenAll(basicCatalog.Resolve("av123", default), basicCatalog.Resolve("av123", default));
+    await basicCatalog.Resolve("av123", default);
+    Check(basicSource.Views == 3, "关闭缓存和请求合并时各会话独立读取目录");
+
     var catalog = new BiliCatalog(api);
     using var cancelled = new CancellationTokenSource();
     var one = catalog.Resolve("av123", cancelled.Token);

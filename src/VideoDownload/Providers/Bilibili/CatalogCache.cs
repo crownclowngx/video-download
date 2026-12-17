@@ -30,16 +30,17 @@ public sealed partial class BiliApi
         lock (catalogLock)
         {
             version = catalogVersion;
-            if (cache.TryGetValue(path, out var hit)
-                && Stopwatch.GetElapsedTime(hit.Created) < TimeSpan.FromMinutes(2))
+            if (cacheResult && cache.TryGetValue(path, out var hit)
+                && Stopwatch.GetElapsedTime(hit.Created) < Policy.CacheLifetime)
             {
                 hit.Used = Stopwatch.GetTimestamp();
                 return hit.Data.DeepClone().AsObject();
             }
-            if (!pending.TryGetValue(path, out current!))
+            if (!Policy.MergeCatalogRequests || !pending.TryGetValue(path, out current!))
             {
                 current = new Pending(this, path, source);
-                pending.Add(path, current);
+                if (Policy.MergeCatalogRequests)
+                    pending.Add(path, current);
             }
             current.Waiters++;
         }
@@ -52,9 +53,10 @@ public sealed partial class BiliApi
                 ct.ThrowIfCancellationRequested();
                 if (version != catalogVersion)
                     throw new InvalidOperationException("账号已变化，请重新加载目录。");
-                if (cacheResult && data.N("aid") > 0 && data["pages"] is JsonArray { Count: > 0 })
+                if (cacheResult && Policy.CacheCapacity > 0
+                    && data.N("aid") > 0 && data["pages"] is JsonArray { Count: > 0 })
                 {
-                    if (cache.Count >= 512)
+                    if (cache.Count >= Policy.CacheCapacity && !cache.ContainsKey(path))
                         cache.Remove(cache.MinBy(pair => pair.Value.Used).Key);
                     cache[path] = new(data, Stopwatch.GetTimestamp());
                 }

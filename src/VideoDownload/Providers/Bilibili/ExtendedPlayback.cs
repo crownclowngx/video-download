@@ -1,4 +1,5 @@
 using System.Net;
+using VideoDownload.Infrastructure.Media;
 
 namespace VideoDownload.Providers.Bilibili;
 
@@ -117,7 +118,7 @@ public sealed partial class BiliSite
                     new(ContainerFor(output), AudioCodec: ProbeCodec(track.Codec)), track.Id, track.Size);
                 return;
             }
-            catch (HttpRequestException e) when (attempt < 2 && Refreshable(e))
+            catch (HttpRequestException e) when (attempt < api.Policy.AddressRefreshes && Refreshable(e))
             {
                 progress.Report(new("正在刷新下载地址"));
             }

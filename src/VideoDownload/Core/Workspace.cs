@@ -132,6 +132,24 @@ public sealed class Workspace
             f.State = Status.Paused;
     }
 
+    public string? StorageError { get; private set; }
+
+    // 任务和清理共享快照。保存失败期间暂停调度和删除，直到最新状态成功落盘。
+    internal bool TrySave()
+    {
+        try
+        {
+            Save();
+            StorageError = null;
+            return true;
+        }
+        catch (Exception e)
+        {
+            StorageError = "任务保存失败 · " + LocalData.Reason(e);
+            return false;
+        }
+    }
+
     public void Save() => LocalData.Atomic(state, JsonSerializer.SerializeToUtf8Bytes(Data));
 
     /// <summary>

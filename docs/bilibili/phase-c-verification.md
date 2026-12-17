@@ -14,18 +14,34 @@
 | C5 稳定性 | 可选批量运行、队列重载、故障恢复和公开样本入口 | 见下方批量记录 | 访客成品经过媒体校验。会员及已购资源尚缺授权样本 |
 | C6 实时直播 | [独立评估](phase-c-live-assessment.md)，维持已结束点播边界 | 三次活动窗口均拒绝进入点播 | 房间请求返回 `-352`，协议与录制收尾仍待现场验证 |
 
+## 阶段 C.1 策略组合与边界收敛
+
+以 `649330f` 为重构基线。下文的 Core 修改审核及 419 项结果属于阶段 C。C.1 将媒体进程、共享网络预算和暂存目录实现移入 Infrastructure。按 Core 路径统计净减少 540 行，其中 537 行来自三个原文件移出。队列自身减少 58 行。站点按 [注册配置](phase-c-development.md#阶段-c1-站点策略配置) 组合策略，公共下载入口沿用 `ISite.Download`。
+
+| Release 本地基准 | 重构前中位数 | 重构后三次 | 重构后中位数 |
+| --- | --- | --- | --- |
+| 受单请求限速的 256 MiB 文件 | 9.293 秒 | 9.183、9.251、9.291 秒 | 9.251 秒 |
+| 快速源 256 MiB 文件 | 0.596 秒 | 0.597、0.619、0.578 秒 | 0.597 秒 |
+| 千条目录补全与预览 | 102.74 毫秒 | 97.68、94.83、118.98 毫秒 | 97.68 毫秒 |
+
+每个基准先预热一次。两种文件分别使用 32 次和 1 次请求，SHA-256 核对通过。千条目录各轮均为 1,050 次请求，清单摘要与阶段 C 一致。使用下文的本地基准命令，在两个版本各自的代码目录运行即可复测。
+
+Release 构建和三次边界编译通过，0 警告、0 错误。Regression 112 项、Protocols 185 项、Desktop 113 项、PhaseC 20 项，共 430 项通过。桌面回归将 `SHILIU_SCREENS` 指向已存在的独立临时目录以覆盖深浅主题和紧凑尺寸。PhaseC 带 `--limit --cache`，三路合计实测 2.001 MiB/s。基础模式、仅开启自定义分块、切换策略后恢复 V1 和 V2 断点、独立文档站点在慢清理期间补位均已覆盖。
+
+批量故障回归设置 `SHILIU_BATCH_MINUTES=0`，500 个文件全部归档，用时 55.717 秒。注入 HLS 短读、歌词 429、工作区写入失败和队列重载，最终成品路径唯一，待清理记录及私有目录均为零。句柄起始、峰值和结束为 380、389、355，工作集采样峰值 94,638,080 字节。C.1 采用加速批量和本地固定响应，整小时和公网数据见下文的阶段 C 记录。
+
 ## Core 修改审核
 
 **结论**　对共享资源、队列状态和暂存所有权的修改有必要。选择器优化有独立对照数据。最值得关注的是队列的行为变化和自动清理的写盘顺序。媒体进程同时只开一个属于可调整策略。Core 涉及五个现有文件和一个新增文件，合计新增 318 行、删除 56 行，无新增站点标识、站点分支或第三方依赖。
 
 | 文件 | 必要性和影响面 | 风险与控制 |
 | --- | --- | --- |
-| [Bandwidth](../../src/VideoDownload/Core/Bandwidth.cs) | **必要，中**。跨任务、跨策略共享一个响应配额和速率时钟。延续 `MiB` 与 `Wait`，增加配置和可取消租约 | 上限属于策略值。主机已满时跳过该主机，释放幂等，调低上限让已有请求自然退出 |
+| [Bandwidth](../../src/VideoDownload/Infrastructure/Network/Bandwidth.cs) | **必要，中**。跨任务、跨策略共享一个响应配额和速率时钟。延续 `MiB` 与 `Wait`，增加配置和可取消租约 | 上限属于策略值。主机已满时跳过该主机，释放幂等，调低上限让已有请求自然退出 |
 | [DownloadQueue](../../src/VideoDownload/Core/DownloadQueue.cs) | **必要，中高**。队列持有执行中、可恢复、完成和发布状态。任务改为轮转，手动优先由队列处理，`Remove` / `Skip` 返回 `Task`，窗口等待清理完成 | 影响所有站点的执行次序。移除、跳过和完成先保存状态与待清理名单，写入失败保留数据。关窗等待正在执行的清理 |
 | [Workspace](../../src/VideoDownload/Core/Workspace.cs) | **必要，低**。仅增加默认空的 `PendingCleanup`，移除任务后仍能找回清理失败的记录 | 仅保存输出 ID 和成品路径，身份、签名地址和块布局不进入工作区 |
-| [TemporaryOutput](../../src/VideoDownload/Core/TemporaryOutput.cs) | **必要，中**。独立封装私有目录推导、占用核对和嵌套清理 | 只处理已登记且无可恢复引用的目录。拒绝重解析点和非目录，失败保留记录。预览与删除显式区分，清理前重查名单。无归属目录保留 |
+| [TemporaryDirectory](../../src/VideoDownload/Infrastructure/Storage/TemporaryDirectory.cs) | **必要，中**。独立封装私有目录推导、占用核对和嵌套清理 | 只处理已登记且无可恢复引用的目录。拒绝重解析点和非目录，失败保留记录。预览与删除显式区分，清理前重查名单。无归属目录保留 |
 | [Selection](../../src/VideoDownload/Core/Selection.cs) | **性能优化，中低**。单独替换这一文件已消除千条样本中大部分重复遍历，公共签名不变 | 普通分支顺序展开。身份重建和缺失路径逐次重算，等待期间用户更改选择会使旧批次失效 |
-| [MediaTools](../../src/VideoDownload/Core/MediaTools.cs) | **共享配额有用，单槽可调，低**。单例向会话传递同一个处理槽，保留原有 `MediaSession(string)` 构造入口 | 多个任务同时等待封装或校验时可能延迟。只有运行外部进程时占用，取消和失败都释放 |
+| [MediaTools](../../src/VideoDownload/Infrastructure/Media/MediaTools.cs) | **共享配额有用，单槽可调，低**。单例向会话传递同一个处理槽，保留原有 `MediaSession(string)` 构造入口 | 多个任务同时等待封装或校验时可能延迟。只有运行外部进程时占用，取消和失败都释放 |
 
 保留 `ISite`、登录、资源树、输出、媒体选项与进度契约，保留启动注册方式。分块大小、ETag、HLS 时间线、地址刷新、冷却、缓存和身份代次均留在 B 站目录。没有将站点传输器提升为通用下载器。边界构建分别验证 Core 独立编译和 UI 脱离站点编译。
 
@@ -90,4 +106,4 @@ dotnet run --file tests/PublicMedia.cs -c Release -- --catalog BV1Eb411u7Fw
 dotnet run --file tests/PublicMedia.cs -c Release -- BV1ihcUzJEiY au1003142 https://www.bilibili.com/cheese/play/ep790
 ```
 
-对照基线时在独立临时目录展开 `git archive 5aeb01d`，复制当前的 [Throughput.cs](../../tests/Throughput.cs)、[CatalogPerformance.cs](../../tests/CatalogPerformance.cs) 和 [PublicMedia.cs](../../tests/PublicMedia.cs) 到该副本的 `tests` 下，运行相同命令。选择器单项对照只额外替换副本中的 `Core/Selection.cs`。无需切换当前工作区或创建分支。
+对照基线时在独立临时目录展开 `git archive 5aeb01d`，从阶段 C 提交 `649330f` 复制 [Throughput.cs](../../tests/Throughput.cs)、[CatalogPerformance.cs](../../tests/CatalogPerformance.cs) 和 [PublicMedia.cs](../../tests/PublicMedia.cs) 到该副本的 `tests` 下，运行相同命令。选择器单项对照只额外使用 `649330f` 的 `Core/Selection.cs` 替换副本中的对应文件。无需切换当前工作区或创建分支。

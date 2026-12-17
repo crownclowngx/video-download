@@ -40,6 +40,9 @@ internal record RefreshTarget(string Title, string[] Path, FileIntent? File = nu
 /// <summary>会话决定哪些范围需要恢复，NodePages 负责游标、请求和原子发布。</summary>
 internal sealed class SelectionRecovery(Catalog catalog, SelectionState state)
 {
+    private int selectionVersion;
+    public void InvalidateBatch() => selectionVersion++;
+
     private IEnumerable<Node> Nodes => catalog.Root.CurrentTree();
     public void Clear() => missing.Clear();
 
@@ -115,6 +118,40 @@ internal sealed class SelectionRecovery(Catalog catalog, SelectionState state)
     {
         var flags = state.Effective();
         return Nodes.Where(node => NeedsResolution(node, flags));
+    }
+
+    // 本轮每个失败加载器只尝试一次，继续处理所有独立的选中分支。
+    internal record BranchFailure(Node Branch, Exception Error);
+    internal async Task<List<BranchFailure>> ResolveBranches(CancellationToken token)
+    {
+        var failures = new List<BranchFailure>();
+        var blocked = new HashSet<Node>();
+        while (true)
+        {
+            // 普通追加页不会替换同批已定位节点。遇到身份重建或缺失路径时逐次重算。
+            var version = selectionVersion;
+            var batch = PendingResolution().Where(n => !blocked.Contains(n)).ToList();
+            if (batch.Count == 0)
+                break;
+            if (batch.Any(n => n.RefreshPending) || MissingSelections.Any())
+                batch = [batch[0]];
+            foreach (var next in batch)
+            {
+                token.ThrowIfCancellationRequested();
+                if (version != selectionVersion)
+                    break;
+                if (blocked.Contains(next))
+                    continue;
+                try { await Expand(next, token); }
+                catch (Exception e) when (!token.IsCancellationRequested)
+                {
+                    blocked.Add(next);
+                    blocked.UnionWith(next.LoadedNodes);
+                    failures.Add(new(next, e));
+                }
+            }
+        }
+        return failures;
     }
 
     public async Task RefreshIdentity(string site, CancellationToken token, string? focusId = null)

@@ -2,12 +2,45 @@
 
 本文约定阶段 C 的实现方式和回归范围。实施顺序、性能门槛和交付状态见 [阶段 C 实施计划](phase-c-implementation-plan.md)。以下参数对应当前实现，测量和限制见 [阶段 C 验收记录](phase-c-verification.md)。
 
+## 阶段 C.1 站点策略配置
+
+在 [启动入口](../../src/VideoDownload/App.axaml.cs) 选择下列一种注册方式。参数为 [BiliDownloadPolicy](../../src/VideoDownload/Providers/Bilibili/BiliDownloadPolicy.cs) 的不可变快照，同一个 API 会话的目录、媒体和附件按这份策略执行。
+
+```csharp
+// 默认使用阶段 C 的优化
+services.AddBilibili();
+
+// 基础模式，新 HTTP 文件走单流，HLS 逐片读取
+services.AddBilibili(BiliDownloadPolicy.Basic);
+
+// 只开启 HLS 分片并发
+services.AddBilibili(BiliDownloadPolicy.Basic with { HlsParallelism = 2 });
+
+// 保留默认优化，调整分块门槛和块长
+services.AddBilibili(BiliDownloadPolicy.Default with
+{
+    Ranges = new BiliRangePolicy(Threshold: 128L << 20, BlockSize: 4 << 20)
+});
+```
+
+| 配置 | 基础模式 | 默认配置 |
+| --- | --- | --- |
+| `Ranges` | 空，关闭新分块 | 最多 2 路，64 MiB 起，首块 8 MiB 耗时至少 120 ms |
+| `HlsParallelism` | 1 | 2 |
+| `NetworkRetries`、`AddressRefreshes` | 0、0 | 各 2 次 |
+| `MergeCatalogRequests` | 关闭 | 开启 |
+| `CacheCapacity`、`CacheLifetime` | 容量 0 | 512 条，2 分钟 |
+
+站点的并发值受全局及主机响应配额约束。所有模式都校验实际响应并遵守服务端冷却。配置只决定是否允许发起优化，单个响应是否能分块继续由下文 C2 的条件决定。参数不写入成品偏好、历史或判重。
+
+新建分块清单使用 V2 并记录实际块长。读取 V1 时使用原有 8 MiB 布局。配置改变后优先校验原块清单，关闭分块时逐块串行补齐。来源、强 ETag、长度或版本无法核对时沿用重下确认。取消后保留已刷盘并提交摘要的块。
+
 ## 现有入口与职责
 
 | 位置 | 阶段 B 基线 | 阶段 C 修改点 |
 | --- | --- | --- |
-| 公共调度 | 多个任务可并发，同一任务一次只执行一个输出。队列负责任务状态、同卷暂存和成品发布 | 延续每任务单输出，调度网络和媒体处理资源，按执行轮次过滤进度，记录暂存归属及清理状态。[DownloadQueue](../../src/VideoDownload/Core/DownloadQueue.cs) · [Workspace](../../src/VideoDownload/Core/Workspace.cs) |
-| 公共传输预算 | `Bandwidth` 将媒体读取量计入同一限速预算 | 统一管理活跃响应流、主机配额与全局平均速率。预算通过构造函数注入，保留站点选择传输步骤的能力。[Bandwidth](../../src/VideoDownload/Core/Bandwidth.cs) · [应用注册](../../src/VideoDownload/App.axaml.cs) |
+| 公共调度 | 多个任务可并发，同一任务一次只执行一个输出。队列负责任务状态、同卷暂存和成品发布 | 延续每任务单输出，通过基础设施共享网络和媒体处理资源，按执行轮次过滤进度，记录暂存归属及清理状态。[DownloadQueue](../../src/VideoDownload/Core/DownloadQueue.cs) · [Workspace](../../src/VideoDownload/Core/Workspace.cs) |
+| 公共传输预算 | `Bandwidth` 将媒体读取量计入同一限速预算 | 统一管理活跃响应流、主机配额与全局平均速率。预算通过构造函数注入，保留站点选择传输步骤的能力。[Bandwidth](../../src/VideoDownload/Infrastructure/Network/Bandwidth.cs) · [应用注册](../../src/VideoDownload/App.axaml.cs) |
 | B 站传输 | DASH、DURL、音频复用单流，支持强 ETag 断点及完整文件复用。HLS 已有分片校验、时间线检查和地址刷新 | 在现有传输入口增加可验证的分块策略。站点解释媒体身份、接口、权限和临时地址，HTTP 实现可复用的部分保持协议通用。[BiliSite](../../src/VideoDownload/Providers/Bilibili/BiliSite.cs) · [BiliTransfer](../../src/VideoDownload/Providers/Bilibili/BiliTransfer.cs) · [HlsDownload](../../src/VideoDownload/Providers/Bilibili/HlsDownload.cs) |
 | 目录与元数据 | 合集已经分页、按需读作品详情，选择器已有行虚拟化。站点 API 已串行并处理临时拒绝 | 合并重复读取，减少翻页与勾选引发的全树重算，保留按需分支和站点请求节奏。[CollectionCatalog](../../src/VideoDownload/Providers/Bilibili/CollectionCatalog.cs) · [BiliApi](../../src/VideoDownload/Providers/Bilibili/BiliApi.cs) · [Picker](../../src/VideoDownload/UI/Picker.cs) |
 
@@ -37,7 +70,7 @@
 | 明确登录失效或授权变化 | 进入已有的登录、权限受限或重选规格流程。登录后仅复查受影响文件，其他文件继续 |
 | 版本不符、协议错误、无权访问、磁盘不足 | 分别提示重下确认、协议失败、权限原因或腾出空间。保留经验证且可用的输入，使用对应的用户恢复操作 |
 
-本轮的块请求、刷新和站点 API 共享清楚的预算归属，避免块、CDN 与外层循环的重试次数相乘。下载完成后执行已有的文件大小、容器、编码、轨道、分辨率和时长检查。队列继续以成品长度与 SHA-256 发布记录处理「已移动但工作区还未保存」的恢复。[成品校验实现](../../src/VideoDownload/Core/MediaTools.cs)
+本轮的块请求、刷新和站点 API 共享清楚的预算归属，避免块、CDN 与外层循环的重试次数相乘。下载完成后执行已有的文件大小、容器、编码、轨道、分辨率和时长检查。队列继续以成品长度与 SHA-256 发布记录处理「已移动但工作区还未保存」的恢复。[成品校验实现](../../src/VideoDownload/Infrastructure/Media/MediaTools.cs)
 
 ## C3 · 目录性能、缓存和请求合并
 

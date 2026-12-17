@@ -7,9 +7,6 @@ namespace VideoDownload.Providers.Bilibili;
 
 public sealed partial class BiliTransfer
 {
-    private const int BlockSize = 8 << 20;
-    private const long SplitThreshold = 64L << 20;
-
     private sealed class MediaResponse(HttpResponseMessage response, IDisposable slot, Uri uri) : IDisposable
     {
         public HttpResponseMessage Response => response;
@@ -70,7 +67,10 @@ public sealed partial class BiliTransfer
     {
         var size = point.Length!.Value;
         var blocks = point.Blocks!;
-        if (size < SplitThreshold || !EntityTagHeaderValue.TryParse(point.ETag, out var tag) || tag.IsWeak)
+        // V1 固定为 8 MiB。关闭并行后仍按原布局逐块补齐，不能把稀疏文件当作连续字节。
+        var blockSize = point.Version == 1 ? 8 << 20 : point.BlockSize.GetValueOrDefault();
+        if (point.Version == 1 && size < 64L << 20 || blockSize <= 0 || size <= blockSize
+            || !EntityTagHeaderValue.TryParse(point.ETag, out var tag) || tag.IsWeak)
             throw new RestartRequired("分块记录无效，请确认重下。");
         var condition = new RangeConditionHeaderValue(tag);
         var meta = path + ".json";
@@ -83,12 +83,12 @@ public sealed partial class BiliTransfer
         using (var file = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,
             FileShare.Read, FileOptions.Asynchronous | FileOptions.RandomAccess))
         {
-            int Length(long start) => (int)Math.Min(BlockSize, size - start);
+            int Length(long start) => (int)Math.Min(blockSize, size - start);
             var verified = new HashSet<long>();
             var buffer = new byte[131072];
             foreach (var (start, hash) in blocks.ToArray())
             {
-                if (start < 0 || start >= size || start % BlockSize != 0)
+                if (start < 0 || start >= size || start % blockSize != 0)
                     throw new RestartRequired("分块范围无效，请确认重下。");
                 using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 int count = 0;
@@ -112,13 +112,17 @@ public sealed partial class BiliTransfer
             report(received, size, Recovery.Segment, 0);
             IEnumerable<long> Missing()
             {
-                for (long start = 0; start < size; start = checked(start + BlockSize))
+                for (long start = 0; start < size; start = checked(start + blockSize))
                     if (!verified.Contains(start))
                         yield return start;
             }
 
             int consecutiveFailures = 0;
-            var options = new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = ct };
+            var options = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = api.Policy.Ranges?.Connections ?? 1,
+                CancellationToken = ct
+            };
             await Parallel.ForEachAsync(Missing(), options, async (start, token) =>
             {
                 var credited = 0;
@@ -151,7 +155,7 @@ public sealed partial class BiliTransfer
                     {
                         lock (sync)
                         {
-                            if (++consecutiveFailures >= 6 || attempt >= 2)
+                            if (++consecutiveFailures >= 6 || attempt >= api.Policy.NetworkRetries)
                                 throw new IOException("分块重试次数已用尽，请检查网络后继续。", error);
                             waiting?.Invoke($"分块传输中断，准备第 {attempt + 1} 次重试");
                         }

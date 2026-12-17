@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using VideoDownload.Infrastructure.Media;
 
 namespace VideoDownload.Providers.Bilibili;
 
@@ -8,9 +9,10 @@ namespace VideoDownload.Providers.Bilibili;
 /// </summary>
 public static class Registration
 {
-    public static IServiceCollection AddBilibili(this IServiceCollection services) =>
+    public static IServiceCollection AddBilibili(this IServiceCollection services,
+        BiliDownloadPolicy? policy = null) =>
         services
-            .AddSingleton<BiliApi>()
+            .AddSingleton(_ => new BiliApi(policy ?? BiliDownloadPolicy.Default))
             .AddSingleton<BiliCatalog>()
             .AddSingleton<BiliTransfer>()
             .AddSingleton<IAuthProvider, BiliAuth>()
@@ -259,7 +261,7 @@ public sealed partial class BiliSite(
                     return;
                 }
             }
-            catch (HttpRequestException e) when (attempt < 2 && Refreshable(e))
+            catch (HttpRequestException e) when (attempt < api.Policy.AddressRefreshes && Refreshable(e))
             {
                 continue;
             }
@@ -323,7 +325,7 @@ public sealed partial class BiliSite(
             }
             // 临时地址可能过期，回到播放接口有限刷新。已有片段仍须通过身份和摘要校验。
             catch (HttpRequestException e)
-                when (attempt < 2
+                when (attempt < api.Policy.AddressRefreshes
                     && e.StatusCode
                         is HttpStatusCode.Forbidden
                             or HttpStatusCode.Gone

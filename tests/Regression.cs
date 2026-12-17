@@ -9,6 +9,9 @@ using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Media;
+using VideoDownload.Infrastructure.Network;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Providers.Bilibili;
 
 var dir = Directory.CreateTempSubdirectory("shiliu-test-").FullName;
@@ -284,7 +287,7 @@ var restored = new Workspace(local);
 job = restored.Data.Jobs.Single();
 Check(job.Files.All(e => e.State == Status.Paused), "重启后手动暂停和被中断项不自动启动");
 var fake = new TestSite();
-var queue = new DownloadQueue(new Sites([fake], []), restored, new Bandwidth());
+var queue = new DownloadQueue(new Sites([fake], []), restored, new TemporaryCleanup(restored));
 var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 queue.Changed += () =>
 {
@@ -685,7 +688,7 @@ if (MediaTools.HasPair(toolDir))
         var batchState = new Workspace(batchLocal);
         batchState.Data.Parallel = 1;
         var batchSites = new Sites([extended], []);
-        var batchQueue = new DownloadQueue(batchSites, batchState, extendedBudget);
+        var batchQueue = new DownloadQueue(batchSites, batchState, new TemporaryCleanup(batchState));
         phaseB.Assets["/lesson.mp4"] = File.ReadAllBytes(Work("out.mp4"));
         phaseB.Assets["/video.mp4"] = File.ReadAllBytes(Work("video.mp4"));
         phaseB.Assets["/sound.m4a"] = File.ReadAllBytes(Work("sound.m4a"));
@@ -716,7 +719,7 @@ if (MediaTools.HasPair(toolDir))
             {
                 batchQueue.Shutdown();
                 batchState = new Workspace(batchLocal);
-                batchQueue = new DownloadQueue(batchSites, batchState, extendedBudget);
+                batchQueue = new DownloadQueue(batchSites, batchState, new TemporaryCleanup(batchState));
                 Check(batchQueue.Jobs.Sum(job => job.Files.Count(file => file.Done)) == 250,
                     "批量队列重载后归档与成品一致");
             }
@@ -775,7 +778,7 @@ if (MediaTools.HasPair(toolDir))
         Check(!phaseB.LimitLyricOnce && !phaseB.TruncateRangeOnce && phaseB.ResumedRange,
             "批量任务完成限流重试与 HLS 断流续传");
         Check(!Directory.EnumerateDirectories(batch, ".shiliu-*").Any()
-            && batchQueue.Jobs.Count == countFiles / 5 && batchQueue.PendingCleanup.Length == 0
+            && batchQueue.Jobs.Count == countFiles / 5 && batchState.Data.PendingCleanup.Count == 0
             && batchQueue.Jobs.All(j => j.Finished != null)
             && batchQueue.Jobs.SelectMany(j => j.Files).Select(e => e.Output.Path).Distinct().Count() == countFiles,
             $"批量 {countFiles} 文件 {clock.Elapsed}，句柄 {startedHandles}/{peakHandles}/{process.HandleCount}，工作集采样峰值 {maxWork}，暂存采样峰值 {maxTemporary}");

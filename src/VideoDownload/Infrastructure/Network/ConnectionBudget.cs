@@ -1,7 +1,7 @@
-namespace VideoDownload.Core;
+namespace VideoDownload.Infrastructure.Network;
 
 /// <summary>全局响应流按主机排队。重定向、退避和本地媒体处理都在租约外执行。</summary>
-public sealed class Bandwidth
+internal sealed class ConnectionBudget
 {
     private readonly object sync = new();
     private readonly Dictionary<string, int> hosts = new(StringComparer.OrdinalIgnoreCase);
@@ -10,7 +10,7 @@ public sealed class Bandwidth
     private int capacity = 4;
 
     private sealed record Waiter(string Host, TaskCompletionSource<IDisposable> Ready);
-    private sealed class Lease(Bandwidth owner, string host) : IDisposable
+    private sealed class Lease(ConnectionBudget owner, string host) : IDisposable
     {
         private int released;
         public void Dispose()
@@ -20,9 +20,8 @@ public sealed class Bandwidth
         }
     }
 
-    public void Configure(int parallel, int limit)
+    public void Configure(int parallel)
     {
-        MiB = limit;
         lock (sync)
         {
             capacity = Math.Max(4, parallel);
@@ -71,43 +70,6 @@ public sealed class Bandwidth
             active++;
             hosts[next.Host] = hosts.GetValueOrDefault(next.Host) + 1;
             next.Ready.SetResult(new Lease(this, next.Host));
-        }
-    }
-
-    private readonly SemaphoreSlim gate = new(1, 1);
-    private long due;
-    private int limit;
-    public int MiB
-    {
-        get => Volatile.Read(ref limit);
-        set => Volatile.Write(ref limit, Math.Max(0, value));
-    }
-
-    // 短读按实际字节计费，使用绝对截止时间吸收定时器误差。空闲后最多补发 50 ms。
-    public async Task Wait(int bytes, CancellationToken ct)
-    {
-        if (MiB == 0)
-            return;
-        await gate.WaitAsync(ct);
-        try
-        {
-            var speed = MiB;
-            if (speed == 0)
-                return;
-            var now = Stopwatch.GetTimestamp();
-            due = Math.Max(due, now - Stopwatch.Frequency / 20)
-                + (long)(bytes / (1048576d * speed) * Stopwatch.Frequency);
-            while (MiB > 0)
-            {
-                var delay = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), due);
-                if (delay.TotalMilliseconds < 1)
-                    break;
-                await Task.Delay(delay, ct);
-            }
-        }
-        finally
-        {
-            gate.Release();
         }
     }
 }

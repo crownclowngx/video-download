@@ -2,7 +2,7 @@
 
 ## 已确定的约定
 
-全应用使用一个 [VideoDownload.csproj](../src/VideoDownload/VideoDownload.csproj)。模块用目录和命名空间区分。公共模型与调度在 [Core](../src/VideoDownload/Core/)，具体平台在 [Providers](../src/VideoDownload/Providers/)，窗口与页面交互在 [UI](../src/VideoDownload/UI/)。
+全应用使用一个 [VideoDownload.csproj](../src/VideoDownload/VideoDownload.csproj)。模块用目录和命名空间区分。公共模型与调度在 [Core](../src/VideoDownload/Core/)，网络预算、暂存和媒体工具在 [Infrastructure](../src/VideoDownload/Infrastructure/)，具体平台在 [Providers](../src/VideoDownload/Providers/)，窗口与页面交互在 [UI](../src/VideoDownload/UI/)。
 
 ### 对象创建与依赖方向
 
@@ -16,7 +16,7 @@
 2. [选择器](../src/VideoDownload/UI/Picker.cs)对 URL 和资源库使用同一入口。[Selection](../src/VideoDownload/Core/Selection.cs) 按树上的继承与例外计算勾选，按文件生成保存预览。附件和正文可分别重试。
 3. [提交](../src/VideoDownload/UI/Submission.cs)先补全所选分支，再交给 [Preflight](../src/VideoDownload/Core/Preflight.cs) 核对可用性、重名、重复任务与可用空间。[账号交互](../src/VideoDownload/UI/Accounts.cs)保留选择会话，登录完成后更新可用选项。
 4. [DownloadQueue](../src/VideoDownload/Core/DownloadQueue.cs) 负责调度、取消和最终发布。[Workspace](../src/VideoDownload/Core/Workspace.cs) 保存稳定引用、输出意图及任务状态。重启后中断项等待手动继续。
-5. 站点只向暂存位置写入，调用 [MediaTools](../src/VideoDownload/Core/MediaTools.cs) 处理本地媒体。站点策略决定可复用哪些输入，公共队列收到成功结果后才发布文件并归档。
+5. 站点只向暂存位置写入，调用 [MediaTools](../src/VideoDownload/Infrastructure/Media/MediaTools.cs) 处理本地媒体。站点策略决定可复用哪些输入，公共队列收到成功结果后才发布文件并归档。
 
 [DownloadQueue](../src/VideoDownload/Core/DownloadQueue.cs) 发布前保存已校验成品的长度与 SHA-256。若进程在移动文件后、保存队列状态前退出，继续任务时可以认领与发布记录完全匹配的成品。普通目标重名走冲突处理。队列状态保存成功后清理该文件的暂存目录。
 
@@ -24,13 +24,15 @@
 
 ### 共享预算、清理与选择性能
 
-[Bandwidth](../src/VideoDownload/Core/Bandwidth.cs) 由应用单例提供。队列配置并发与总限速，策略按响应流申请主机配额、按实际字节计费。队列按任务轮转，每个任务一次只生成一个输出。播放协议、分块大小、源的版本校验和重试策略留在站点内部。媒体工具在每个外部进程执行期间持有独立处理槽。
+[Bandwidth](../src/VideoDownload/Infrastructure/Network/Bandwidth.cs) 由应用单例提供。窗口初始化和设置修改时应用并发与总限速。网络策略通过构造函数接收同一个 `ITransferBudget`，按响应流申请主机配额、按实际字节计费。站点可降低自身并发。队列按 [JobRotation](../src/VideoDownload/Core/JobRotation.cs) 轮转，每个任务一次只生成一个输出。播放协议、分块大小、源的版本校验和重试策略留在站点内部。媒体工具在每个外部进程执行期间持有独立处理槽。
 
-完成、跳过或移除未完成文件后，队列把待清理记录与状态一起保存。记录由输出 ID 和目标文件路径组成，私有目录统一由 [TemporaryOutput](../src/VideoDownload/Core/TemporaryOutput.cs) 推导。清理时复查活跃引用、目录边界和链接。清理失败时保留登记，用户可在设置中核对和重试。
+完成、跳过或移除未完成文件后，队列把待清理记录与状态一起保存。记录由输出 ID 和目标文件路径组成，私有目录统一由 [TemporaryDirectory](../src/VideoDownload/Infrastructure/Storage/TemporaryDirectory.cs) 推导。队列通过 [ITemporaryStorage](../src/VideoDownload/Core/ITemporaryStorage.cs) 定位暂存并等待清理退出。快照保存成功且登记清理占用后即可通知调度补位。设置和队列共用 [TemporaryCleanup](../src/VideoDownload/Infrastructure/Storage/TemporaryCleanup.cs)，清理时复查活跃引用、目录边界和链接。清理失败时保留登记，用户可在设置中核对和重试。
 
 选择会话按批次补全已定位的普通分支。用户改变勾选、类型或登录身份后应重新计算待加载范围。身份恢复和缺失路径按页复查。独立目录样本见 [通用回归](../tests/Protocols.cs)，选中范围与缓存的性能数据见 [阶段 C 验收记录](bilibili/phase-c-verification.md)。
 
 ### 站点按能力组合
+
+普通站点直接实现 `ISite.Download`。需要多种方式时，站点在自己的注册入口选择策略组合，再依据具体文件、实际响应和已有断点决定执行方式。策略参数随站点实例存活，断点格式由站点维护，成品意图只保存会影响输出的选项。可参考 [B 站策略配置](bilibili/phase-c-development.md#阶段-c1-站点策略配置)。新增优化只涉及取流或缓存时，修改范围限定在站点目录。涉及多个实现复用的独立能力时，再评估提取到基础设施层。
 
 同一站点的适配器、下载策略、API 客户端和站点内部数据结构一起开发、一起交付。例如 B 站实现可放在 `Providers/Bilibili/` 下。各能力可以独立替换或复用，一个站点可以提供多种策略。无需登录的站点可以省略登录适配器。
 
@@ -53,7 +55,7 @@
 
 文件级标识默认只随这份文件使用。登录依赖、分页状态、加载失败也应能在混合来源目录中独立处理。用 [Protocols.cs](../tests/Protocols.cs) 的非站点样本固定这些行为。
 
-执行 `dotnet build -c Release -p:CheckBoundaries=true` 可验证依赖方向。工程分别编译只引用 .NET 基础库的 Core，以及移除全部 Providers 与组装入口的桌面代码。该检查捕获编译依赖。对于依赖某个站点的标识、文案或目录形态的隐含规则，仍需用不同来源的回归样本检查。
+执行 `dotnet build -c Release -p:CheckBoundaries=true` 可验证依赖方向。工程先独立编译 Core，再加入 Infrastructure，两次仅引用 .NET 基础库。最后加入窗口和 UI，三次均排除 Providers 和组装入口。该检查捕获编译依赖。对于依赖某个站点的标识、文案或目录形态的隐含规则，仍需用不同来源的回归样本检查。
 
 当前采用编译期已知的站点实现，在启动时显式注册。动态插件和通用下载器均暂缓，站点策略不需要预先适配统一的执行器。用户只选择下载结果。
 
