@@ -23,7 +23,9 @@ ISite 的主要操作是 Matches、Resolve、Inspect、Download。支持分享�
 
 ### 2.1 区分标识和文案
 
-批量解析和失败重试统一按 `CatalogKey(Site, Source)` 登记入口。资源库和历史任务保存入口站点，重开时直接交给该站点解析。旧记录未保存站点时按原地址匹配。入口站点可能与最终文件的处理方不同。
+[InputResolver](../src/VideoDownload/Core/InputResolver.cs) 在解析前按 `SiteInput(Site, Input)` 去重。整行直接命中仍采用注册顺序。分享文案中的每个输入绑定提取它的站点，两个站点都提取出 `12345` 时保留两条，禁止将局部编号重新匹配给别的站点。解析成功后按 `CatalogKey(Site, Source)` 登记规范入口。
+
+资源库和历史任务保存入口站点，重开时直接交给该站点解析。旧记录未保存站点时按原地址匹配。入口站点可能与最终文件的处理方不同。`InputRequest` 保留输入与历史规格快照，登录返回、单条重试和进入下一条均沿用该请求。`InputFailure` 只记录最近一次失败及授权目标。
 
 - 每个文件都必须声明稳定的 Resource.TypeId，Type 仅用于显示，Extension 仅描述文件后缀。两类文件即使后缀相同，只要需要分别开关，就应提供不同标识。默认由 Site 隔离，跨站共享开关需声明相同的 TypeScope 和 TypeId。
 - `Node.OptionalTypes` 用 TypeHint 预告同一加载器可返回的文件类型、显示名和默认值，与加载后的文件共用 TypeKey。全部声明类型关闭时可以跳过该加载器。普通目录使用空列表，选中后须补全目录。
@@ -42,7 +44,18 @@ ISite 的主要操作是 Matches、Resolve、Inspect、Download。支持分享�
 
 具体音轨 `AudioTrack` 只在单个资源内有效。单文件设置按节点、站点与资源键隔离，历史按稳定资源引用恢复。批量设置和偏好回填调用 `ForBatch` 去掉音轨 ID，仍保留编码与码率。多文件统一设置不列出样本的具体音轨。只有一份文件或切到单文件设置时可以选择。
 
-`MaxHeight` 为来源提供的画质档位上限。共享工具不从档位推断像素要求。站点通过 `MediaExpectation.Width`、`Height` 指定精确宽高，按短边比较的来源可额外声明 `MaxShortEdge`。零表示未指定该限制。
+`MediaAvailability.Qualities` 按来源顺序提供 `MediaQualityChoice(Limit, Label)`。同一配置组内的 Limit 为唯一、稳定的正数上限。选择器保留 0 表示最佳可用，其他档位直接展示来源的名称，如“节省流量”。任务仍使用 `MaxHeight` 保存数值上限，文案变化不改变任务身份。共享工具不从档位推断像素要求。站点通过 `MediaExpectation.Width`、`Height` 指定精确宽高，按短边比较的来源可额外声明 `MaxShortEdge`。
+
+| 选项 | 适用范围 | 批量设置和偏好 | 文件任务与判重 |
+| --- | --- | --- | --- |
+| Format | 声明互斥输出的普通文件 | 同配置组可统一设置和记忆 | 保存有效格式标识 |
+| Mode、Container | 媒体模式，非纯音频且声明可选容器时使用 Container | 可批量设置。固定容器不保存容器偏好 | 只保留适用字段 |
+| MaxHeight、Codec、Range、FrameRate | 含视频的模式 | 可批量设置和记忆 | 保留上限、编码、动态范围、帧率 |
+| Audio、AudioBitrate | 含音频的模式 | 可批量设置和记忆 | 保留音频编码、码率 |
+| AudioTrack | 含音频的具体文件 | 禁止批量传播和写入偏好 | 单文件标识随任务保存，按稳定引用恢复 |
+| EmbedChapters | 来源在 ChapterModes 中列出的模式，可包含纯音频 | 可批量设置和记忆 | 仅在支持时生效，未声明时清除 |
+
+章节显示和有效规格统一调用 `CanEmbedChapters`。例如有声书可声明 `new MediaProfile([MediaMode.Audio], ChapterModes: [MediaMode.Audio])`。站点仍须在 `Inspect` 核对具体文件是否具备章节、容器是否支持写入。
 
 例如，同一门课里，录音只提供音频选项，讲义 PDF 直接保存，字幕选择 SRT 或 ASS。用户只勾选讲义时，无需查询录音规格、验证录音账号或安装媒体工具。同一资源若需同时交付两种字幕，适配器应声明两个独立文件。一个文件的格式下拉框只能选一种。
 
@@ -57,7 +70,7 @@ var data = new Resource("docs", "table-1", "数据表", "csv", "talk-1", "场", 
 
 无可选容器时，`MediaProfile.Effective` 清空容器偏好，固定后缀取自文件。带候选列表时保留失效的显式选择，由预检提示调整。
 
-普通文件省略 Profile。可转换文件使用 Formats，首项为默认格式。媒体设置 `Resource.Media = true`，通过 `OutputProfile.Media` 声明 `MediaProfile`，包括 Modes 和可选的 Containers、AudioFiles、Chapters。原生音频候选以音频编码为标识，空标识表示自动选择。互斥候选的标识应唯一，显示名允许重复。静态候选不代表当前账号一定可用。
+普通文件省略 Profile。可转换文件使用 Formats，首项为默认格式。媒体设置 `Resource.Media = true`，通过 `OutputProfile.Media` 声明 `MediaProfile`，包括 Modes 和可选的 Containers、AudioFiles、ChapterModes。原生音频候选以音频编码为标识，空标识表示自动选择。互斥候选的标识应唯一，显示名允许重复。静态候选不代表当前账号一定可用。
 
 
 | 文件 | 来源声明 | 选择后写入任务 |
@@ -108,6 +121,8 @@ var choice = profile.Effective(new(Media: new(MediaMode.Audio, Audio: "ALAC")));
 
 `RefreshOnIdentityChange` 独立声明账号依赖。加载器须能从第一页重新执行，刷新只替换该加载器返回的子树。仅勾选其中一个文件时也要复查。先恢复原先已加载的页数。若仍未找齐明确勾选的节点，按稳定节点标识继续读到找齐或末页，全程不提前替换原目录。末页仍有缺失时，`MissingSelections` 将标题交给清单与预检显示，用户确认后可以先提交其余文件。刷新时仅在内部保留旧树用于定位和重试。选择页、清单与预检排除失效行。原路径含嵌套加载器时，先在新页内沿原稳定节点路径定位单选文件或预览目标，内页失败时整批新页暂不发布。后续普通展开找回文件时也清除缺失提示。
 
+分支和单文件的找回条件不同。显式分支即使尚无已知文件也须定位，沿用新目录的内容。显式单文件还要核对原处理方与资源键，只有节点和引用均匹配才清除缺失。普通展开和换号刷新使用同一匹配规则。单次提交用 `MarkSubmitted` 锁定原位置的原资源。
+
 提交时 `ResolveBranches` 记录本轮失败的加载器，跳过其返回的子树，继续补齐独立目录。预检列出受阻目录，保留实际授权来源。只有用户确认后，才把已核对的其余文件加入队列。取消会立即中止本轮补全。
 
 ## 5. 任务持久化与回归
@@ -119,7 +134,7 @@ var choice = profile.Effective(new(Media: new(MediaMode.Audio, Audio: "ALAC")));
 
 | 验证入口 | 覆盖重点 |
 | --- | --- |
-| [协议回归](../tests/Protocols.cs) | 空工作区、任务保存与重启、分组偏好、类型标识、跨站计数、分页失败和取消、权限隔离、格式覆盖、路径确认与去重 |
-| [站点与队列回归](../tests/Regression.cs) | B 站合集定位、分 P、剧集、批量 MKV 与独立音频后缀、断点、附件补下 |
-| [桌面回归](../tests/Desktop.cs) | 课程计数、身份取消与成功、纯音频与 PDF、CSV / JSON 批量设置、单独覆盖、恢复与发布。固定响应驱动 B 站 P2 和整条视频切换、MKV / FLAC 与字幕预览 |
+| [协议回归](../tests/Protocols.cs) | 同编号跨站提取与重试、无账号 PDF、未展开目录换号、同位置替换文件、权限隔离、分页失败和取消、分组偏好、章节判重、路径确认、任务保存与重启 |
+| [站点与队列回归](../tests/Regression.cs) | 实际 M4A 双章节写入与校验、B 站合集定位、分 P、剧集、批量 MKV 与独立音频后缀、断点、附件补下 |
+| [桌面回归](../tests/Desktop.cs) | 退出选择页后换号、重试时授权目标变化、历史音轨、来源画质名称、有声书章节、CSV / JSON 单独覆盖与发布。固定响应驱动 B 站 P2 和整条视频切换、MKV / FLAC 与字幕预览 |
 | [界面验收](../design/acceptance.md) | T01–T06、A08–A12 和 S08–S09。真实站点权限、付费内容和断网场景仍需实测 |

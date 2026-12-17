@@ -107,7 +107,7 @@ public sealed partial class BiliSite
             options.Mode == MediaMode.Audio ? Playback.AudioExtension(AudioCodec(picked.Variant)) : options.Container.ToLowerInvariant(),
             Estimated: bytes.HasValue, TemporaryBytes: bytes ?? 0,
             Media: new(
-                picked.Variants.Select(v => Math.Min(v.Width, v.Height)).Where(h => h > 0).Distinct().ToArray(),
+                Qualities(picked.Variants.Select(v => Math.Min(v.Width, v.Height))),
                 picked.Variants.Select(VideoCodec).Where(c => c.Length > 0).Distinct().ToArray(),
                 picked.Variants.Select(AudioCodec).Where(c => c.Length > 0).Distinct().ToArray(),
                 picked.Variants.Select(v => v.Range).Distinct().ToArray(),

@@ -18,7 +18,7 @@ public partial class MainWindow
         var rows = panel.Children;
         var flags = s.Effective();
         var hints = s.Nodes.Where(n => flags[n.Id] && n.HasMore).SelectMany(n => n.OptionalTypes);
-        var files = s.Nodes.Where(n => n.File != null && !s.Submitted.Contains(n.Id))
+        var files = s.Nodes.Where(n => n.File != null && !s.IsSubmitted(n))
             .Select(n => n.File!).ToLookup(f => f.Kind);
         var types = files.Select(g => new TypeHint(g.Key, g.First().Type, g.First().Default))
             .Concat(hints).DistinctBy(t => t.Key).ToList();
@@ -228,7 +228,7 @@ public partial class MainWindow
         }
         // 只有持久化成功才锁定本次提交的节点。再次提交时只处理剩余文件。
         foreach (var entry in readyFiles)
-            s.Submitted.Add(entry.Node.Id);
+            s.MarkSubmitted(entry.Node);
         if (problems.Count > 0)
         {
             message = "已加入可用文件，请调整剩余选择。";
@@ -237,7 +237,7 @@ public partial class MainWindow
         }
         if (pending.Count > 0)
         {
-            await Run("正在读取下一条链接…", ct => StartPicker(pending.Dequeue(), null, ct));
+            await Run("正在读取下一条链接…", ct => StartPicker(pending.Dequeue(), ct));
             return;
         }
         if (page == 0)

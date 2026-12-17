@@ -28,6 +28,7 @@ public partial class App : Application
                 .AddSingleton<MediaTools>()
                 .AddBilibili()
                 .AddSingleton<Sites>()
+                .AddSingleton<InputResolver>()
                 .AddSingleton<DownloadQueue>()
                 .AddSingleton<MainWindow>();
 

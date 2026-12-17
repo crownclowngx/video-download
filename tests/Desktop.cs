@@ -27,9 +27,10 @@ using var api = new BiliApi(playback);
 var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth()),
     new MediaTools(local, workspace));
 var partner = new FixtureAuth("partner");
-var sites = new Sites([new FixtureSite(partner: partner), new FixtureSite("partner"), bili], [auth, partner]);
+var sampleSite = new FixtureSite(partner: partner);
+var sites = new Sites([sampleSite, new FixtureSite("partner"), bili], [auth, partner]);
 var queue = new DownloadQueue(sites, workspace, new Bandwidth());
-var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace));
+var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace), new InputResolver(sites));
 window.Show();
 void Spin(int ms = 100)
 {
@@ -233,6 +234,29 @@ if (Controls<TextBlock>().Any(t => t.Text?.Contains("旧资料") == true))
 Click("重新加载");
 Expect("新资料");
 Click("返回");
+foreach (var action in new[] { "重新登录", "退出" })
+{
+    sampleSite.Failures.Enqueue(new IOException("资料暂不可用"));
+    Controls<TextBox>().First().Text = "local-A\nprivate\nrecordings";
+    Click("解析链接");
+    Expect("站点甲资料");
+    Click("返回");
+    Click("设置");
+    Click(action);
+    if (action == "退出")
+        Click("退出");
+    Click("完成");
+    Click("解析结果");
+    Click("重试");
+    Expect("访谈");
+    Click("下一条");
+    if (Controls<TextBlock>().Any(t => t.Text?.Contains("旧资料") == true))
+        throw new Exception("离开选择器后仍展示旧身份的私人资料");
+    Click("重新加载");
+    Expect("新资料");
+    Click("返回");
+    Console.WriteLine($"PASS 离开选择页后{action}再重试，待选私人目录已失效");
+}
 Controls<TextBox>().First().Text = "recordings";
 Click("解析链接");
 Click("更多媒体选项");
@@ -244,6 +268,92 @@ Expect("单独设置 1 项");
 Click("恢复统一设置");
 Click("返回");
 Console.WriteLine("PASS 统一设置隐藏具体音轨，单文件仍可选择与恢复");
+
+// 保存真实的单文件覆盖，再从历史经历网络失败、跨站授权和授权目标变化。
+workspace.Data.Directory = dir;
+Controls<TextBox>().First().Text = "recordings";
+Click("解析链接");
+Click("更多媒体选项");
+SelectValue("2 · 第二份录音");
+SelectValue("主音轨");
+Click("加入队列");
+Spin(600);
+var recorded = queue.Jobs.Single(j => j.Source == "recordings");
+if (recorded.Finished == null || recorded.Files.Last().Output.Options.Media?.AudioTrack != "audio2-main")
+    throw new Exception("历史录音没有保存原始音轨");
+sampleSite.Failures.Enqueue(new IOException("临时失败"));
+sampleSite.Failures.Enqueue(new LoginRequired("需要合作站点授权", "partner"));
+sampleSite.Failures.Enqueue(new LoginRequired("需要录音站点授权", "test"));
+Click("历史记录");
+Click("再次下载");
+Click("解析结果");
+Click("重试");
+Click("解析结果");
+Expect("需要合作站点授权");
+var partnerLogins = partner.Logins;
+Click("登录后重试");
+Click("解析结果");
+Expect("需要录音站点授权");
+if (partner.Logins != partnerLogins + 1)
+    throw new Exception("未按最新授权来源登录");
+var localLogins = auth.Logins;
+Click("登录后重试");
+// 两份历史文件都恢复自己的规格，只有第二份有指定音轨。
+Expect("单独设置 2 项");
+Click("更多媒体选项");
+SelectValue("1 · 第一份录音");
+if (Controls<ComboBox>().Any(c => c.SelectedItem as string == "主音轨"))
+    throw new Exception("历史音轨串到了第一份录音");
+SelectValue("2 · 第二份录音");
+if (auth.Logins != localLogins + 1 || !Controls<ComboBox>().Any(c => c.SelectedItem as string == "主音轨"))
+    throw new Exception("再次下载重试丢失原授权目标或音轨");
+Console.WriteLine("PASS 历史重试刷新授权来源并恢复原文件音轨");
+Click("下载队列");
+void OpenBook()
+{
+    Controls<TextBox>().First().Text = "book";
+    Click("解析链接");
+    Click("更多媒体选项");
+}
+void EnableChapters()
+{
+    var chapters = Controls<CheckBox>().Single(c => c.Content as string == "写入章节");
+    chapters.IsChecked = true;
+    chapters.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+    Spin();
+}
+if (!string.IsNullOrWhiteSpace(phaseScreens))
+{
+    workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "听书资料");
+    OpenBook();
+    EnableChapters();
+    Capture(phaseScreens, "book-dark");
+    Click("切换主题");
+    window.Width = 900;
+    window.Height = 640;
+    Capture(phaseScreens, "book-compact");
+    Click("切换主题");
+    window.Width = 1280;
+    window.Height = 850;
+    Click("返回");
+    workspace.Data.Directory = dir;
+}
+OpenBook();
+EnableChapters();
+SelectValue("仅视频");
+if (Controls<CheckBox>().Any(c => c.Content as string == "写入章节"))
+    throw new Exception("不支持章节的模式不应展示章节开关");
+SelectValue("节省流量");
+if (sampleSite.LastBook is not { Mode: MediaMode.Video, MaxHeight: 480, EmbedChapters: false })
+    throw new Exception("画质显示名和稳定上限映射有误");
+SelectValue("仅音频");
+EnableChapters();
+Click("加入队列");
+Spin(500);
+if (queue.Jobs.Single(j => j.Source == "book").Files.Single().Output.Options.Media
+    is not { EmbedChapters: true, Mode: MediaMode.Audio, MaxHeight: 0 })
+    throw new Exception("纯音频输出未正确保留章节");
+Console.WriteLine("PASS 画质文案由来源提供，纯音频章节从选择到提交一致");
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
@@ -352,9 +462,11 @@ sealed class FixtureAuth(string site = "test") : IAuthProvider
     );
 
     public void Confirm() => approved.SetResult();
+    public int Logins { get; private set; }
 
     public async Task Login(IProgress<LoginStep> steps, CancellationToken ct)
     {
+        Logins++;
         steps.Report(new LoginStep(Site == "partner" ? "等待合作站点确认" : "等待确认"));
         await approved.Task.WaitAsync(ct);
         Account = "演示账号";
@@ -371,7 +483,9 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
     public string Name => Id == "partner" ? "合作站点" : "测试站点";
 
     private bool firstAttempt = true;
-    public bool Matches(string input) => Id == "test" ? input is "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings"
+    public Queue<Exception> Failures { get; } = [];
+    public MediaOptions? LastBook { get; private set; }
+    public bool Matches(string input) => Id == "test" ? input is "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book"
         : input == "local-B";
 
     public Task<Catalog> Resolve(string input, CancellationToken ct)
@@ -392,8 +506,22 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
                 return new(Id, folder.Title, input, null, folder, null, [], [], []);
             }
         }
+        if (input == "book")
+        {
+            var book = new Node("book", "有声书")
+            {
+                File = new Resource(Id, "book", "读物", "m4a", "book", "本", "book", Media: true)
+                {
+                    Profile = new("book", Media: new([MediaMode.Audio, MediaMode.Video],
+                        Containers: [new("mp4", "MP4", "mp4")], ChapterModes: [MediaMode.Audio])),
+                },
+            };
+            return Task.FromResult(new Catalog(Id, book.Title, input, null, book, null, [book.Id], [], []));
+        }
         if (input == "recordings")
         {
+            if (Failures.TryDequeue(out var error))
+                throw error;
             var group = new Node("group", "访谈");
             var file = new Resource(Id, "audio1", "录音", "m4a", "", "", "sound", Media: true)
                 { Profile = new("recordings", Media: new([MediaMode.Audio])) };
@@ -487,11 +615,18 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
         partner?.Account == null ? throw new LoginRequired("预览讲义需要合作站点授权", "partner")
             : Task.FromResult<FilePreview?>(new("已授权预览 " + options.Format));
 
-    public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct) =>
-        file.TypeId == "sound" ? Task.FromResult(new Availability(Media: new(AudioTracks:
+    public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct)
+    {
+        if (file.Key == "book")
+        {
+            LastBook = options.Media;
+            return Task.FromResult(new Availability(Media: new(Qualities: [new(480, "节省流量")])));
+        }
+        return file.TypeId == "sound" ? Task.FromResult(new Availability(Media: new(AudioTracks:
             [new(file.Key + "-main", "主音轨"), new(file.Key + "-alt", "备用音轨")]))) :
         file.Key == "remote" ? throw new LoginRequired("请授权共享讲义", "partner")
             : Task.FromResult(new Availability());
+    }
 
     public Task Download(
         Output output,

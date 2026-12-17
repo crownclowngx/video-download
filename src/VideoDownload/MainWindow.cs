@@ -16,6 +16,7 @@ namespace VideoDownload;
 public partial class MainWindow : Window
 {
     private readonly Sites sites;
+    private readonly InputResolver inputs;
     private readonly DownloadQueue queue;
     private readonly Settings settings;
     private readonly MediaTools mediaTools;
@@ -44,9 +45,10 @@ public partial class MainWindow : Window
     private readonly string[] titles = ["下载队列", "历史记录", "资源库"];
     private readonly string[] icons = ["queue", "history", "lib"];
 
-    public MainWindow(Sites sites, DownloadQueue queue, Workspace workspace, MediaTools mediaTools)
+    public MainWindow(Sites sites, DownloadQueue queue, Workspace workspace, MediaTools mediaTools, InputResolver inputs)
     {
         this.sites = sites;
+        this.inputs = inputs;
         this.queue = queue;
         settings = workspace.Data;
         this.mediaTools = mediaTools;

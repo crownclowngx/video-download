@@ -84,8 +84,7 @@ public partial class MainWindow
                                     try
                                     {
                                         auth.Logout();
-                                        if (selection is { } currentSelection)
-                                            await RefreshAccount(currentSelection, site);
+                                        await IdentityChanged(site);
                                     }
                                     catch (Exception e)
                                     {
@@ -199,23 +198,25 @@ public partial class MainWindow
         if (success)
         {
             queue.Authenticated(site);
-            if (selection is { } s)
-                await RefreshAccount(s, site, focusId);
+            await IdentityChanged(site, focusId);
         }
         if (settingsOrigin && !closing)
             Preferences();
         return success;
     }
 
-    private Task RefreshAccount(Selection s, string site, string? focusId = null) =>
-        Run("正在刷新可用选项…", async ct =>
+    // 待选批次可跨页面保留。先同步失效，只有当前会话需要立即重新查询。
+    private Task IdentityChanged(string site, string? focusId = null)
+    {
+        foreach (var item in pending)
+            item.Catalog.InvalidateIdentity(site);
+        samples.Clear();
+        checkedOptions.Clear();
+        needsLogin = null;
+        if (selection is not { } s)
+            return Task.CompletedTask;
+        return Run("正在刷新可用选项…", async ct =>
         {
-            foreach (var catalog in pending)
-                catalog.InvalidateIdentity(site);
-            // 加载失败时也不能继续展示旧账号的可用规格。
-            samples.Clear();
-            checkedOptions.Clear();
-            needsLogin = null;
             try
             {
                 await s.RefreshIdentity(site, ct, focusId);
@@ -227,6 +228,7 @@ public partial class MainWindow
                 throw;
             }
         });
+    }
 
     /// <summary>
     /// 视图仅展示策略提供的步骤和临时图像，不持有凭据。

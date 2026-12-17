@@ -18,6 +18,12 @@
 
 2026-12-16 选择页新增“设置范围”和“恢复统一设置”。相同能力的文件可以分别调整。S08、S09 的混合样本通过桌面回归，后缀变化的再次确认另由协议回归覆盖。两场会议共四个文件。数据表统一选 JSON，第二场单独改成 CSV。录音选择 FLAC，讲义固定为 PDF。使用 [Desktop.cs](../tests/Desktop.cs) 的 mixed 样本复核。可将环境变量 SHILIU_SCREENS 设为已存在的临时目录，运行桌面回归输出两张 PNG，审阅后再更新基准。
 
+### 有声书与按模式声明的章节
+
+[深色 1280 × 850](screens/book-dark.png) · [浅色 900 × 640](screens/book-compact.png)
+
+桌面回归的 book 样本复用已有媒体选项。仅音频时允许写入章节，切换到仅视频后隐藏开关并清除章节意图，画质档位使用来源提供的名称。见 [S16](acceptance.md)。
+
 ### 批量核对和跨站预览
 
 [普通文件逐项核对 · 浅色 900 × 640](screens/batch-compact.png) · [预览登录确认 · 深色 1280 × 850](screens/preview-login-dark.png)

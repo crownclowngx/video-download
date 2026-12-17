@@ -1,7 +1,16 @@
 namespace VideoDownload.Core;
 
-// 仅保存稳定节点路径。跨页定位或下次换号时，不持有旧加载器。
-internal record RefreshTarget(string Title, string[] Path);
+// 节点路径用于定位。显式文件另存稳定引用，不持有旧节点、能力或加载器。
+internal record FileIntent(string Site, string Key, string Title)
+{
+    public bool Matches(Node node) => node.File is { } file && file.Site == Site && file.Key == Key;
+}
+
+internal record RefreshTarget(string Title, string[] Path, FileIntent? File = null)
+{
+    public bool Matches(Node node) => node.Id == Path[^1]
+        && (File?.Matches(node) ?? (node.File != null || node.HasMore || node.Children.Count > 0));
+}
 internal record LoadIssue(string Message, bool RequiresLogin = false, string? Site = null);
 
 /// <summary>一次目录加载的游标、请求和身份刷新状态。只替换本加载器产生的子树。</summary>
@@ -63,7 +72,7 @@ internal sealed class NodePages(Node owner)
                     }
                 }
             }
-            if (nodes.ContainsKey(id))
+            if (nodes.TryGetValue(id, out var found) && target.Matches(found))
                 remaining.Remove(id);
         }
     }

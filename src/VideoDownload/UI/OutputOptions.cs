@@ -116,10 +116,12 @@ public partial class MainWindow
             var choices = info?.Media;
             if (o.Mode != MediaMode.Audio)
             {
-                var heights = (choices?.Heights ?? []).Where(h => h > 0).Distinct().OrderDescending();
-                if (heights.Any() || o.MaxHeight > 0)
-                    Row("视频清晰度", Pick(heights.Prepend(0), o.MaxHeight,
-                        h => h == 0 ? "最佳可用" : $"最高 {h}p", h => ChangeMedia(o with { MaxHeight = h })));
+                var qualities = choices?.Qualities ?? [];
+                if (qualities.Length > 0 || o.MaxHeight > 0)
+                    Row("视频清晰度", Pick(qualities.Select(q => q.Limit).Prepend(0), o.MaxHeight,
+                        limit => limit == 0 ? "最佳可用"
+                            : qualities.FirstOrDefault(q => q.Limit == limit)?.Label ?? $"上限 {limit}",
+                        limit => ChangeMedia(o with { MaxHeight = limit })));
             }
             var expanded = advanced.Contains(key);
             rows.Add(B("更多媒体选项", () =>
@@ -139,9 +141,9 @@ public partial class MainWindow
                     if (choices?.FrameRates is { Length: > 0 } || o.FrameRate > 0)
                         Row("帧率", Pick((choices?.FrameRates ?? []).Prepend(0), o.FrameRate,
                             v => v == 0 ? "自动" : $"{v:0.###} fps", v => ChangeMedia(o with { FrameRate = v })));
-                    if (capabilities.Chapters)
-                        rows.Add(Check("写入章节", o.EmbedChapters, value => ChangeMedia(o with { EmbedChapters = value })));
                 }
+                if (capabilities.CanEmbedChapters(o.Mode))
+                    rows.Add(Check("写入章节", o.EmbedChapters, value => ChangeMedia(o with { EmbedChapters = value })));
                 if (o.Mode != MediaMode.Video)
                 {
                     if (o.Mode == MediaMode.Audio && capabilities.AudioFiles is { } audio)

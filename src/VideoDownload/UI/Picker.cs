@@ -27,83 +27,62 @@ public partial class MainWindow
     private readonly Dictionary<(string Node, Options Options), Availability> checkedOptions = [];
     private readonly Dictionary<OptionGroup, string> editing = [];
     private string? needsLogin;
-    private readonly Queue<Catalog> pending = [];
+    private readonly Queue<ResolvedInput> pending = [];
     private readonly HashSet<CatalogKey> resolved = [];
     private string remainingInput = "";
-    private record ParseFailure(string Input, string Reason, string? LoginSite = null, string? SourceSite = null);
-    private List<ParseFailure> parseErrors = [];
+    private readonly List<InputFailure> parseErrors = [];
 
     /// <summary>
     /// 每行独立路由和解析，成功结果按输入顺序逐个确认，失败的原文留在地址框。
     /// 登录后最多自动重试一次，避免同一权限错误反复触发登录。
     /// </summary>
-    private async Task Parse(string raw, IEnumerable<Output>? preferences = null, bool afterLogin = false,
-        string? sourceSite = null)
+    private Task Parse(string raw, IEnumerable<Output>? preferences = null, string? sourceSite = null) =>
+        Parse(inputs.Prepare(raw, sourceSite, preferences), false);
+
+    private async Task Parse(InputRequest[] requests, bool afterLogin)
     {
         if (busy != null)
             return;
-        List<string> lines = sourceSite != null ? [raw] : raw.Split(
-                ['\n', '\r'],
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
-            )
-            .SelectMany(line =>
-            {
-                if (sites.All.Values.Any(site => site.Matches(line)))
-                    return new[] { line };
-                var matches = sites.All.Values.SelectMany(site => site.ExtractInputs(line)).ToArray();
-                return matches.Length == 0 ? [line] : matches;
-            })
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        if (lines.Count == 0)
+        if (requests.Length == 0)
         {
             address?.Focus();
             return;
         }
         pending.Clear();
         resolved.Clear();
-        var errors = new List<ParseFailure>();
-        parseErrors = errors;
+        parseErrors.Clear();
         var status = Wrap("");
         await Run(
             "正在解析链接…",
             async ct =>
             {
-                for (var i = 0; i < lines.Count; i++)
+                for (var i = 0; i < requests.Length; i++)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    var line = lines[i];
-                    status.Text = $"正在解析 {i + 1} / {lines.Count} · 已识别 {resolved.Count} 条";
-                    try
+                    status.Text = $"正在解析 {i + 1} / {requests.Length} · 已识别 {resolved.Count} 条";
+                    switch (await inputs.Resolve(requests[i], ct))
                     {
-                        var site = sourceSite == null ? sites.Match(line) : sites.All[sourceSite];
-                        var catalog = await site.Resolve(line, ct);
-                        if (resolved.Add(catalog.Key))
-                            pending.Enqueue(catalog);
-                    }
-                    catch (LoginRequired e)
-                    {
-                        errors.Add(new(line, e.Message, e.Site ?? sourceSite ?? sites.Match(line).Id, sourceSite));
-                    }
-                    catch (Exception e) when (!ct.IsCancellationRequested)
-                    {
-                        errors.Add(new(line, LocalData.Reason(e), SourceSite: sourceSite));
+                        case ResolvedInput ready when resolved.Add(ready.Catalog.Key):
+                            pending.Enqueue(ready);
+                            break;
+                        case InputFailure failure:
+                            parseErrors.Add(failure);
+                            break;
                     }
                 }
                 ct.ThrowIfCancellationRequested();
-                remainingInput = string.Join(Environment.NewLine, errors.Select(f => f.Input));
+                remainingInput = FailedInputs();
                 if (pending.Count > 0)
-                    await StartPicker(pending.Dequeue(), preferences, ct);
+                    await StartPicker(pending.Dequeue(), ct);
             },
             status
         );
         if (closing)
             return;
-        var blocked = errors.Where(f => f.LoginSite != null).ToArray();
-        if (blocked.Length > 0 && errors.Count == blocked.Length && selection == null && !afterLogin)
+        var blocked = parseErrors.Where(f => f.LoginSite != null).ToArray();
+        if (blocked.Length > 0 && parseErrors.Count == blocked.Length && selection == null && !afterLogin)
         {
             if (await Login(blocked[0].LoginSite!))
-                await Parse(raw, preferences, true, sourceSite);
+                await Parse(requests, true);
         }
         else if (blocked.Length > 0)
         {
@@ -117,10 +96,11 @@ public partial class MainWindow
     /// <summary>
     /// 新建本次选择会话。再次下载的显式偏好优先，其次使用该站点上次提交的设置。
     /// </summary>
-    private async Task StartPicker(Catalog catalog, IEnumerable<Output>? options, CancellationToken ct)
+    private async Task StartPicker(ResolvedInput result, CancellationToken ct)
     {
+        var catalog = result.Catalog;
         selection = new(catalog, settings);
-        if (options != null && !selection.Restore(options))
+        if (result.Request.History is { } options && !selection.Restore(options))
             message = "历史中同一资源有多种输出规格，请重新确认。";
         editing.Clear();
         treePosition = optionsPosition = default;
@@ -371,7 +351,7 @@ public partial class MainWindow
                 .Where(n =>
                     n.File != null
                     && s.Enabled(n.File)
-                    && !s.Submitted.Contains(n.Id)
+                    && !s.IsSubmitted(n)
                 )
                 .ToList();
             var count = all.Count(n => s.Picked(n, flags));
@@ -467,7 +447,7 @@ public partial class MainWindow
             );
             if (node.Label is { Length: > 0 } label)
                 lead.Children.Add(Pad(T(label, 12, "SecondaryText"), 4));
-            var note = s.Submitted.Contains(node.Id)
+            var note = s.IsSubmitted(node)
                 ? "已加入队列"
                 : file?.Type
                     ?? content.Note
@@ -581,7 +561,7 @@ public partial class MainWindow
                 0,
                 B(
                     "下一条",
-                    () => _ = Run("正在读取…", ct => StartPicker(pending.Dequeue(), null, ct))
+                    () => _ = Run("正在读取…", ct => StartPicker(pending.Dequeue(), ct))
                 )
             );
         var totals = string.Join("、", units);
@@ -671,7 +651,7 @@ public partial class MainWindow
         foreach (var failure in parseErrors)
         {
             panel.Children.Add(Col("*,Auto",
-                Wrap(failure.Input + "\n" + failure.Reason),
+                Wrap(failure.Request.Source.Input + "\n" + failure.Reason),
                 B(failure.LoginSite == null ? "重试" : "登录后重试", () =>
                 {
                     dismiss?.Invoke();
@@ -681,31 +661,37 @@ public partial class MainWindow
         return Dialog("链接解析", panel);
     }
 
+    private string FailedInputs() => string.Join(Environment.NewLine, parseErrors.Select(f => f.Request.Source.Input));
+
     /// <summary>
     /// 仅重新解析所选的失败地址。成功后进入待选择列表或直接打开结果，
     /// 并更新返回地址框时保留的失败清单。
     /// </summary>
-    private async Task RetryInput(ParseFailure failure)
+    private async Task RetryInput(InputFailure failure)
     {
         if (failure.LoginSite is { } login && !await Login(login))
             return;
         await Run("正在重新解析链接…", async ct =>
         {
-            var site = failure.SourceSite == null ? sites.Match(failure.Input) : sites.All[failure.SourceSite];
-            var result = await site.Resolve(failure.Input, ct);
-            ct.ThrowIfCancellationRequested();
-            if (resolved.Add(result.Key))
+            var result = await inputs.Resolve(failure.Request, ct);
+            if (result is InputFailure latest)
             {
-                if (selection == null)
-                    await StartPicker(result, null, ct);
-                else
-                    pending.Enqueue(result);
+                parseErrors[parseErrors.IndexOf(failure)] = latest;
+                message = latest.Reason;
+                return;
             }
+            var ready = (ResolvedInput)result;
             parseErrors.Remove(failure);
             var before = remainingInput;
-            remainingInput = string.Join(Environment.NewLine, parseErrors.Select(f => f.Input));
+            remainingInput = FailedInputs();
             if (input == before)
                 input = remainingInput;
+            if (!resolved.Add(ready.Catalog.Key))
+                return;
+            if (selection == null)
+                await StartPicker(ready, ct);
+            else
+                pending.Enqueue(ready);
         });
     }
 }

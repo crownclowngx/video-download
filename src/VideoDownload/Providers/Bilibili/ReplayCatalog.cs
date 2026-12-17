@@ -5,7 +5,7 @@ public sealed partial class BiliCatalog
     internal static readonly OutputProfile ReplayProfile = VideoProfile with
     {
         Id = "replay",
-        Media = VideoProfile.Media! with { Chapters = false },
+        Media = VideoProfile.Media! with { ChapterModes = null },
     };
     private const string ReplayCenter = "https://link.bilibili.com/p/center/index#/user-center/my-record";
     private const string LiveApi = "https://api.live.bilibili.com";

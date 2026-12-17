@@ -12,7 +12,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     public HashSet<string> Expanded { get; } = [catalog.Root.Id];
     public HashSet<string> Folders { get; } =
         catalog.Folders.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
-    public HashSet<string> Submitted { get; } = [];
+    private readonly HashSet<(string Node, string Site, string Key)> submitted = [];
     public bool Numbered { get; set; } = true;
     private readonly Dictionary<TypeKey, bool> enabled = [];
     private readonly Dictionary<OptionGroup, Options> grouped = [];
@@ -61,9 +61,20 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     public void SetBatch(Resource file, Options value) => grouped[OptionGroup.For(file)] = value.ForBatch();
 
     // null 是显式恢复统一设置，避免下一次预览再次套用历史值。
-    public void Override(Node node, Options? value) => overrides[(node.Id, node.File!.Site, node.File.Key)] = value;
+    public void Override(Node node, Options? value) => overrides[Position(node)] = value;
 
-    private Options? Individual(Node node) => overrides.TryGetValue((node.Id, node.File!.Site, node.File.Key), out var value)
+    private static (string Node, string Site, string Key) Position(Node node) =>
+        (node.Id, node.File!.Site, node.File.Key);
+
+    public bool IsSubmitted(Node node) => node.File != null && submitted.Contains(Position(node));
+
+    public void MarkSubmitted(Node node)
+    {
+        submitted.Add(Position(node));
+        exceptions.Remove(node.Id);
+    }
+
+    private Options? Individual(Node node) => overrides.TryGetValue(Position(node), out var value)
         ? value : history.GetValueOrDefault((node.File!.Site, node.File.Key));
 
     public bool HasOverride(Node node) => Individual(node) != null;
@@ -110,7 +121,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     {
         foreach (var file in submitted.Select(o => o.File).Where(f => f.Profile != null)
             .DistinctBy(OptionGroup.For))
-            preferences.ProfilePreferences[OptionGroup.For(file).PreferenceKey] = Batch(file);
+            preferences.ProfilePreferences[OptionGroup.For(file).PreferenceKey] = file.Profile!.Effective(Batch(file));
     }
 
     internal void ConfirmExtension(Resource file, Options options, string extension) =>
@@ -121,7 +132,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         id => id,
         _ => true
     );
-    private readonly Dictionary<string, bool> exceptions = [];
+    // 缺少记录表示继承，null 表示明确取消，选中时绑定该位置的原文件。
+    private readonly Dictionary<string, FileIntent?> exceptions = [];
     public IEnumerable<Node> Nodes => Catalog.Root.CurrentTree();
 
     /// <summary>
@@ -144,18 +156,41 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     public void Toggle(Node node, bool value, bool self = false)
     {
         ScopeIds = null;
+        ForgetMissing(node, self);
         if (self)
         {
-            exceptions[node.Id] = value;
+            exceptions[node.Id] = value && node.File is { } file ? new(file.Site, file.Key, node.Title) : null;
             return;
         }
         foreach (var item in node.Walk())
         {
-            missing.Remove(item.Id);
             exceptions.Remove(item.Id);
             branches.Remove(item.Id);
         }
         branches[node.Id] = value;
+    }
+
+    // 消失的节点不在 Walk 中。重选父分支时也要撤销其旧目标，避免下次换号时重新勾选。
+    private void ForgetMissing(Node node, bool self)
+    {
+        if (missing.Count == 0)
+            return;
+        var subtree = self ? null : node.Walk().Select(n => n.Id).ToHashSet();
+        foreach (var (owner, targets) in missing.ToArray())
+        {
+            foreach (var (id, target) in targets.ToArray())
+            {
+                if (self ? id != node.Id || target.File == null
+                    : !subtree!.Contains(owner) && !target.Path.Contains(node.Id))
+                    continue;
+                targets.Remove(id);
+                exceptions.Remove(id);
+                if (!self)
+                    branches.Remove(id);
+            }
+            if (targets.Count == 0)
+                missing.Remove(owner);
+        }
     }
 
     /// <summary>
@@ -180,9 +215,11 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     /// </summary>
     public bool Picked(Node n, Dictionary<string, bool> flags) =>
         n.File is { } file
-        && !Submitted.Contains(n.Id)
+        && !IsSubmitted(n)
         && Enabled(file)
-        && exceptions.GetValueOrDefault(n.Id, flags[n.Id]);
+        && (exceptions.TryGetValue(n.Id, out var intent) ? intent?.Matches(n) == true : flags[n.Id]);
+
+    private bool ExplicitBranch(Node node) => branches.GetValueOrDefault(node.Id);
 
     /// <summary>
     /// 只有明确标记为可选类型的加载器才能按类型跳过，普通目录始终需要展开核对。
@@ -196,10 +233,10 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     {
         if (!CanExpand(node))
             return false;
-        if (flags[node.Id] && (!node.LoadOnlyOnDemand || branches.GetValueOrDefault(node.Id)))
+        if (flags[node.Id] && (!node.LoadOnlyOnDemand || ExplicitBranch(node)))
             return true;
         return node.RefreshPending && (missing.ContainsKey(node.Id)
-            || node.LoadedNodes.Any(child => Picked(child, flags)));
+            || node.LoadedNodes.Any(child => ExplicitBranch(child) || Picked(child, flags)));
     }
 
     internal IEnumerable<Node> PendingResolution()
@@ -260,8 +297,9 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         void Collect(Node child)
         {
             path.Add(child.Id);
-            if (branches.GetValueOrDefault(child.Id)
-                || (exceptions.GetValueOrDefault(child.Id) && !Submitted.Contains(child.Id)))
+            if (exceptions.GetValueOrDefault(child.Id) is { } intent)
+                targets[child.Id] = new(intent.Title, path.ToArray(), intent);
+            else if (ExplicitBranch(child))
                 targets[child.Id] = new(child.Title, path.ToArray());
             if (child.Id == focusId && !targets.ContainsKey(child.Id))
                 focus = new(child.Title, path.ToArray());
@@ -275,11 +313,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         if (node.RefreshPending)
             return;
 
-        foreach (var child in node.LoadedNodes)
-            targets.Remove(child.Id);
-        if (targets.Count == 0)
-            missing.Remove(node.Id);
-        else
+        if (targets.Count > 0)
             missing[node.Id] = targets;
         ReconcileMissing();
     }
@@ -288,11 +322,12 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     {
         if (missing.Count == 0)
             return;
-        var found = Nodes.Select(n => n.Id).ToHashSet();
+        var found = Nodes.ToDictionary(n => n.Id);
         foreach (var (owner, targets) in missing.ToArray())
         {
-            foreach (var id in targets.Keys.Where(found.Contains).ToArray())
-                targets.Remove(id);
+            foreach (var (id, target) in targets.ToArray())
+                if (found.TryGetValue(id, out var node) && target.Matches(node))
+                    targets.Remove(id);
             if (targets.Count == 0)
                 missing.Remove(owner);
         }

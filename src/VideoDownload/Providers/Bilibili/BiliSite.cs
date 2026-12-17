@@ -35,6 +35,10 @@ public sealed partial class BiliSite(
 
     public IEnumerable<string> ExtractInputs(string text) => BiliUrlParser.Extract(text);
 
+    private static MediaQualityChoice[] Qualities(IEnumerable<int> heights) =>
+        heights.Where(h => h > 0).Distinct().OrderDescending()
+            .Select(h => new MediaQualityChoice(h, $"最高 {h}p")).ToArray();
+
     public Task<Catalog> Resolve(string input, CancellationToken token) =>
         catalog.Resolve(input, token);
 
@@ -177,7 +181,7 @@ public sealed partial class BiliSite(
                 estimated,
                 TemporaryBytes: size ?? 0,
                 Media: new(
-                    media.Video.Concat(media.Segments).Select(v => v.Height).Distinct().ToArray(),
+                    Qualities(media.Video.Concat(media.Segments).Select(v => v.Height)),
                     media.Video.Select(t => t.Codec).Distinct().ToArray(),
                     media.AvailableAudio(options).Select(t => t.Codec).Distinct().ToArray(),
                     media.Video.Select(t => t.Range).Distinct().ToArray(),

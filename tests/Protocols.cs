@@ -135,6 +135,54 @@ try
     var tapes = new Provider("tapes") { Result = new(Access.Required, "验证录音账号") };
     var sites = new Sites([docs, tapes], []);
     Task<Preflight> Inspect(Selection session) => Preflight.Check(session, dir, sites, workspace, default);
+    var plain = await Preflight.Check(Session(Item("plain", pdf)), dir, new Sites([docs], []), workspace, default);
+    Check(plain.Ready.Single().Output.Options == new Options() && plain.LoginSites.Count == 0,
+        "仅注册无账号的文档站点即可预检固定 PDF");
+
+    foreach (var order in new[] { new[] { docs, tapes }, new[] { tapes, docs } })
+    {
+        var resolver = new InputResolver(new Sites(order, []));
+        var entries = resolver.Prepare("分享 docs tapes\n分享 tapes");
+        Check(entries.Length == 2 && entries.Select(r => r.Source.Site).ToHashSet().SetEquals(["docs", "tapes"])
+            && entries.All(r => r.Source.Input == "12345"), "分享提取按站点和局部编号去重");
+        var tapeRequest = resolver.Prepare("分享 tapes").Single();
+        Check(await resolver.Resolve(tapeRequest, default) is ResolvedInput { Catalog.Site: "tapes" },
+            "同一裸编号由提取方解析，不受注册顺序影响");
+    }
+    var router = new InputResolver(sites);
+    var retry = router.Prepare("12345", "tapes", tracks).Single();
+    foreach (var error in new Exception[] { new IOException("断网"), new LoginRequired("机构授权", "docs"),
+        new LoginRequired("站点授权") })
+    {
+        tapes.ResolveError = error;
+        var failure = (InputFailure)await router.Resolve(retry, default);
+        Check(failure.LoginSite == (error is LoginRequired login ? login.Site ?? "tapes" : null)
+            && failure.Reason == error.Message, "重试更新本次错误及授权目标");
+        retry = failure.Request;
+    }
+    tapes.ResolveError = null;
+    var resolvedAgain = (ResolvedInput)await router.Resolve(retry, default);
+    Check(resolvedAgain.Catalog.Site == "tapes" && resolvedAgain.Request.History!.Single(o => o.File.Key == audio.Key)
+        .Options == exact, "多轮失败后仍由原入口站点恢复历史单文件音轨");
+
+    var bookProfile = new MediaProfile([MediaMode.Audio, MediaMode.Video], ChapterModes: [MediaMode.Audio]);
+    var book = audio with { Profile = new("book", Media: bookProfile) };
+    var bookSettings = new Settings();
+    var books = Session(Item("book", book), bookSettings);
+    books.SetBatch(book, new(Media: new(MediaMode.Audio, MaxHeight: 720, Container: "MKV",
+        AudioTrack: "private", EmbedChapters: true)));
+    var savedBook = books.Plan(dir).Single().Output;
+    books.Remember([savedBook]);
+    Check(savedBook.Options.Media == new MediaOptions(MediaMode.Audio, EmbedChapters: true)
+        && bookSettings.ProfilePreferences.Values.Single() == savedBook.Options
+        && !bookProfile.ChangeMode(savedBook.Options.Media!, MediaMode.Video).EmbedChapters,
+        "有声书按模式声明章节，偏好排除文件音轨和无关视频参数");
+    var bookSite = new Sites([new Provider("tapes")], []);
+    workspace.Data.Jobs.Add(new Job { Title = "有声书", Source = "book", Directory = dir, Files = [new(savedBook)] });
+    Check((await Preflight.Check(books, dir, bookSite, workspace, default)).Ready.Count == 0
+        && (await Preflight.Check(Session(Item("book", book)), dir, bookSite, workspace, default)).Ready.Count == 1,
+        "支持章节的音频将章节选项计入任务判重");
+    workspace.Data.Jobs.Clear();
     var lazyRequests = 0;
     var lazy = new Node("lazy", "后续选项")
     {
@@ -286,6 +334,78 @@ try
     await privateSelection.RefreshIdentity("docs", default);
     Check(privateSelection.Plan(dir).Single().Output.File.Key == "v2",
         "普通目录可单独声明身份依赖，无需可选附件类型");
+    privateSelection.MarkSubmitted(privateFolder.Children.Single());
+    await privateSelection.RefreshIdentity("docs", default);
+    Check(privateSelection.Plan(dir).Single().Output.File.Key == "v3", "同位置的新资源不继承旧文件的已提交状态");
+
+    // 父目录未选，子目录被明确选中但还没有加载出任何文件。
+    var chapterState = "present";
+    var chapterLoads = 0;
+    Node Chapter() => new("chapter", "未展开的课程")
+    {
+        LoadOnlyOnDemand = true,
+        LoadPage = _ => { chapterLoads++; return Task.FromResult(new ChildPage([Item("notes", pdf)])); },
+    };
+    var lessons = new Node("courses", "课程")
+    {
+        RefreshOnIdentityChange = true, LoaderSite = "docs",
+        LoadPage = _ => chapterState == "failed" ? throw new IOException("目录刷新失败")
+            : Task.FromResult(new ChildPage(chapterState == "absent" ? [] : [Chapter()])),
+    };
+    var enrolled = Session(new Node("library", "资料库") { Children = { lessons, open } });
+    enrolled.Select();
+    await enrolled.Expand(lessons, default);
+    enrolled.Toggle(lessons.Children.Single(), true);
+    enrolled.Toggle(open, true, self: true);
+    chapterState = "failed";
+    try { await enrolled.RefreshIdentity("docs", default); } catch (IOException) { }
+    var courseReport = await Inspect(enrolled);
+    Check(courseReport.Problems.Count == 1 && courseReport.Ready.Single().Node == open && chapterLoads == 0,
+        "未展开的显式分支换号失败时必须提示，公开文件独立可交");
+    chapterState = "absent";
+    await enrolled.ResolveSelected(default);
+    Check(enrolled.MissingSelections.Single() == "未展开的课程" && (await Inspect(enrolled)).Problems.Count == 1,
+        "换号后显式目录消失时保留缺失提示");
+    chapterState = "present";
+    await enrolled.RefreshIdentity("docs", default);
+    await enrolled.ResolveSelected(default);
+    Check(chapterLoads == 1 && !enrolled.MissingSelections.Any() && (await Inspect(enrolled)).Ready.Count == 2,
+        "找回未展开的显式分支并补全，未选父目录不影响恢复");
+    chapterState = "absent";
+    await enrolled.RefreshIdentity("docs", default);
+    enrolled.Toggle(lessons, false);
+    chapterState = "present";
+    await enrolled.RefreshIdentity("docs", default);
+    await enrolled.Expand(lessons, default);
+    Check(!enrolled.MissingSelections.Any() && !enrolled.HasPendingResolution() && enrolled.Plan(dir).Single().Node == open,
+        "取消父分支后不恢复曾经缺失的子分支");
+
+    Resource? currentFile = pdf;
+    var reports = new Node("reports", "报告")
+    {
+        LoaderSite = "docs", RefreshOnIdentityChange = true,
+        LoadPage = _ => Task.FromResult(new ChildPage([new Node("latest", "原报告") { File = currentFile }])),
+    };
+    var single = Session(reports);
+    single.Select();
+    await single.Expand(reports, default);
+    single.Toggle(reports.Children.Single(), true, self: true);
+    foreach (var replacement in new Resource?[] { pdf with { Key = "replacement" }, pdf with { Site = "tapes" }, null })
+    {
+        currentFile = replacement;
+        await single.RefreshIdentity("docs", default);
+        var changed = await Inspect(single);
+        Check(single.MissingSelections.Single() == "原报告" && changed.Problems.Count == 1
+            && changed.Ready.Count == 0 && !single.Plan(dir).Any(), "同位置换键、换站或改为占位均不能替代显式文件");
+    }
+    currentFile = pdf;
+    await single.RefreshIdentity("docs", default);
+    Check(!single.MissingSelections.Any() && single.Plan(dir).Single().Output.File == pdf, "原资源再次出现后恢复单选");
+    currentFile = pdf with { Key = "replacement" };
+    await single.RefreshIdentity("docs", default);
+    single.Toggle(reports.Children.Single(), true, self: true);
+    Check(!single.MissingSelections.Any() && single.Plan(dir).Single().Output.File == currentFile,
+        "用户可明确接受替代文件");
 
     var nestedVersion = 0;
     var unrelated = 0;
@@ -347,7 +467,7 @@ try
     var independent = new Node("public-docs", "独立目录")
     {
         LoaderSite = "docs", RefreshOnIdentityChange = true,
-        LoadPage = _ => Task.FromResult(new ChildPage([Item("slides", pdf with { Key = expired ? "new" : "old" })])),
+        LoadPage = _ => Task.FromResult(new ChildPage([Item("slides", pdf, expired ? "新版讲义" : "旧版讲义")])),
     };
     publicRoot.Children.AddRange([failedRefresh, independent]);
     var split = Session(publicRoot);
@@ -359,7 +479,7 @@ try
     try { await split.RefreshIdentity("docs", default); }
     catch (IOException) { }
     var partial = await Inspect(split);
-    Check(partial.Ready.Single().Node.Id == "slides" && partial.Ready.Single().Output.File.Key == "new"
+    Check(partial.Ready.Single().Node.Id == "slides" && partial.Ready.Single().Node.Title == "新版讲义"
         && partial.Problems.Count == 1,
         "单选旧附件刷新失败时只允许确认提交其余公开文件");
 
@@ -374,9 +494,9 @@ try
     var independentResult = await Inspect(split);
     Check(independentResult.Ready.Select(e => e.Node.Id).SequenceEqual(["slides", "public-page"])
         && independentResult.Problems.Count == 1, "前序刷新失败仍补齐后续公开目录所有分页");
-    split.Submitted.Add("public-page");
+    split.MarkSubmitted(publicPages.Children.Single());
     expired = false;
-    split.Submitted.Add("slides");
+    split.MarkSubmitted(independent.Children.Single());
     await split.ResolveSelected(default);
     Check((await Inspect(split)).Ready.Single().Node.Id == "stale", "刷新重试不重复提交独立目录");
 
@@ -414,7 +534,7 @@ try
     var pre = await Inspect(s);
     Check(pre.Ready.Count == 3 && pre.LoginSites.SetEquals(["tapes"]), "跨站部分提交只阻塞录音");
     foreach (var entry in pre.Ready)
-        s.Submitted.Add(entry.Node.Id);
+        s.MarkSubmitted(entry.Node);
     tapes.Result = new();
     Check((await Inspect(s)).Ready.Single().Node == c, "重新授权后仅剩受阻文件");
     var doc = Session(Item("one", pdf));
@@ -490,8 +610,12 @@ sealed class Provider(string id) : ISite
     public string Name => id;
     public string? LoginTarget { get; set; }
     public Availability Result { get; set; } = new();
-    public bool Matches(string input) => false;
-    public Task<Catalog> Resolve(string input, CancellationToken ct) => throw new NotSupportedException();
+    public Exception? ResolveError { get; set; }
+    public bool Matches(string input) => input == "12345";
+    public IEnumerable<string> ExtractInputs(string text) => text.Contains(Id) ? ["12345"] : [];
+    public Task<Catalog> Resolve(string input, CancellationToken ct) =>
+        ResolveError != null ? throw ResolveError :
+        Task.FromResult(new Catalog(Id, Id, input, null, new("root", Id), null, [], [], []));
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct) =>
         LoginTarget == null ? Task.FromResult(Result) : throw new LoginRequired("授权", LoginTarget);
     public Task Download(Output output, string work, bool restart, IProgress<Transfer> progress, CancellationToken ct)

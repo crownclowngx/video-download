@@ -12,7 +12,7 @@
 
 ### 沿一次下载阅读代码
 
-1. [公共契约](../src/VideoDownload/Core/Contracts.cs)中的 `Sites` 汇集所有 `ISite` 和可选的 `IAuthProvider`。站点内部将入口位置、默认勾选、快捷范围和目录规则放进 `Catalog`。
+1. [公共契约](../src/VideoDownload/Core/Contracts.cs)中的 `Sites` 汇集所有 `ISite` 和可选的 `IAuthProvider`。[InputResolver](../src/VideoDownload/Core/InputResolver.cs) 由启动入口注入，保留提取方和历史规格。首次解析和单条重试共用同一请求，最新结果决定是否登录和登录到哪里。站点将入口位置、默认勾选、快捷范围和目录规则放进 `Catalog`。
 2. [选择器](../src/VideoDownload/UI/Picker.cs)对 URL 和资源库使用同一入口。[Selection](../src/VideoDownload/Core/Selection.cs) 按树上的继承与例外计算勾选，按文件生成保存预览。附件和正文可分别重试。
 3. [提交](../src/VideoDownload/UI/Submission.cs)先补全所选分支，再交给 [Preflight](../src/VideoDownload/Core/Preflight.cs) 核对可用性、重名、重复任务与可用空间。[账号交互](../src/VideoDownload/UI/Accounts.cs)保留选择会话，登录完成后更新可用选项。
 4. [DownloadQueue](../src/VideoDownload/Core/DownloadQueue.cs) 负责调度、取消和最终发布。[Workspace](../src/VideoDownload/Core/Workspace.cs) 保存稳定引用、输出意图及任务状态。重启后中断项等待手动继续。
@@ -34,7 +34,7 @@
 | 下载策略 | 站点如何按用户选择取得并生成目标文件？ |
 | 登录适配 | 站点支持哪些登录方式，如何处理登录会话、验证身份和退出？ |
 
-站点需求推动公共契约变化时，先说明公共流程需要据此做什么决定，并用非本站样例验证。只改变取流、协议解析或断点格式的需求留在适配器。共享媒体工具接收策略的校验要求，新增站点的输出格式无需修改队列或选择器。
+新增或修改公共契约前，先说明选择、提交或恢复流程需要据此做什么决定，至少用一个脱离当前站点实现的样例验证。只改变取流、协议解析或断点格式的需求留在适配器。共享媒体工具接收策略的校验要求，新增站点的输出格式无需修改队列或选择器。
 
 扩展契约时还需说明选项对哪些资源有效、能否用于批量设置、是否进入偏好和任务判重。文件级标识默认只随这份文件使用。登录依赖、分页状态、加载失败也应能在混合来源目录中独立处理。用 [Protocols.cs](../tests/Protocols.cs) 的非站点样本固定这些行为。
 
@@ -58,9 +58,15 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 文件格式使用 `Options.Format`。媒体能力集中在 [MediaProfile](../src/VideoDownload/Core/MediaProfile.cs)，分别由 `OutputProfile.Media` 声明静态能力、`Availability.Media` 返回当前候选、`Options.Media` 保存有效选择。站点在预检时确认可校验的目标格式并估算暂存空间，执行时用 `MediaExpectation` 声明容器与编码。共享工具核对后缀、实际容器、轨道和编码。预检只汇总可提交文件的成品和额外暂存字节，直接保存的文件无需预留双份。
 
+换号恢复先区分分支和文件。父目录未选时，明确勾选的未展开目录仍是恢复目标。整枝跟随新目录，单文件按 `Node.Id`、`Site`、`Key` 核对，替换和缺失均需用户确认。单文件覆盖及提交记录采用相同的标识范围。历史没有节点路径，仍按稳定资源引用匹配。
+
+媒体配置通过 `MediaProfile.ChapterModes` 声明允许内嵌章节的模式。选择器和有效规格使用同一判断。画质候选通过 `MediaQualityChoice` 提供数值上限与文案。只保存有效规格，详见[选项适用范围](protocol-evolution.md#22-分开可选能力用户选择确认成品)。
+
 ### 登录与权限
 
 遵循[通用登录能力与站点策略](authentication.md)。按当前操作、文件和规格判断访问条件。建议登录可跳过，只有必须登录的部分进入待登录流程。公共协调器按注册信息调用站点策略，视图按交互类型展示，成功后复查权限并恢复触发位置。
+
+登录、重新登录和退出统一进入 [IdentityChanged](../src/VideoDownload/UI/Accounts.cs)。先失效该身份相关的待选目录并清理样本，当前选择页已关闭也要执行。仅当前会话立即复查选中分支和临时预览目标。队列的待登录项由实际授权站点解除。
 
 ## 模块边界与后续讨论
 

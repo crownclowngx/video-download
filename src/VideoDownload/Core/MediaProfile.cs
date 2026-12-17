@@ -8,7 +8,7 @@ public enum MediaMode
 }
 
 /// <summary>
-/// 提交时冻结的输出意图。MaxHeight 为零表示最佳可用，非零是来源声明的清晰度上限，像素校验由来源指定。
+/// 提交时冻结的输出意图。MaxHeight 为零表示最佳可用，正值是来源声明的画质上限，像素校验由来源指定。
 /// 编码、音频和动态范围的空值表示自动匹配，具体可用组合由处理方复查。
 /// </summary>
 public record MediaOptions(
@@ -30,7 +30,7 @@ public record MediaOptions(
 
 /// <summary>当前身份下的动态候选，既不参与任务判重，也不写入工作区。</summary>
 public record MediaAvailability(
-    int[]? Heights = null,
+    MediaQualityChoice[]? Qualities = null,
     string[]? Codecs = null,
     string[]? Audio = null,
     string[]? Ranges = null,
@@ -38,6 +38,9 @@ public record MediaAvailability(
     long[]? AudioBitrates = null,
     MediaTrackChoice[]? AudioTracks = null
 );
+
+/// <summary>Limit 是同一配置组内稳定的正数上限，Label 由来源提供，不参与偏好与判重。</summary>
+public record MediaQualityChoice(int Limit, string Label);
 
 /// <summary>可显式选择的音轨。Id 用于再次定位，Label 只用于描述语言、编码或码率。</summary>
 public record MediaTrackChoice(string Id, string Label);
@@ -47,9 +50,11 @@ public record MediaProfile(
     MediaMode[] Modes,
     OutputChoice[]? Containers = null,
     OutputChoice[]? AudioFiles = null,
-    bool Chapters = false
+    MediaMode[]? ChapterModes = null
 )
 {
+    public bool CanEmbedChapters(MediaMode mode) => Modes.Contains(mode) && ChapterModes?.Contains(mode) == true;
+
     public MediaOptions Defaults => Effective(new(Mode: Modes.First(),
         Audio: Modes[0] == MediaMode.Audio ? AudioFiles?.FirstOrDefault()?.Id ?? "" : ""));
 
@@ -67,15 +72,16 @@ public record MediaProfile(
 
     public MediaOptions Effective(MediaOptions value)
     {
+        var chapters = CanEmbedChapters(value.Mode) && value.EmbedChapters;
         if (value.Mode == MediaMode.Audio)
             return new(Mode: value.Mode, Audio: value.Audio, AudioBitrate: value.AudioBitrate,
-                AudioTrack: value.AudioTrack);
+                AudioTrack: value.AudioTrack, EmbedChapters: chapters);
 
         var video = value with
         {
             Container = Containers is not { Length: > 0 } ? ""
                 : value.Container == "" ? Containers[0].Id : value.Container,
-            EmbedChapters = Chapters && value.EmbedChapters,
+            EmbedChapters = chapters,
         };
         return value.Mode == MediaMode.Video
             ? video with { Audio = "", AudioBitrate = 0, AudioTrack = "" }

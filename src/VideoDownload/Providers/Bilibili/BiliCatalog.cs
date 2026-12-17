@@ -70,7 +70,7 @@ public sealed partial class BiliCatalog(BiliApi api)
                 new("", "自动", "m4a"), new("AAC", "AAC", "m4a"),
                 new("FLAC", "FLAC", "flac"), new("E-AC-3", "E-AC-3", "eac3"),
             ],
-            Chapters: true));
+            ChapterModes: [MediaMode.VideoAndAudio, MediaMode.Video]));
     private static readonly OutputProfile SubtitleProfile = new("subtitle",
         Formats: [new("srt", "SRT", "srt"), new("ass", "ASS", "ass"), new("json", "原始 JSON", "json")]);
     private static readonly OutputProfile DanmakuProfile = new("danmaku",

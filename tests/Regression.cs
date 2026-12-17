@@ -478,6 +478,12 @@ if (MediaTools.HasPair(toolDir))
     await session.Validate(Work("lossless.m4a"), Work("verified.m4a"), new(Mode: MediaMode.Audio), 3,
         new(new("m4a", "mp4"), AudioCodec: "alac"), ct);
     Console.WriteLine("PASS 同一 M4A 容器按声明校验 AAC 与 ALAC");
+    var book = new MediaProfile([MediaMode.Audio], ChapterModes: [MediaMode.Audio]);
+    var narration = book.Effective(new(MediaMode.Audio, EmbedChapters: true));
+    await session.Mux([Work("sound.m4a")], false, Work("book.m4a"), narration, 3, ct,
+        new(new("m4a", "mp4"), AudioCodec: "aac", Chapters: 2),
+        [new(0, 1000, "引言"), new(1000, 3000, "正文")]);
+    Check(narration.EmbedChapters && File.Exists(Work("book.m4a")), "有声书纯音频写入两章并通过 FFprobe 校验");
     // 独立录音来源选择 WAV，无需把 WAV 加到共享工具或 B 站的格式列表中。
     await Encode([.. audioInput, "-t", "3", "-c:a", "pcm_s16le", Work("recording.wav")]);
     var wave = new MediaExpectation(new("wav", "wav"), AudioCodec: "pcm_s16le");
