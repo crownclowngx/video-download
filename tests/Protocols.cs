@@ -273,6 +273,50 @@ try
     renamedMemo.Restore([new(pdf.Reference, "archive/old.PDF", new())]);
     Check((await Inspect(renamedMemo)).Ready.Count == 1, "改名、移动和后缀大小写不改变固定格式");
 
+    // 同一文件的两版导出定义可以复用标识。相同后缀也不能证明成品含义相同。
+    Node Export(string group, string suffix, string label = "标准") => Item("report", data with
+    {
+        Profile = new(group, Formats: [new("standard", label, suffix)]),
+    });
+    var originalExport = Session(Export("v1", "csv")).Plan(dir).Single().Output;
+    var exportHistory = System.Text.Json.JsonSerializer.Deserialize<Output>(
+        System.Text.Json.JsonSerializer.Serialize(originalExport))!;
+    Check(exportHistory.OptionScope != null && exportHistory == originalExport,
+        "文档格式作用域随任务往返，保留局部格式标识");
+    var renamedExport = Session(Export("v1", "CSV", "改名"));
+    renamedExport.Restore([exportHistory]);
+    Check((await Inspect(renamedExport)).Ready.Count == 1, "同组格式仅改文案和后缀大小写可恢复");
+    foreach (var (group, suffix, oldScope) in new[] {
+        ("v2", "pdf", true), ("v2", "csv", true), ("v1", "csv", false), ("v1", "pdf", true) })
+    {
+        var revised = Session(Export(group, suffix));
+        revised.Restore([exportHistory with { OptionScope = oldScope ? exportHistory.OptionScope : null }]);
+        var changes = await Inspect(revised);
+        Check(changes.Ready.Count == 0 && changes.Changes.Single() is { PreviousExtension: ".csv" } change
+            && change.CurrentExtension == "." + suffix && (await Inspect(revised)).Changes.Count == 1,
+            $"格式需确认 {group} / {suffix} / 有作用域={oldScope}");
+        revised.Override(revised.Catalog.Root, changes.Changes.Single().Proposed);
+        Check((await Inspect(revised)).Ready.Count == 1, "接受新组后再核对，不重复提示");
+    }
+    var definition = "v1";
+    var exports = new Node("exports", "个人导出")
+    {
+        IdentitySites = ["campus"],
+        LoadPage = _ => Task.FromResult(new ChildPage([Export(definition, "csv")])),
+    };
+    var individual = Session(exports);
+    await individual.ResolveSelected(default);
+    individual.Override(exports.Children.Single(), originalExport.Options);
+    definition = "v2";
+    await individual.RefreshIdentity("campus", default);
+    Check((await Inspect(individual)).Changes.Count == 1, "换号时单文件覆盖也须核对配置组");
+    workspace.Data.Jobs.Add(new Job { Title = "导出", Source = "exports", Directory = dir, Files = [new(exportHistory)] });
+    Check((await Inspect(Session(Export("v2", "csv")))) is { Ready.Count: 1, Renamed.Count: 1 }
+        && (await Inspect(Session(Export("v1", "csv")))).Ready.Count == 0, "同名同格式跨组走路径冲突，同组判重");
+    workspace.Data.Jobs.Clear();
+    Check(Session(a, new Settings { DefaultOptions = new(Format: "json") }).For(a).Format == "csv",
+        "全局偏好不复制局部文档格式");
+
     var lazyRequests = 0;
     var lazy = new Node("lazy", "后续选项")
     {
@@ -347,6 +391,12 @@ try
     Check((await Inspect(stream)) is { Ready.Count: 1, Renamed.Count: 1 },
         "同路径不同音频容器进入冲突处理，不合并为重复任务");
     workspace.Data.Jobs.Clear();
+    var newRadio = Session(Item("radio", radio with { Profile = radio.Profile! with { Id = "radio2" } }));
+    newRadio.Restore([matroska]);
+    var radioChange = (await Inspect(newRadio)).Changes.Single();
+    Check(matroska.OptionScope != null && radioChange.Proposed.Media is { Container: "m4a", Audio: "AAC" }
+        && Session(radioNode, new Settings { DefaultOptions = matroska.Options }).For(radioNode) == mpeg.Options,
+        "容器跨组或来自全局时提议当前默认容器，保留通用编码");
     var fixedNode = Item("fixed", fixedVideo);
     var withPreference = Session(fixedNode, new Settings
         { DefaultOptions = new(Media: new(Container: "MKV", EmbedChapters: true)) });

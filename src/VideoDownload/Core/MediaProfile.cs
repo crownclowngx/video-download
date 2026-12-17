@@ -27,8 +27,8 @@ public record MediaOptions(
 {
     // 音轨标识只在当前资源内稳定，不能随整个配置组传播。
     internal MediaOptions ForBatch() => this with { AudioTrack = "" };
-    internal bool RequiresGroup => QualityLimit > 0;
-    internal MediaOptions WithoutGroup() => this with { QualityLimit = 0 };
+    internal bool RequiresGroup => QualityLimit > 0 || Container != "";
+    internal MediaOptions WithoutGroup() => this with { QualityLimit = 0, Container = "" };
 }
 
 /// <summary>当前身份下的动态候选，既不参与任务判重，也不写入工作区。</summary>

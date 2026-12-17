@@ -26,8 +26,8 @@ public record OutputProfile(
     {
         if (candidate == null || (Media != null) != (candidate.Media != null))
             return null;
-        if (!sameGroup && candidate.Media is { } media)
-            candidate = candidate with { Media = media.WithoutGroup() };
+        if (!sameGroup)
+            candidate = candidate.WithoutGroup();
         var effective = Effective(candidate.ForBatch());
         return Supports(effective) ? effective : null;
     }
@@ -44,19 +44,26 @@ public record OutputProfile(
         ext.Length is > 0 and <= 32 && ext.All(c => char.IsLetterOrDigit(c) || c is '-' or '_');
 }
 
-// 回填历史与单文件覆盖使用同一规则。作用域丢失的旧档位也需确认，不能套用新组的同值档位。
-internal sealed record OutputIntent(Options Requested, string? Scope, string? FixedExtension)
+// 同一个候选标识在不同配置定义下可能指向不同成品。自动音频保留动态后缀。
+internal sealed record OutputIntent(Options Requested, string? Scope, string? Extension)
 {
+    private static bool KeepExtension(Options options) => options.Media == null || options.Media.Container != "";
+
     public static OutputIntent From(Output output) => new(output.Options, output.OptionScope,
-        output.Options == new Options() ? Path.GetExtension(output.Path).ToLowerInvariant() : null);
+        KeepExtension(output.Options) ? Path.GetExtension(output.Path).ToLowerInvariant() : null);
 
     public static OutputIntent For(Resource file, Options options, string? verified) => new(options,
-        OptionGroup.Scope(file, options), file.Profile == null ? "." + (verified ?? file.Extension) : null);
+        OptionGroup.Scope(file, options), KeepExtension(options)
+            ? "." + (verified ?? file.Profile?.Choice(options)?.Extension ?? file.Extension) : null);
 
-    public Options ForCurrentGroup(Resource file) =>
-        Requested.Media is { RequiresGroup: true } media && (Scope == null || Scope != OptionGroup.Scope(file, Requested))
-            ? Requested with { Media = media.WithoutGroup() }
-            : Requested;
+    private bool SameGroup(Resource file) => !Requested.RequiresGroup
+        || Scope != null && Scope == OptionGroup.Scope(file, Requested);
+
+    public Options ForCurrentGroup(Resource file) => SameGroup(file) ? Requested : Requested.WithoutGroup();
+
+    public bool Matches(Resource file, Output proposed) => SameGroup(file) && Requested == proposed.Options
+        && (string.IsNullOrEmpty(Extension)
+            || Extension.Equals(Path.GetExtension(proposed.Path), StringComparison.OrdinalIgnoreCase));
 }
 
 public readonly record struct OptionGroup(string Site, TypeKey Kind, string Profile)
@@ -64,7 +71,7 @@ public readonly record struct OptionGroup(string Site, TypeKey Kind, string Prof
     public static OptionGroup For(Resource file) => new(file.Site, file.Kind, file.Profile!.Id);
 
     internal static string? Scope(Resource file, Options options) =>
-        file.Profile != null && options.Media?.RequiresGroup == true ? For(file).PreferenceKey : null;
+        file.Profile != null && options.RequiresGroup ? For(file).PreferenceKey : null;
 
     public string PreferenceKey => string.Join("/", new[] { Site, Kind.Scope, Kind.Id, Profile }
         .Select(Uri.EscapeDataString));

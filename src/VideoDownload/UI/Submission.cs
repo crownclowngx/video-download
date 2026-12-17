@@ -192,9 +192,15 @@ public partial class MainWindow
             {
                 foreach (var change in report.Changes)
                 {
-                    var difference = change.Requested == change.Proposed && change.PreviousExtension is { Length: > 0 } ext
-                        ? $"{ext} → {change.CurrentExtension}"
+                    var difference = change.Requested == change.Proposed
+                        ? $"配置组已变化或未知，请重新确认 {Describe(change.Proposed)}"
                         : $"{Describe(change.Requested)} → {Describe(change.Proposed)}";
+                    if (change.PreviousExtension is { Length: > 0 } ext
+                        && !ext.Equals(change.CurrentExtension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var suffix = $"{ext} → {change.CurrentExtension}";
+                        difference = change.Requested == change.Proposed ? suffix : $"{difference}（{suffix}）";
+                    }
                     blocked.Children.Add(Wrap($"{change.Node.Title} · {difference}"));
                 }
                 blocked.Children.Add(B("采用当前规格并返回核对", () =>

@@ -461,6 +461,30 @@ if (queue.Jobs.Count(j => j.Source == "self") != 1)
     throw new Exception("接受固定格式变化不应自动提交");
 Click("下载队列");
 queue.Jobs.Remove(pastMemo);
+// 复用相同标识与后缀的新版配置仍然需要确认，接受后复核并保存当前作用域。
+var pastExport = new Job
+{
+    Title = "旧导出", Source = "export", Site = sampleSite.Id, Directory = dir, Finished = DateTime.Now,
+    Files = [new Entry(new(new(sampleSite.Id, "export"), Path.Combine(dir, "报告.csv"), new(Format: "standard"))
+        { OptionScope = "test/test/data/previous" }) { State = Status.Completed }],
+};
+queue.Jobs.Add(pastExport);
+Click("历史记录");
+Click("再次下载");
+Click("加入队列");
+Expect("配置组已变化或未知");
+Click("返回修改");
+Click("加入队列");
+Expect("配置组已变化或未知");
+Click("采用当前规格并返回核对");
+if (queue.Jobs.Count(j => j.Source == "export") != 1)
+    throw new Exception("确认导出定义后不能自动提交");
+Click("加入队列");
+Spin(500);
+if (queue.Jobs.Single(j => j.Source == "export" && j != pastExport).Files.Single().Output.OptionScope != "test/test/data/current")
+    throw new Exception("再次提交没有保存当前导出定义");
+Console.WriteLine("PASS 同名格式跨组需确认，接受后重新提交保存新组");
+queue.Jobs.Remove(pastExport);
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
@@ -595,7 +619,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
     public MediaOptions? LastBook { get; private set; }
     public int AppendixLoads { get; private set; }
     public bool BookChapters { get; set; } = true;
-    public bool Matches(string input) => Id == "test" ? input is "self" or "child" or "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book" or "radio"
+    public bool Matches(string input) => Id == "test" ? input is "export" or "self" or "child" or "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book" or "radio"
         : Id == "second" && input == "local-B";
 
     public IEnumerable<string> ExtractInputs(string text) =>
@@ -703,6 +727,15 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
                 LoadPage = _ => throw new Exception("不应请求未探索路径"),
             });
             return Task.FromResult(new Catalog(Id, rootNode.Title, input, null, rootNode, null, ["archive"], [], []));
+        }
+        if (input == "export")
+        {
+            var report = new Node("report", "报告")
+            {
+                File = new Resource(Id, "export", "报表", "csv", "", "", "data")
+                    { Profile = new("current", Formats: [new("standard", "标准", "csv")]) },
+            };
+            return Task.FromResult(new Catalog(Id, report.Title, input, null, report, null, [report.Id], [], []));
         }
         if (input == "mixed")
         {

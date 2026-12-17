@@ -133,6 +133,8 @@ public sealed class Node(string id, string title)
 /// <summary>只持久化影响成品的选项。固定文件不携带媒体配置。</summary>
 public record Options(string Format = "", MediaOptions? Media = null)
 {
+    internal bool RequiresGroup => Format != "" || Media?.RequiresGroup == true;
+    internal Options WithoutGroup() => new(Media: Media?.WithoutGroup());
     internal Options ForBatch() => Media == null ? this : this with { Media = Media.ForBatch() };
 }
 

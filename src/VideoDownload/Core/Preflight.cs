@@ -92,7 +92,7 @@ public sealed class Preflight
             if (selection.ChangedIntent(node, output) is { } requested)
             {
                 result.Changes.Add(new(node, requested.Requested, output.Options,
-                    requested.FixedExtension, Path.GetExtension(output.Path)));
+                    requested.Extension, Path.GetExtension(output.Path)));
                 result.Problems.Add(name + " · 原输出规格已变化，请确认当前规格。");
                 continue;
             }

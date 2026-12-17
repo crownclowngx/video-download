@@ -51,7 +51,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     private readonly Dictionary<OptionGroup, Options> grouped = [];
     private readonly Dictionary<(string Node, ResourceRef File), OutputIntent?> overrides = [];
     private readonly Dictionary<ResourceRef, OutputIntent> history = [];
-    private readonly Dictionary<(ResourceRef File, Options Options), string> verified = [];
+    private readonly Dictionary<(ResourceRef File, Options Options, string? Scope), string> verified = [];
     // 同一位置的自身文件与目录范围可以同时缺失，也可以分别恢复。
     private readonly Dictionary<string, Dictionary<TargetKey, RefreshTarget>> missing = [];
     private bool Active(RefreshTarget target) =>
@@ -126,7 +126,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     {
         var file = node.File!;
         overrides[Position(node)] = value == null ? null
-            : OutputIntent.For(file, value, verified.GetValueOrDefault((file.Reference, value)));
+            : OutputIntent.For(file, value, verified.GetValueOrDefault((file.Reference, value, OptionGroup.Scope(file, value))));
     }
 
     private static (string Node, ResourceRef File) Position(Node node) =>
@@ -148,12 +148,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     // 偏好允许回退。历史和单文件指定的成品若因能力变化丢失选项，必须先确认。
     internal OutputIntent? ChangedIntent(Node node, Output proposed)
     {
-        if (Individual(node) is not { } intent)
-            return null;
-        if (intent.Requested != proposed.Options)
-            return intent;
-        return intent.FixedExtension is { Length: > 0 } ext
-            && !ext.Equals(Path.GetExtension(proposed.Path), StringComparison.OrdinalIgnoreCase) ? intent : null;
+        var intent = Individual(node);
+        return intent != null && !intent.Matches(node.File!, proposed) ? intent : null;
     }
 
     // 历史按稳定引用回填，延迟加载的文件也可命中。多种历史规格不能任意选取其中一种。
@@ -202,7 +198,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     }
 
     internal void ConfirmExtension(Resource file, Options options, string extension) =>
-        verified[(file.Reference, options)] = extension;
+        verified[(file.Reference, options, OptionGroup.Scope(file, options))] = extension;
 
     public string[]? ScopeIds { get; private set; } = catalog.Initial;
     // 快捷范围可能在分页前指定目标。第一次看到该节点后固定整条路径，包含取消分支。
@@ -543,7 +539,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
                     );
                 var prefix = Numbered && number != null && !alreadyNumbered ? number + " " : "";
                 var options = For(node);
-                var ext = verified.GetValueOrDefault((file.Reference, options))
+                var ext = verified.GetValueOrDefault((file.Reference, options, OptionGroup.Scope(file, options)))
                     ?? file.Profile?.Choice(options)?.Extension ?? file.Extension;
                 // 无效后缀只在预览中使用安全占位，预检会明确拒绝。
                 if (!OutputProfile.ValidExtension(ext))
