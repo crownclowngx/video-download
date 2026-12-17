@@ -101,6 +101,26 @@ public sealed partial class BiliSite(
             }
             return new();
         }
+        var info = await InspectMedia(part, requested, token);
+        if (info.Access is Access.Allowed or Access.Suggested
+            && !Containers.ContainsKey(info.Extension ?? file.Extension))
+            return new(Access.Denied, "所选输出格式暂时无法校验，请调整格式。");
+        return info;
+    }
+
+    // 预检与执行共用本站支持的成品映射。共享工具只核验传入的规则。
+    private static readonly Dictionary<string, MediaContainer> Containers =
+        new MediaContainer[] {
+            new("mp4", "mp4"), new("m4a", "mp4"), new("mkv", "matroska"),
+            new("flac", "flac"), new("eac3", "eac3"), new("mp3", "mp3"),
+        }.ToDictionary(c => c.Extension, StringComparer.OrdinalIgnoreCase);
+
+    private static MediaContainer ContainerFor(Output output) =>
+        Containers.TryGetValue(Path.GetExtension(output.Path).TrimStart('.'), out var container)
+            ? container : throw new InvalidOperationException("输出格式无法校验，请重新选择。");
+
+    private async Task<Availability> InspectMedia(Part part, Options requested, CancellationToken token)
+    {
         var profile = Profile(part);
         var effective = profile.Effective(requested);
         if (!profile.Supports(effective))
@@ -232,7 +252,7 @@ public sealed partial class BiliSite(
                 if (source.Direct != null)
                 {
                     await DownloadDirect([source.Direct], p, output, work, session, allowRestart, progress, token,
-                        new(AudioCodec: options.Mode == MediaMode.Audio ? "aac" : ""));
+                        new(ContainerFor(output), AudioCodec: options.Mode == MediaMode.Audio ? "aac" : ""));
                     return;
                 }
             }
@@ -308,8 +328,8 @@ public sealed partial class BiliSite(
             }
             var video = options.Mode == MediaMode.Audio ? null : tracks[0];
             var audio = !segmented && options.Mode != MediaMode.Video ? tracks[^1] : null;
-            var expected = new MediaExpectation(ProbeCodec(video?.Codec), segmented && options.Mode == MediaMode.Audio
-                ? "aac" : ProbeCodec(audio?.Codec),
+            var expected = new MediaExpectation(ContainerFor(output), ProbeCodec(video?.Codec),
+                segmented && options.Mode == MediaMode.Audio ? "aac" : ProbeCodec(audio?.Codec),
                 video?.Width ?? 0, video?.PixelHeight ?? 0, options.FrameRate, chapters.Count);
             void Verify() => progress.Report(new("正在校验成品", done, done, Recovery.Step));
             if (segmented && tracks.Count == 1 && chapters.Count == 0

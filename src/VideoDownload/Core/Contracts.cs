@@ -100,6 +100,8 @@ public sealed class Node(string id, string title)
     public IEnumerable<Node> Walk() => Children.SelectMany(n => n.Walk()).Prepend(this);
 
     public Task Expand(CancellationToken token) => pages?.Expand(token) ?? Task.CompletedTask;
+    internal Task Refresh(IEnumerable<string> targets, CancellationToken token) =>
+        pages?.Expand(token, targets) ?? Task.CompletedTask;
     public void InvalidateFiles() => pages?.InvalidateFiles();
 }
 
@@ -191,7 +193,8 @@ public interface ISite
     );
 }
 
-public record LoginStep(string Message, byte[]? Qr = null);
+/// <summary>当前步骤完整的展示内容。图片仅在本步骤生效，站点自行生成和解释。</summary>
+public record LoginStep(string Message, byte[]? Image = null);
 
 /// <summary>
 /// 可选的认证能力。策略负责与平台交互，并在验证身份成功后才完成 Login。

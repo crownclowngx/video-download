@@ -19,6 +19,9 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     private readonly Dictionary<string, Options?> overrides = [];
     private readonly Dictionary<(string Site, string Key), Options> history = [];
     private readonly Dictionary<(string Site, string Key, Options Options), string> verified = [];
+    // 明确勾选的节点若在新身份下消失，保留标题供用户在预检时确认。
+    private readonly Dictionary<string, Dictionary<string, string>> missing = [];
+    public IEnumerable<string> MissingSelections => missing.Values.SelectMany(items => items.Values);
     private readonly Settings preferences = settings ?? new();
 
     public bool Enabled(TypeKey key, bool initial)
@@ -88,6 +91,21 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         return profile.Effective(Individual(node) ?? Batch(file));
     }
 
+    /// <summary>刷新后按原节点和资源引用恢复预览。失效目录中的旧行不能继续使用。</summary>
+    public async Task<Node?> ResolvePreview(string id, Resource file, Options options, CancellationToken token)
+    {
+        // 换号时未选中的目录可以延迟刷新，用户点击预览后才需要核对它。
+        var pending = Nodes.FirstOrDefault(n => n.RefreshPending && n.LoadedNodes.Any(child => child.Id == id));
+        if (pending != null && pending.State != LoadState.Failed)
+            await Expand(pending, token, id);
+
+        var node = Nodes.FirstOrDefault(n => n.Id == id);
+        if (node?.File is not { Previewable: true } current || current.Site != file.Site
+            || current.Key != file.Key || For(node) != options)
+            return null;
+        return Nodes.Any(n => n.RefreshPending && n.LoadedNodes.Contains(node)) ? null : node;
+    }
+
     public void Remember(IEnumerable<Output> submitted)
     {
         foreach (var file in submitted.Select(o => o.File).Where(f => f.Profile != null)
@@ -112,6 +130,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     public void Select(params string[] targets)
     {
         ScopeIds = targets;
+        missing.Clear();
         exceptions.Clear();
         branches.Clear();
         foreach (var id in targets)
@@ -132,6 +151,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         }
         foreach (var item in node.Walk())
         {
+            missing.Remove(item.Id);
             exceptions.Remove(item.Id);
             branches.Remove(item.Id);
         }
@@ -178,7 +198,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
             return false;
         if (flags[node.Id] && (!node.LoadOnlyOnDemand || branches.GetValueOrDefault(node.Id)))
             return true;
-        return node.RefreshPending && node.LoadedNodes.Any(child => Picked(child, flags));
+        return node.RefreshPending && (missing.ContainsKey(node.Id)
+            || node.LoadedNodes.Any(child => Picked(child, flags)));
     }
 
     internal IEnumerable<Node> PendingResolution()
@@ -191,7 +212,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
 
     public bool HasFailedRefresh() => PendingResolution().Any(n => n.RefreshPending && n.State == LoadState.Failed);
 
-    public async Task RefreshIdentity(string site, CancellationToken token)
+    public async Task RefreshIdentity(string site, CancellationToken token, string? focusId = null)
     {
         // 先标记所有相关目录，再发请求。即使中途取消，其余旧内容也不能直接提交。
         var affected = Nodes.Where(n => n.RefreshOnIdentityChange
@@ -205,14 +226,18 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         foreach (var node in affected)
         {
             token.ThrowIfCancellationRequested();
-            if (replaced.Contains(node) || !node.RefreshPending || !NeedsResolution(node, flags))
+            if (replaced.Contains(node) || !node.RefreshPending)
+                continue;
+            // 预览可能来自未勾选的文件。只为本次操作定位，不改变提交范围。
+            var focused = focusId != null && node.LoadedNodes.Any(child => child.Id == focusId);
+            if (!focused && !NeedsResolution(node, flags))
                 continue;
             // 父加载器的旧子树即将被替换，不再向其中的嵌套加载器发请求。
             replaced.UnionWith(node.LoadedNodes);
             try
             {
                 while (node.RefreshPending)
-                    await node.Expand(token);
+                    await Expand(node, token, focused ? focusId : null);
             }
             catch (Exception e) when (!token.IsCancellationRequested)
             {
@@ -223,11 +248,39 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         failure?.Throw();
     }
 
+    /// <summary>手动展开、重试和自动补全共用同一套身份刷新规则。</summary>
+    public async Task Expand(Node node, CancellationToken token, string? focusId = null)
+    {
+        if (!node.RefreshPending)
+        {
+            await node.Expand(token);
+            return;
+        }
+
+        var targets = new Dictionary<string, string>(missing.GetValueOrDefault(node.Id) ?? []);
+        foreach (var child in node.LoadedNodes)
+        {
+            if (branches.GetValueOrDefault(child.Id)
+                || (exceptions.GetValueOrDefault(child.Id) && !Submitted.Contains(child.Id)))
+                targets[child.Id] = child.Title;
+        }
+        await node.Refresh(focusId == null ? targets.Keys : targets.Keys.Append(focusId), token);
+        if (node.RefreshPending)
+            return;
+
+        foreach (var child in node.LoadedNodes)
+            targets.Remove(child.Id);
+        if (targets.Count == 0)
+            missing.Remove(node.Id);
+        else
+            missing[node.Id] = targets;
+    }
+
     /// <summary>每批结果可能增加新的待展开分支，持续检查到已选范围完整。</summary>
     public async Task ResolveSelected(CancellationToken token)
     {
         while (PendingResolution().FirstOrDefault() is { } next)
-            await next.Expand(token);
+            await Expand(next, token);
     }
 
     /// <summary>

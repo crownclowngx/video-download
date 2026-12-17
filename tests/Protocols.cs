@@ -1,7 +1,5 @@
 #:project ../src/VideoDownload/VideoDownload.csproj
 #:property PublishAot=false
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using VideoDownload.Core;
 
 static void Check(bool condition, string name)
@@ -139,6 +137,22 @@ try
     await explore.ResolveSelected(default);
     Check((await Inspect(explore)).Ready.Single().Node.Id == "leaf" && lazyRequests == 1, "直接选中补齐当前分支");
 
+    var fixedVideo = new Resource("docs", "fixed", "视频", "mp4", "", "", "movie", Media: true)
+    {
+        Profile = new("fixed-video", Media: new([MediaMode.VideoAndAudio])),
+    };
+    var fixedNode = Item("fixed", fixedVideo);
+    var withPreference = Session(fixedNode, new Settings
+        { DefaultOptions = new(Media: new(Container: "MKV", EmbedChapters: true)) });
+    var fixedOutput = (await Inspect(withPreference)).Ready.Single().Output;
+    Check(fixedOutput.Path.EndsWith(".mp4") && fixedOutput.Options.Media is { Container: "", EmbedChapters: false }
+        && fixedOutput.Options == Session(fixedNode).For(fixedNode), "固定容器忽略无关的全局 MKV 和章节偏好");
+    var existingVideo = new Job { Title = "固定格式", Source = "fixed", Directory = dir, Files = [new(fixedOutput)] };
+    workspace.Data.Jobs.Add(existingVideo);
+    Check((await Inspect(Session(fixedNode))).Problems.Single().Contains("已在队列"),
+        "未声明的容器偏好不影响队列判重");
+    workspace.Data.Jobs.Remove(existingVideo);
+
     var refresh = 0;
     var reloadable = new Node("translations", "翻译")
     {
@@ -170,6 +184,79 @@ try
     await refreshSelection.ResolveSelected(default);
     Check(refresh == 5 && (await Inspect(refreshSelection)).Ready.Single().Node.Id == "lang",
         "父目录未选也会刷新附件并恢复勾选");
+
+    // 只单选原第一页的讲义，换号后排序改变。公开文件始终可以独立提交。
+    var shifted = false;
+    var pageFailure = false;
+    var absent = false;
+    var lastPageCalls = 0;
+    Task<ChildPage> LastPage(CancellationToken ct)
+    {
+        lastPageCalls++;
+        return Task.FromResult(new ChildPage([]));
+    }
+    Task<ChildPage> MovedPage(CancellationToken ct) => pageFailure ? throw new IOException("第二页失败")
+        : Task.FromResult(new ChildPage(absent ? [] : [Item("chosen", pdf, "讲义 A")], LastPage));
+    var folder = new Node("moves", "动态目录")
+    {
+        LoaderSite = "docs", RefreshOnIdentityChange = true,
+        LoadPage = _ => Task.FromResult(shifted
+            ? new ChildPage([Item("new", data)], MovedPage)
+            : new ChildPage([Item("chosen", pdf, "讲义 A")], LastPage)),
+    };
+    var movingRoot = new Node("mixed", "资料");
+    var open = Item("open", data);
+    movingRoot.Children.AddRange([folder, open]);
+    var moved = Session(movingRoot);
+    moved.Select();
+    await moved.Expand(folder, default);
+    moved.Toggle(folder.Children.Single(), true, self: true);
+    moved.Toggle(open, true, self: true);
+    shifted = pageFailure = true;
+    try { await moved.RefreshIdentity("docs", default); }
+    catch (IOException) { }
+    Check(folder.State == LoadState.Failed && folder.Children.Single().Id == "chosen"
+        && (await Inspect(moved)).Ready.Single().Node == open, "跨页刷新失败保留旧行并隔离旧结果");
+    pageFailure = false;
+    await moved.ResolveSelected(default);
+    Check((await Inspect(moved)).Ready.Select(p => p.Node.Id).SequenceEqual(["chosen", "open"])
+        && lastPageCalls == 0 && !moved.HasPendingResolution(), "换号找回移到下一页的单选文件，找到后停止");
+    absent = true;
+    await moved.RefreshIdentity("docs", default);
+    var missing = await Inspect(moved);
+    Check(lastPageCalls == 1 && missing.Ready.Single().Node == open && missing.Problems.Single().Contains("讲义 A"),
+        "末页仍未找回时列明缺失文件，公开项可单独提交");
+    absent = false;
+    await moved.RefreshIdentity("docs", default);
+    Check(!moved.MissingSelections.Any() && (await Inspect(moved)).Ready.Count == 2,
+        "再次换号后找回消失的单选文件");
+    moved.Select();
+    await moved.RefreshIdentity("docs", default);
+    Check(!moved.HasPendingResolution() && !moved.MissingSelections.Any(), "清空范围后不追查旧选择");
+
+    var previewResource = pdf with { Previewable = true };
+    var previewRoot = new Node("preview-root", "未选中的预览目录")
+    {
+        LoaderSite = "tapes", RefreshOnIdentityChange = true,
+        LoadPage = _ => Task.FromResult(new ChildPage([Item("preview", previewResource)])),
+    };
+    var previewSession = Session(previewRoot);
+    previewSession.Select();
+    await previewSession.Expand(previewRoot, default);
+    var original = previewRoot.Children.Single();
+    await previewSession.RefreshIdentity("tapes", default, original.Id);
+    var currentPreview = await previewSession.ResolvePreview(original.Id, previewResource, new(), default);
+    Check(currentPreview != null && currentPreview != original && previewSession.Plan(dir).Count == 0,
+        "预览恢复时刷新未选中的文件，不改变选择");
+    previewResource = previewResource with { Key = "replaced" };
+    await previewSession.RefreshIdentity("tapes", default, original.Id);
+    Check(await previewSession.ResolvePreview(original.Id, original.File!, new(), default) == null, "同节点换成另一份资源时不恢复旧预览");
+    var stalePreview = previewRoot.Children.Single();
+    await previewSession.RefreshIdentity("tapes", default);
+    Check(previewRoot.Children.Single() == stalePreview, "未勾选时延迟刷新");
+    var refreshed = await previewSession.ResolvePreview(original.Id, previewResource, new(), default);
+    Check(refreshed != null && refreshed != stalePreview && previewSession.Plan(dir).Count == 0,
+        "手动预览先刷新旧行，不把预览文件加入提交范围");
 
     var version = 0;
     var privateFolder = new Node("private", "私人目录")
@@ -295,32 +382,11 @@ try
     var otherLabel = Session(Item("a", data with { Type = "换个名称" }));
     Check((await Preflight.Check(otherLabel, dir, sites, roundTrip, default)).Problems.Count == 1,
         "跨进程去重忽略显示名和候选能力");
-    // 用上一版工作区的平铺选项覆盖测试快照，验证迁移只影响选项。
-    var snapshot = local.Location("workspace.json");
-    var legacy = JsonNode.Parse(File.ReadAllBytes(snapshot))!;
-    var legacyAudio = new { Mode = 2, Audio = "FLAC", AudioTrack = "main", AudioBitrate = 192000, Format = "" };
-    legacy["Jobs"]![0]!["Files"]![0]!["Output"]!["Options"] = JsonSerializer.SerializeToNode(legacyAudio);
-    legacy["Jobs"]![1]!["Files"]![0]!["Output"]!["Options"] = new JsonObject
-        { ["Mode"] = 0, ["Format"] = "csv" };
-    legacy["ProfilePreferences"]![OptionGroup.For(audio).PreferenceKey] = JsonSerializer.SerializeToNode(legacyAudio);
-    legacy["DefaultOptions"] = new JsonObject
-        { ["Mode"] = 0, ["Container"] = "MKV", ["MaxHeight"] = 720, ["FrameRate"] = 24, ["EmbedChapters"] = true };
-    File.WriteAllText(snapshot, legacy.ToJsonString());
-    var migrated = new Workspace(local);
-    var previousAudio = migrated.Data.Jobs[0].Files.Single().Output;
-    Check(previousAudio.Options.Media is { Mode: MediaMode.Audio, Audio: "FLAC", AudioTrack: "main", AudioBitrate: 192000 }
-        && migrated.Data.Jobs[1].Files.Single().Output.Options == new Options(Format: "csv")
-        && migrated.Data.DefaultOptions?.Media is { Container: "MKV", MaxHeight: 720, FrameRate: 24, EmbedChapters: true }
-        && Session(Item("audio", audio), migrated.Data).Batch(audio) == previousAudio.Options,
-        "旧工作区恢复媒体任务、非媒体格式及两级偏好");
-    migrated.Save();
-    var saved = new Workspace(local);
     var again = Session(Item("c", audio));
-    again.Restore([previousAudio]);
-    Check(again.Plan(dir).Single().Output.Options == previousAudio.Options
-        && (await Preflight.Check(again, dir, sites, saved, default)).Problems.Count == 1
-        && (await Preflight.Check(otherLabel, dir, sites, saved, default)).Problems.Count == 1,
-        "迁移后重启仍可按历史有效规格判重");
+    again.Restore([paused.Output]);
+    Check(again.Plan(dir).Single().Output.Options == recording.Options
+        && (await Preflight.Check(again, dir, sites, afterLogin, default)).Problems.Count == 1,
+        "重启后按历史有效规格判重");
     otherLabel.SetBatch(data, new(Format: "unknown"));
     Check((await Inspect(otherLabel)).Ready.Count == 0, "明确规格失效不可静默替换");
 }

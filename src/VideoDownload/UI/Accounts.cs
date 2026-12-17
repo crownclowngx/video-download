@@ -173,13 +173,13 @@ public partial class MainWindow
         return V(6, T("FFmpeg 工具目录", 14, "Text", true), path, warning, H(6, choose, open, reset));
     }
 
-    // 首版每站点维护一个活动身份。相同站点并发请求共享本次验证，避免重复生成二维码。
+    // 首版每站点维护一个活动身份。相同站点并发请求共享本次验证，避免重复发起授权。
     private readonly Dictionary<string, Task<bool>> sessions = [];
 
     /// <summary>
     /// 登录协调入口。登录成功只触发重新检查，保留原选择会话，禁止自动提交。
     /// </summary>
-    private async Task<bool> Login(string site, bool settingsOrigin = false)
+    private async Task<bool> Login(string site, bool settingsOrigin = false, string? focusId = null)
     {
         if (sessions.TryGetValue(site, out var current))
             return await current;
@@ -200,14 +200,14 @@ public partial class MainWindow
         {
             queue.Authenticated(site);
             if (selection is { } s)
-                await RefreshAccount(s, site);
+                await RefreshAccount(s, site, focusId);
         }
         if (settingsOrigin && !closing)
             Preferences();
         return success;
     }
 
-    private Task RefreshAccount(Selection s, string site) =>
+    private Task RefreshAccount(Selection s, string site, string? focusId = null) =>
         Run("正在刷新可用选项…", async ct =>
         {
             // 加载失败时也不能继续展示旧账号的可用规格。
@@ -216,7 +216,7 @@ public partial class MainWindow
             needsLogin = null;
             try
             {
-                await s.RefreshIdentity(site, ct);
+                await s.RefreshIdentity(site, ct, focusId);
                 await Probe(s, ct);
             }
             catch (LoginRequired e)
@@ -250,15 +250,20 @@ public partial class MainWindow
             var text = sites.All[auth.Site].Name + " · " + auth.Method;
             var screen = Dialog(text, V(15, display, messageBlock), null, "稍后再说", 460);
             var end = dismiss;
+            Avalonia.Media.Imaging.Bitmap? bitmap = null;
             var updates = new Progress<LoginStep>(step =>
             {
                 if (screen.IsCompleted || cts.IsCancellationRequested)
                     return;
                 messageBlock.Text = step.Message;
-                if (step.Qr != null)
+                image.Source = null;
+                bitmap?.Dispose();
+                bitmap = null;
+                display.IsVisible = step.Image != null;
+                if (step.Image is { } bytes)
                 {
-                    image.Source = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(step.Qr));
-                    display.IsVisible = true;
+                    using var stream = new MemoryStream(bytes);
+                    image.Source = bitmap = new Avalonia.Media.Imaging.Bitmap(stream);
                 }
             });
             try
@@ -279,6 +284,11 @@ public partial class MainWindow
             {
                 if (screen.IsCompleted || !await Tell(text, LocalData.Reason(e), "重试"))
                     return false;
+            }
+            finally
+            {
+                image.Source = null;
+                bitmap?.Dispose();
             }
         }
         return false;

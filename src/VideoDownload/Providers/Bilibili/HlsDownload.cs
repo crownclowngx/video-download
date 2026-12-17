@@ -133,7 +133,7 @@ public sealed partial class BiliSite
         var audioCodec = ProbeCodec(AudioCodec(picked.Variant));
         if (audioCodec == "" && (options.Mode == MediaMode.Audio || options.Audio == "AAC"))
             audioCodec = "aac";
-        var expected = new MediaExpectation(
+        var expected = new MediaExpectation(ContainerFor(output),
             options.Mode == MediaMode.Audio || picked.Variant == null ? "" : ProbeCodec(VideoCodec(picked.Variant)),
             options.Mode == MediaMode.Video ? "" : audioCodec,
             picked.Variant?.Width ?? 0, picked.Variant?.Height ?? 0, options.FrameRate, chapters.Count);

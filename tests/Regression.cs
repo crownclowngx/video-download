@@ -180,7 +180,7 @@ using (var accountClient = new BiliApi(authResponses))
     var account = new BiliAuth(accountClient, authLocal);
     var steps = new List<LoginStep>();
     await account.Login(new LoginUpdates(steps.Add), default);
-    Check(account.Account == "测试账号" && steps.Any(step => step.Qr?.Length > 0), "扫码确认后验证身份");
+    Check(account.Account == "测试账号" && steps.Any(step => step.Image?.Length > 0), "扫码确认后验证身份");
     if (OperatingSystem.IsWindows())
     {
         using var restartedClient = new BiliApi(authResponses);
@@ -459,15 +459,27 @@ if (MediaTools.HasPair(toolDir))
     try
     {
         await session.Validate(Work("sound.m4a"), Work("verified.m4a"), new(Mode: MediaMode.Audio), 3,
-            new(AudioCodec: "alac"), ct);
+            new(new("m4a", "mp4"), AudioCodec: "alac"), ct);
         throw new Exception("后缀不能覆盖来源声明的 ALAC 编码");
     }
     catch (InvalidDataException) { }
     await Encode([.. audioInput, "-t", "3", "-c:a", "alac", Work("lossless.m4a")]);
     await session.Validate(Work("lossless.m4a"), Work("verified.m4a"), new(Mode: MediaMode.Audio), 3,
-        new(AudioCodec: "alac"), ct);
+        new(new("m4a", "mp4"), AudioCodec: "alac"), ct);
     Console.WriteLine("PASS 同一 M4A 容器按声明校验 AAC 与 ALAC");
-    var expected = new MediaExpectation("h264", "aac", 320, 180, 24);
+    // 独立录音来源选择 WAV，无需把 WAV 加到共享工具或 B 站的格式列表中。
+    await Encode([.. audioInput, "-t", "3", "-c:a", "pcm_s16le", Work("recording.wav")]);
+    var wave = new MediaExpectation(new("wav", "wav"), AudioCodec: "pcm_s16le");
+    await session.Validate(Work("recording.wav"), Work("verified.wav"), new(Mode: MediaMode.Audio), 3, wave, ct);
+    try
+    {
+        await session.Validate(Work("sound.m4a"), Work("fake.wav"), new(Mode: MediaMode.Audio), 3,
+            wave with { AudioCodec = "" }, ct);
+        throw new Exception("不应接受伪装的 WAV");
+    }
+    catch (InvalidDataException) { }
+    Console.WriteLine("PASS 来源声明 WAV 校验规则，拒绝伪装的 M4A");
+    var expected = new MediaExpectation(new("mp4", "mp4"), "h264", "aac", 320, 180, 24);
     var a = new MediaOptions(Container: "MP4", FrameRate: 24);
     await session.Mux([Work("video.mp4"), Work("sound.m4a")], false, Work("out.mp4"), a, 3, ct,
         expected with { Chapters = 1 }, [new(0, 3000, "章节#一")]);
@@ -482,7 +494,7 @@ if (MediaTools.HasPair(toolDir))
         "原生音频下载、可信 CDN 重定向和 FFprobe 核验");
     await Encode([.. audioInput, "-t", "3", "-c:a", "libmp3lame", Work("sound.mp3")]);
     await session.Validate(Work("sound.mp3"), Work("verified.mp3"), new(Mode: MediaMode.Audio), 3,
-        new(AudioCodec: "mp3"), ct);
+        new(new("mp3", "mp3"), AudioCodec: "mp3"), ct);
     Check(File.Exists(Work("sound.mp3")), "MP3 原音轨通过通用成品校验");
 
     await Encode([.. videoInput, .. audioInput, "-t", "3", "-c:v", "libx264", "-g", "24", "-c:a", "aac",
@@ -558,7 +570,7 @@ if (MediaTools.HasPair(toolDir))
     for (var i = 1; i <= 2; i++)
         await Encode([.. videoInput, .. audioInput, "-t", "3", "-c:v", "libx264", "-c:a", "aac", Work($"segment{i}.flv")]);
     await session.Mux([Work("segment1.flv"), Work("segment2.flv")], true, Work("concat.mkv"),
-        new(Container: "MKV"), 6, ct, expected with { FrameRate = 0 });
+        new(Container: "MKV"), 6, ct, expected with { Container = new("mkv", "matroska"), FrameRate = 0 });
     Check(File.Exists(Work("concat.mkv")), "真实 FLV 有序分段无损封装");
     try
     {

@@ -16,11 +16,11 @@ internal sealed class NodePages(Node owner)
     private readonly List<Node> fetched = [];
 
     /// <summary>每次只提交完整的一页。保留失败前的游标，允许原地重试。</summary>
-    public Task Expand(CancellationToken token)
+    public Task Expand(CancellationToken token, IEnumerable<string>? targets = null)
     {
         if (pending is { IsCompleted: false })
             return pending.WaitAsync(token);
-        pending = ReadPage(refreshPending, token);
+        pending = ReadPage(refreshPending, token, targets);
         return pending;
     }
 
@@ -34,7 +34,7 @@ internal sealed class NodePages(Node owner)
             refreshPending = true;
     }
 
-    private async Task ReadPage(bool refresh, CancellationToken token)
+    private async Task ReadPage(bool refresh, CancellationToken token, IEnumerable<string>? targets)
     {
         var loader = refresh ? firstPage : Next;
         if (loading || loader == null)
@@ -43,7 +43,12 @@ internal sealed class NodePages(Node owner)
         loading = true;
         try
         {
-            // 刷新到原来的页数。任意一页失败都不替换已展示的文件。
+            // 换号可能改变分页边界。至少恢复原页数，再查到所有指定节点或末页。
+            // 先在本地收齐，任意一页失败都不替换已展示的文件。
+            var previous = refresh ? fetched.ToHashSet() : null;
+            var retained = previous == null ? owner.Children : owner.Children.Where(n => !previous.Contains(n));
+            var ids = retained.Select(n => n.Id).ToHashSet();
+            var remaining = targets?.ToHashSet();
             var incoming = new List<Node>();
             var count = 0;
             var next = loader;
@@ -55,15 +60,14 @@ internal sealed class NodePages(Node owner)
                 // 换号之前发出的请求即使正常完成，也不能发布旧目录或覆盖新游标。
                 if (version != identityVersion)
                     return;
+                if (page.Items.Any(n => !ids.Add(n.Id)))
+                    throw new InvalidDataException("目录中存在重复节点，请重新解析。");
+                if (remaining is { Count: > 0 })
+                    remaining.ExceptWith(page.Items.SelectMany(n => n.Walk()).Select(n => n.Id));
                 incoming.AddRange(page.Items);
                 next = page.Next;
                 count++;
-            } while (refresh && next != null && count < pages);
-            var previous = refresh ? fetched.ToHashSet() : null;
-            var retained = previous == null ? owner.Children : owner.Children.Where(n => !previous.Contains(n));
-            var ids = retained.Select(n => n.Id).ToHashSet();
-            if (incoming.Any(n => !ids.Add(n.Id)))
-                throw new InvalidDataException("目录中存在重复节点，请重新解析。");
+            } while (refresh && next != null && (count < pages || remaining?.Count > 0));
             if (previous != null)
             {
                 owner.Children.RemoveAll(previous.Contains);

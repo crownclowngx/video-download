@@ -27,7 +27,7 @@ using var api = new BiliApi(playback);
 var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth()),
     new MediaTools(local, workspace));
 var partner = new FixtureAuth("partner");
-var sites = new Sites([new FixtureSite(), new FixtureSite("partner"), bili], [auth, partner]);
+var sites = new Sites([new FixtureSite(partner: partner), new FixtureSite("partner"), bili], [auth, partner]);
 var queue = new DownloadQueue(sites, workspace, new Bandwidth());
 var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace));
 window.Show();
@@ -119,7 +119,7 @@ void SelectValue(string text)
     box.SelectedItem = text;
     Spin();
 }
-void ConfigureMixed()
+void ConfigureMixed(string? captureBatch = null)
 {
     OpenMixed();
     Click("更多媒体选项");
@@ -127,6 +127,10 @@ void ConfigureMixed()
         throw new Exception("纯音频不应显示视频配置");
     SelectValue("FLAC");
     SelectValue("JSON");
+    Click("逐项核对");
+    Expect("支持 2 / 2 · 待确认 0");
+    if (captureBatch != null)
+        Capture(captureBatch, "batch-compact");
     SelectValue("2 · 第二场数据");
     SelectValue("CSV");
     Expect("单独设置 1 项");
@@ -147,7 +151,7 @@ if (Environment.GetEnvironmentVariable("SHILIU_SCREENS") is { Length: > 0 } scre
 {
     // 基准图只显示固定示例路径。结束预览后切回临时目录，所有队列写入仍在测试目录。
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "课程资料");
-    ConfigureMixed();
+    ConfigureMixed(screens);
     Capture(screens, "outputs-compact");
     Click("切换主题");
     window.Width = 1280;
@@ -168,6 +172,9 @@ if (batch.Finished == null || !batch.Files.All(f => File.Exists(f.Output.Path))
     || batch.Files.Count(f => f.Output.Options.Format == "json") != 2)
     throw new Exception("实际文件与预览不一致");
 Console.WriteLine("PASS 混合格式从选择到逐文件发布");
+var phaseScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
+if (!string.IsNullOrWhiteSpace(phaseScreens))
+    workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "课程资料");
 Controls<TextBox>().First().Text = "cross";
 Click("解析链接");
 Expect("请授权共享讲义");
@@ -177,10 +184,26 @@ Click("稍后再说");
 Click("加入队列");
 Expect("登录 合作站点");
 Click("返回修改");
+Click("预览 共享讲义 讲义");
+Expect("登录后预览");
+if (!string.IsNullOrWhiteSpace(phaseScreens))
+    Capture(phaseScreens, "preview-login-dark");
+Click("登录 合作站点");
+Expect("等待合作站点确认");
+Click("稍后再说");
+Expect("共享讲义.txt");
+Click("预览 共享讲义 讲义");
+Click("登录 合作站点");
+partner.Confirm();
+Expect("已授权预览 txt");
+Click("关闭");
+Expect("共享讲义.txt");
+if (queue.Jobs.Count != 2)
+    throw new Exception("预览登录后不应提交任务");
+Console.WriteLine("PASS 跨站预览取消后保留选择，授权成功后按原格式恢复");
 Click("返回");
 Console.WriteLine("PASS 样本与预检使用同一授权站点，继承勾选不阻塞提交");
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
-var phaseScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
 Controls<TextBox>().First().Text = "分享视频 https://m.bilibili.com/video/BV1xx411c7mD?p=2，\n无法解析";
@@ -301,7 +324,7 @@ sealed class FixtureAuth(string site = "test") : IAuthProvider
     public void Logout() => Account = null;
 }
 
-sealed class FixtureSite(string site = "test") : ISite
+sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : ISite
 {
     public string Id => site;
     public string Name => Id == "partner" ? "合作站点" : "测试站点";
@@ -316,7 +339,7 @@ sealed class FixtureSite(string site = "test") : ISite
             rootNode.Children.Add(new("remote", "共享讲义")
             {
                 File = new Resource(Id, "remote", "讲义", "txt", "", "", "data")
-                    { Profile = new("remote", Formats: [new("txt", "文本", "txt")]) },
+                    { Previewable = true, Profile = new("remote", Formats: [new("txt", "文本", "txt")]) },
             });
             rootNode.Children.Add(new("explore", "可选路径")
             {
@@ -380,6 +403,10 @@ sealed class FixtureSite(string site = "test") : ISite
             )
         );
     }
+
+    public Task<FilePreview?> Preview(Resource file, Options options, CancellationToken ct) =>
+        partner?.Account == null ? throw new LoginRequired("预览讲义需要合作站点授权", "partner")
+            : Task.FromResult<FilePreview?>(new("已授权预览 " + options.Format));
 
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct) =>
         file.Key == "remote" ? throw new LoginRequired("请授权共享讲义", "partner")

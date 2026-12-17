@@ -88,7 +88,7 @@ public partial class MainWindow
                         var value = next == null ? profile.Effective(s.Batch(file)) : s.For(next);
                         _ = Run("正在核对可用选项…", ct => InspectSample(s, probe, value, ct));
                     }));
-            if (profile.Media != null && target == null)
+            if (target == null)
             {
                 var counts = nodes.Select(n => checkedOptions.GetValueOrDefault((n.Id, s.For(n)))).ToArray();
                 var supports = counts.Count(v => v?.Access is Access.Allowed or Access.Suggested);

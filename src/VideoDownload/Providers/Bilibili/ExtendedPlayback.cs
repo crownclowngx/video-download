@@ -114,7 +114,7 @@ public sealed partial class BiliSite
             try
             {
                 await DownloadDirect(track.Urls, part, output, work, session, restart, progress, ct,
-                    new(AudioCodec: ProbeCodec(track.Codec)), track.Id, track.Size);
+                    new(ContainerFor(output), AudioCodec: ProbeCodec(track.Codec)), track.Id, track.Size);
                 return;
             }
             catch (HttpRequestException e) when (attempt == 0 && Refreshable(e))

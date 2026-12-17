@@ -69,7 +69,8 @@ public record MediaProfile(
 
         var video = value with
         {
-            Container = value.Container == "" ? Containers?.FirstOrDefault()?.Id ?? "" : value.Container,
+            Container = Containers is not { Length: > 0 } ? ""
+                : value.Container == "" ? Containers[0].Id : value.Container,
             EmbedChapters = Chapters && value.EmbedChapters,
         };
         return value.Mode == MediaMode.Video
@@ -81,7 +82,12 @@ public record MediaProfile(
         ? AudioFiles?.FirstOrDefault(f => f.Id == value.Audio)
         : Containers?.FirstOrDefault(f => f.Id == value.Container);
 
-    public bool Supports(MediaOptions value) =>
-        Modes.Contains(value.Mode)
-        && ((value.Mode == MediaMode.Audio ? AudioFiles : Containers) == null || Choice(value) != null);
+    public bool Supports(MediaOptions value)
+    {
+        if (!Modes.Contains(value.Mode))
+            return false;
+        if (value.Mode == MediaMode.Audio)
+            return AudioFiles is not { Length: > 0 } || Choice(value) != null;
+        return Containers is { Length: > 0 } ? Choice(value) != null : value.Container == "";
+    }
 }

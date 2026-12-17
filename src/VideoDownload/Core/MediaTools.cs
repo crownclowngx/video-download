@@ -8,11 +8,24 @@ namespace VideoDownload.Core;
 /// <summary>供媒体封装使用的章节标记。起止值是从作品开始计算的毫秒数。</summary>
 public record MediaChapter(long StartMs, long EndMs, string Title);
 
+/// <summary>策略声明的成品后缀与 FFprobe 格式名。格式名与编码分别核验。</summary>
+public sealed record MediaContainer(string Extension, string ProbeFormat)
+{
+    public bool MatchesPath(string path) => OutputProfile.ValidExtension(Extension)
+        && string.Equals(Path.GetExtension(path), "." + Extension, StringComparison.OrdinalIgnoreCase);
+
+    internal bool MatchesFormat(string formats, string brand) =>
+        !string.IsNullOrWhiteSpace(ProbeFormat) && formats.Split(',').Contains(ProbeFormat)
+        // FFprobe 对 MOV 和 MP4 报告相同的格式别名，不能接受 QuickTime 品牌的 MP4。
+        && (ProbeFormat != "mp4" || brand.Trim() != "qt");
+}
+
 /// <summary>
 /// 适配器对成品的额外要求。编码采用 FFprobe 的稳定名称。空编码和零尺寸、帧率表示来源未声明精确值，
 /// 通用校验仍检查容器、文件大小、轨道数量和任何可获得的预期时长。
 /// </summary>
 public record MediaExpectation(
+    MediaContainer Container,
     string VideoCodec = "", string AudioCodec = "", int Width = 0, int Height = 0,
     decimal FrameRate = 0, int Chapters = 0);
 
@@ -182,11 +195,13 @@ public sealed class MediaSession(string directory)
         MediaOptions options,
         long seconds,
         CancellationToken ct,
-        MediaExpectation? expected = null,
+        MediaExpectation expected,
         IReadOnlyList<MediaChapter>? chapters = null,
         Action? verifying = null
     )
     {
+        if (!expected.Container.MatchesPath(output))
+            throw new InvalidDataException("目标后缀与预期容器不符。");
         List<string> args = ["-v", "error", "-nostdin", "-y"];
         if (segmented && inputs.Length > 1)
         {
@@ -225,12 +240,12 @@ public sealed class MediaSession(string directory)
         args.AddRange(["-c", "copy", output]);
         await Run("ffmpeg", args, ct);
         verifying?.Invoke();
-        await Validate(output, output, options, seconds, expected ?? new(), ct);
+        await Validate(output, output, options, seconds, expected, ct);
     }
 
     /// <summary>
     /// 比较待发布媒体的实际信息与目标规格。input 是已下载输入或暂存成品，
-    /// target 提供用户确认的扩展名和预期容器。校验失败抛出 InvalidDataException，
+    /// target 提供用户确认的扩展名，expected 提供策略声明的容器与轨道要求。校验失败抛出 InvalidDataException，
     /// 让调用方保留原始输入供重新封装或继续排障。
     /// </summary>
     public async Task Validate(string input, string target, MediaOptions options, long seconds,
@@ -256,21 +271,12 @@ public sealed class MediaSession(string directory)
         var audio = streams.Where(n => Field(n, "codec_type") == "audio").ToArray();
         var wantedVideo = options.Mode == MediaMode.Audio ? 0 : 1;
         var wantedAudio = options.Mode == MediaMode.Video ? 0 : 1;
-        var ext = Path.GetExtension(target).ToLowerInvariant();
-        var formats = Field(format, "format_name").Split(',');
-        var container = ext switch
-        {
-            ".mp4" or ".m4a" => formats.Contains("mp4") && Field(format?["tags"], "major_brand").Trim() != "qt",
-            ".mkv" => formats.Contains("matroska"),
-            ".eac3" => formats.Contains("eac3"),
-            ".flac" => formats.Contains("flac"),
-            ".mp3" => formats.Contains("mp3"),
-            _ => false,
-        };
+        var container = expected.Container.MatchesPath(target)
+            && expected.Container.MatchesFormat(Field(format, "format_name"), Field(format?["tags"], "major_brand"));
         var length = new FileInfo(input).Length;
         var chapters = (probe["chapters"] as JsonArray)?.Count ?? 0;
         // MP4 章节还可能带一个 QuickTime 文本数据轨。视频和音频的数量仍须精确匹配。
-        var chapterTracks = ext == ".mp4" && chapters > 0
+        var chapterTracks = expected.Container.ProbeFormat == "mp4" && chapters > 0
             ? streams.Count(s => Field(s, "codec_type") == "data" && Field(s, "codec_tag_string") == "text")
             : 0;
         if (

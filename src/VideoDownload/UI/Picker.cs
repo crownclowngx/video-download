@@ -161,7 +161,7 @@ public partial class MainWindow
         {
             try
             {
-                await target.Expand(ct);
+                await s.Expand(target, ct);
             }
             catch (LoginRequired e)
             {
@@ -329,7 +329,7 @@ public partial class MainWindow
                     async ct =>
                     {
                         while (s.Nodes.FirstOrDefault(n => !n.LoadOnlyOnDemand && s.CanExpand(n)) is { } branch)
-                            await branch.Expand(ct);
+                            await s.Expand(branch, ct);
                         s.Expanded.UnionWith(s.Nodes.Where(n => !n.LoadOnlyOnDemand || !n.HasMore).Select(n => n.Id));
                     }
                 ),
@@ -360,7 +360,7 @@ public partial class MainWindow
             var (node, depth, self, more) = item;
             if (more)
                 return Pad(B(node.State == LoadState.Failed ? "重试加载" : "加载更多",
-                    () => _ = LoadBranch(s, node.Expand), "down", "accent"), depth * 16);
+                    () => _ = LoadBranch(s, ct => s.Expand(node, ct)), "down", "accent"), depth * 16);
             var content = RowContent(node);
             var branch = !self && (node.HasMore || node.Children.Count > 0);
             var file = branch ? null : node.File;
@@ -408,12 +408,12 @@ public partial class MainWindow
                     async ct =>
                     {
                         if (s.CanExpand(node))
-                            await node.Expand(ct);
+                            await s.Expand(node, ct);
                         s.Expanded.Add(node.Id);
                         // 按需加载后才能确定是否省略中间行。同一次展开直接展示文件。
                         var details = RowContent(node);
                         if (details != node && s.CanExpand(details))
-                            await details.Expand(ct);
+                            await s.Expand(details, ct);
                     }
                 );
             }
@@ -571,7 +571,7 @@ public partial class MainWindow
             "",
             "primary"
         );
-        submit.IsEnabled = files.Count > 0 || unexpanded;
+        submit.IsEnabled = files.Count > 0 || unexpanded || s.MissingSelections.Any();
         submit.MinWidth = 132;
         var actions = H(9, B("取消", Back, "", "outline"), submit);
         if (pending.Count > 0)
@@ -609,9 +609,42 @@ public partial class MainWindow
     private async Task ShowFilePreview(Selection s, Node node)
     {
         var file = node.File!;
+        var options = s.For(node);
         FilePreview? preview = null;
-        await Run("正在读取附件…", async ct =>
-            preview = await sites.All[file.Site].Preview(file, s.For(node), ct));
+        for (var attempt = 0; ; attempt++)
+        {
+            LoginRequired? blocked = null;
+            await Run("正在读取附件…", async ct =>
+            {
+                try
+                {
+                    node = await s.ResolvePreview(node.Id, file, options, ct)
+                        ?? throw new InvalidOperationException("账号变化后无法确认原文件或规格，请重新核对目录。");
+                    file = node.File!;
+                    var result = await sites.All[file.Site].Preview(file, options, ct);
+                    ct.ThrowIfCancellationRequested();
+                    preview = result;
+                }
+                catch (LoginRequired e) when (!ct.IsCancellationRequested)
+                {
+                    blocked = e;
+                }
+            });
+            if (closing || selection != s)
+                return;
+            if (blocked == null)
+                break;
+
+            var site = blocked.Site ?? file.Site;
+            if (attempt > 0 || !sites.Accounts.ContainsKey(site))
+            {
+                await Tell("暂时无法预览", blocked.Message);
+                return;
+            }
+            if (!await Dialog("登录后预览", Wrap(blocked.Message), "登录 " + sites.All[site].Name, "稍后再说")
+                || !await Login(site, focusId: node.Id) || closing || selection != s)
+                return;
+        }
         if (preview?.Image is { } bytes)
         {
             using var stream = new MemoryStream(bytes);
