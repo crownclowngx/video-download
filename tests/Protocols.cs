@@ -483,6 +483,75 @@ try
     Check(privateSelection.Plan(dir).Single().Output.File.Key == "v3", "同位置的新资源不继承旧文件的已提交状态");
 
     // 父目录未选，子目录被明确选中但还没有加载出任何文件。
+    var parentId = "A";
+    var paths = new Node("departments", "院系")
+    {
+        RefreshOnIdentityChange = true, LoaderSite = "docs",
+        LoadPage = _ => Task.FromResult(new ChildPage([new Node(parentId, "院系")
+        {
+            Children = { new Node("bundle", "资料包") { Children = { Item("memo", pdf with { Key = parentId }) } } },
+        }])),
+    };
+    var chosen = Session(paths);
+    await chosen.Expand(paths, default);
+    chosen.Select("bundle");
+    parentId = "B";
+    await chosen.RefreshIdentity("docs", default);
+    Check(chosen.MissingSelections.Single() == "资料包" && (await Inspect(chosen)).Ready.Count == 0,
+        "整枝选择不跟随同标识目录移动到另一条路径");
+    parentId = "A";
+    await chosen.RefreshIdentity("docs", default);
+    Check(!chosen.MissingSelections.Any() && chosen.Plan(dir).Single().Output.File.Key == "A",
+        "原路径重新出现后恢复整枝选择");
+
+    var visits = 0;
+    var extra = 0;
+    var accessible = true;
+    var campus = new Node("classes", "选修")
+    {
+        RefreshOnIdentityChange = true, LoaderSite = "docs",
+        LoadPage = _ => Task.FromResult(new ChildPage([
+            Item("public", pdf), new Node("explored", "补充资料")
+            {
+                LoadOnlyOnDemand = true,
+                LoadPage = _ =>
+                {
+                    visits++;
+                    return Task.FromResult(new ChildPage(accessible ? [Item("handout", pdf with { Key = $"copy-{visits}" })] : [],
+                        accessible ? _ => { extra++; return Task.FromResult(new ChildPage([])); } : null));
+                },
+            },
+            new Node("untouched", "未探索") { LoadOnlyOnDemand = true,
+                LoadPage = _ => { extra++; return Task.FromResult(new ChildPage([])); } },
+        ])),
+    };
+    var learning = Session(campus);
+    await learning.Expand(campus, default);
+    await learning.Expand(campus.Children[1], default);
+    await learning.RefreshIdentity("docs", default);
+    await learning.ResolveSelected(default);
+    Check(visits == 2 && extra == 0 && (await Inspect(learning)).Ready.Select(x => x.Output.File.Key)
+        .SequenceEqual(["pdf", "copy-2"]), "换号恢复继承勾选的已探索页，不请求下一页或旁支");
+    accessible = false;
+    await learning.RefreshIdentity("docs", default);
+    Check(learning.MissingSelections.Single() == "补充资料" && (await Inspect(learning)).Ready.Single().Node.Id == "public",
+        "已探索内容消失需确认，公开文件仍能独立提交");
+
+    var available = true;
+    var own = new Node("own", "个人资料")
+    {
+        LoadOnlyOnDemand = true, RefreshOnIdentityChange = true,
+        LoadPage = _ => Task.FromResult(new ChildPage(available ? [Item("paper", pdf)] : [])),
+    };
+    var selfRefresh = Session(new Node("catalog", "目录") { Children = { own } });
+    await selfRefresh.Expand(own, default);
+    available = false;
+    await selfRefresh.RefreshIdentity("library", default);
+    Check(selfRefresh.MissingSelections.Single() == "个人资料", "按需目录自身刷新为空也要提示");
+    available = true;
+    await selfRefresh.RefreshIdentity("library", default);
+    Check(!selfRefresh.MissingSelections.Any() && selfRefresh.Plan(dir).Count == 1, "按需目录自身恢复后解除提示");
+
     var chapterState = "present";
     var chapterLoads = 0;
     Node Chapter() => new("chapter", "未展开的课程")

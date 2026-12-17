@@ -136,11 +136,7 @@ public partial class MainWindow
         samples.Clear();
         checkedOptions.Clear();
         needsLogin = null;
-        var flags = s.Effective();
-        var target = s.Nodes.FirstOrDefault(n =>
-            s.NeedsResolution(n, flags) && n.OptionalTypes.Length > 0 && n.Children.Count > 0
-        );
-        if (target != null)
+        if (s.OptionalSample() is { } target)
         {
             try
             {

@@ -427,6 +427,20 @@ if (queue.Jobs.Single(j => j.Source == "radio").Files.Single().Output.Options.Me
     is not { Audio: "AAC", Container: "mka", Mode: MediaMode.Audio })
     throw new Exception("纯音频容器与音频编码未独立保存");
 Console.WriteLine("PASS 独立音频容器从选择到提交保留编码和后缀");
+foreach (var shape in new[] { "self", "child" })
+{
+    var before = sampleSite.AppendixLoads;
+    Controls<TextBox>().First().Text = shape;
+    Click("解析链接");
+    Expect("2 个文件");
+    Click("全部文件");
+    Expect("附录.txt");
+    Click("关闭");
+    if (sampleSite.AppendixLoads != before + 1)
+        throw new Exception("不同正文位置的附录都应预取一次");
+    Click("返回");
+}
+Console.WriteLine("PASS 正文挂在自身或子节点时，附录预取和清单一致");
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
@@ -559,8 +573,9 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
     private bool firstAttempt = true;
     public Queue<Exception> Failures { get; } = [];
     public MediaOptions? LastBook { get; private set; }
+    public int AppendixLoads { get; private set; }
     public bool BookChapters { get; set; } = true;
-    public bool Matches(string input) => Id == "test" ? input is "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book" or "radio"
+    public bool Matches(string input) => Id == "test" ? input is "self" or "child" or "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book" or "radio"
         : Id == "second" && input == "local-B";
 
     public IEnumerable<string> ExtractInputs(string text) =>
@@ -568,6 +583,24 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
 
     public Task<Catalog> Resolve(string input, CancellationToken ct)
     {
+        if (input is "self" or "child")
+        {
+            Resource main = new(Id, "main", "讲义", "pdf", "", "", "main");
+            Resource appendix = new(Id, "appendix", "附录", "txt", "", "", "appendix");
+            var heading = new Node("heading", "讲义")
+            {
+                File = input == "self" ? main : null,
+                OptionalTypes = [new(appendix.Kind, "附录")],
+                LoadPage = _ =>
+                {
+                    AppendixLoads++;
+                    return Task.FromResult(new ChildPage([new Node("a", "附录") { File = appendix }]));
+                },
+            };
+            if (input == "child")
+                heading.Children.Add(new("m", "讲义") { File = main });
+            return Task.FromResult(new Catalog(Id, "讲义", input, null, heading, null, [heading.Id], [], []));
+        }
         if (input == "library-private")
         {
             if (partner?.Account == null)
