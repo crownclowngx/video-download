@@ -59,9 +59,8 @@ public partial class MainWindow
             MediaToolSettings(),
             Line(Pad(T("全部站点与账号", 16, "Text", true), 0, 12), true)
         );
-        foreach (var pair in sites.All)
+        foreach (var site in sites.All.Keys.Union(sites.Accounts.Keys))
         {
-            var site = pair.Key;
             var auth = sites.Accounts.GetValueOrDefault(site);
             var row = H(6);
             var identity = auth == null ? "无需登录" : auth.Account ?? "未登录";
@@ -107,7 +106,7 @@ public partial class MainWindow
                 );
             }
             data.Children.Add(
-                Col("*,Auto", V(3, T(pair.Value.Name), T(identity, 13, "SecondaryText")), row)
+                Col("*,Auto", V(3, T(auth?.Name ?? sites.All[site].Name), T(identity, 13, "SecondaryText")), row)
             );
         }
         _ = Dialog("设置", data, null, "完成", 564);
@@ -251,7 +250,7 @@ public partial class MainWindow
                 Padding = new Thickness(5),
                 IsVisible = false,
             };
-            var text = sites.All[auth.Site].Name + " · " + auth.Method;
+            var text = auth.Name + " · " + auth.Method;
             var screen = Dialog(text, V(15, display, messageBlock), null, "稍后再说", 460);
             var end = dismiss;
             Avalonia.Media.Imaging.Bitmap? bitmap = null;

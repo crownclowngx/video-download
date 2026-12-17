@@ -12,7 +12,7 @@
 
 ### 沿一次下载阅读代码
 
-1. [公共契约](../src/VideoDownload/Core/Contracts.cs)中的 `Sites` 汇集所有 `ISite` 和可选的 `IAuthProvider`。[InputResolver](../src/VideoDownload/Core/InputResolver.cs) 由启动入口注入，保留提取方和历史规格。首次解析和单条重试共用同一请求，最新结果决定是否登录和登录到哪里。站点将入口位置、默认勾选、快捷范围和目录规则放进 `Catalog`。
+1. [公共契约](../src/VideoDownload/Core/Contracts.cs)中的 `Sites` 汇集所有 `ISite` 和可选的 `IAuthProvider`。[InputResolver](../src/VideoDownload/Core/InputResolver.cs) 由启动入口注入，保留提取方和历史规格。URL、资源库新增、历史重开和单条重试都经该入口。首次解析和单条重试共用同一请求，最新结果决定是否登录和登录到哪里。站点将入口位置、默认勾选、快捷范围和目录规则放进 `Catalog`。
 2. [选择器](../src/VideoDownload/UI/Picker.cs)对 URL 和资源库使用同一入口。[Selection](../src/VideoDownload/Core/Selection.cs) 按树上的继承与例外计算勾选，按文件生成保存预览。附件和正文可分别重试。
 3. [提交](../src/VideoDownload/UI/Submission.cs)先补全所选分支，再交给 [Preflight](../src/VideoDownload/Core/Preflight.cs) 核对可用性、重名、重复任务与可用空间。[账号交互](../src/VideoDownload/UI/Accounts.cs)保留选择会话，登录完成后更新可用选项。
 4. [DownloadQueue](../src/VideoDownload/Core/DownloadQueue.cs) 负责调度、取消和最终发布。[Workspace](../src/VideoDownload/Core/Workspace.cs) 保存稳定引用、输出意图及任务状态。重启后中断项等待手动继续。
@@ -54,19 +54,25 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 按[通用下载契约](protocol-evolution.md)声明类型标识、可选分页和输出规格。每个文件显式声明类型标识，固定格式文件提供扩展名即可省略输出选项。不同类型可按组设置，单个文件可以覆盖。来源声明可选格式和成品后缀，选择器统一生成预览。预检返回的后缀改变时，返回选择页重新确认。公共层不推断编码与后缀的对应关系。
 
-节点可用 `LoadOnlyOnDemand` 明确标记只能由用户展开或直接选中的延迟子目录。该标记用于逐步探索的分支，避免继承勾选和「展开全部」请求整张图。已加载的内容仍参与普通选择和提交。[NodePages](../src/VideoDownload/Core/NodePages.cs) 管理游标、并发请求和身份失效。选择会话内统一调用 `Selection.Expand`，手动展开使用 `Selection.CanExpand`，补全、清单、提交按钮和预检统一使用 `Selection.NeedsResolution` 的判定。身份相关的延迟目录须显式设置 `RefreshOnIdentityChange`，与类型过滤独立。用 `LoaderSite` 指明账号来源。从第一页重新加载时，适配器必须重建该轮分页专用的游标和去重集合。当前目录和批量待选目录一同失效，旧行只保留给选择恢复。独立分支可继续补全，用户确认后才部分提交。
+节点可用 `LoadOnlyOnDemand` 明确标记只能由用户展开或直接选中的延迟子目录。该标记用于逐步探索的分支，避免继承勾选和「展开全部」请求整张图。已加载的内容仍参与普通选择和提交。[NodePages](../src/VideoDownload/Core/NodePages.cs) 管理游标、并发请求和身份失效。恢复路径、延迟关闭类型和寻找原单选文件由选择会话处理。选择会话内统一调用 `Selection.Expand`，手动展开使用 `Selection.CanExpand`，补全、清单、提交按钮和预检统一使用 `Selection.NeedsResolution` 的判定。身份相关的延迟目录须显式设置 `RefreshOnIdentityChange`，与类型过滤独立。用 `LoaderSite` 指明账号来源。从第一页重新加载时，适配器必须重建该轮分页专用的游标和去重集合。当前目录和批量待选目录一同失效，旧行只保留给选择恢复。独立分支可继续补全，用户确认后才部分提交。
 
 文件格式使用 `Options.Format`。媒体能力集中在 [MediaProfile](../src/VideoDownload/Core/MediaProfile.cs)，分别由 `OutputProfile.Media` 声明静态能力、`Availability.Media` 返回当前候选、`Options.Media` 保存有效选择。站点在预检时确认可校验的目标格式并估算暂存空间，执行时用 `MediaExpectation` 声明容器与编码。共享工具核对后缀、实际容器、轨道和编码。预检只汇总可提交文件的成品和额外暂存字节，直接保存的文件无需预留双份。
 
 换号恢复先区分分支和文件。父目录未选时，明确勾选的未展开目录仍是恢复目标。整枝跟随新目录，单文件按 `Node.Id`、`Site`、`Key` 核对，替换和缺失均需用户确认。单文件覆盖及提交记录采用相同的标识范围。历史没有节点路径，仍按稳定资源引用匹配。
 
-媒体配置通过 `MediaProfile.ChapterModes` 声明允许内嵌章节的模式。选择器和有效规格使用同一判断。画质候选通过 `MediaQualityChoice` 提供数值上限与文案。只保存有效规格，详见[选项适用范围](protocol-evolution.md#22-分开可选能力用户选择确认成品)。
+每种 `MediaModeProfile` 独立声明容器、原生音频或固定后缀，以及是否支持章节。选择器和有效规格使用同一判断。`MediaQualityChoice` 提供配置组内的数值上限与文案，不从全局偏好复制画质值。只保存有效规格，详见[选项适用范围](protocol-evolution.md#22-分开可选能力用户选择确认成品)。
 
 ### 登录与权限
 
 遵循[通用登录能力与站点策略](authentication.md)。按当前操作、文件和规格判断访问条件。建议登录可跳过，只有必须登录的部分进入待登录流程。公共协调器按注册信息调用站点策略，视图按交互类型展示，成功后复查权限并恢复触发位置。
 
 登录、重新登录和退出统一进入 [IdentityChanged](../src/VideoDownload/UI/Accounts.cs)。先失效该身份相关的待选目录并清理样本，当前选择页已关闭也要执行。仅当前会话立即复查选中分支和临时预览目标。队列的待登录项由实际授权站点解除。
+
+授权服务可单独实现 `IAuthProvider`，提供自己的名称和身份标识。设置列出下载站点与授权方的并集。资源库每次添加一个入口，登录返回后复用原解析请求。
+
+### 选择会话与任务快照
+
+`Resource` 保留类型、计数、候选和预览能力。`Output.File` 只保留 `ResourceRef(Site, Key)`。预检从当前节点读取能力，队列和历史只使用稳定引用、路径和有效规格。登录或重开后，单文件意图与当前规格存在差异时，预检隔离该文件并展示差异。接受变化只更新选择会话，下一次提交重新核对。
 
 ## 模块边界与后续讨论
 

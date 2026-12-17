@@ -2,11 +2,7 @@ namespace VideoDownload.Providers.Bilibili;
 
 public sealed partial class BiliCatalog
 {
-    internal static readonly OutputProfile ReplayProfile = VideoProfile with
-    {
-        Id = "replay",
-        Media = VideoProfile.Media! with { ChapterModes = null },
-    };
+    internal static readonly OutputProfile ReplayProfile = PlaybackProfile("replay", false);
     private const string ReplayCenter = "https://link.bilibili.com/p/center/index#/user-center/my-record";
     private const string LiveApi = "https://api.live.bilibili.com";
 

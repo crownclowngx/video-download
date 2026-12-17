@@ -51,7 +51,7 @@ public sealed partial class BiliSite(
             return await ReplayPlayback(p, ct);
         if (p.Source == BiliSource.Interactive)
             await catalog.ValidateGraph(p, ct);
-        var quality = o.MaxHeight switch
+        var quality = o.QualityLimit switch
         {
             360 => 16,
             480 => 32,
@@ -140,7 +140,7 @@ public sealed partial class BiliSite(
             if (source.Direct != null)
             {
                 if (options.Codec != "" || options.Audio != "" || options.AudioTrack != "" || options.Range != ""
-                    || options.FrameRate > 0 || options.AudioBitrate > 0 || options.MaxHeight > 0)
+                    || options.FrameRate > 0 || options.AudioBitrate > 0 || options.QualityLimit > 0)
                     return new(Access.Denied, "当前直出回放未提供可选规格，请用自动规格。");
                 return new(Extension: options.Mode == MediaMode.Audio ? "m4a" : options.Container.ToLowerInvariant());
             }
@@ -217,11 +217,10 @@ public sealed partial class BiliSite(
         CancellationToken token
     )
     {
-        var file = output.File;
-        var p = Part.Read(file.Key);
-        if (!file.Media)
+        var p = Part.Read(output.File.Key);
+        if (p.Kind != "media")
         {
-            progress.Report(new("正在保存" + file.Type));
+            progress.Report(new("正在保存附件"));
             var asset = await ReadAttachment(p, output.Options, token);
             if (asset.Image != null)
                 await File.WriteAllBytesAsync(output.Path, asset.Image, token);
@@ -335,7 +334,7 @@ public sealed partial class BiliSite(
             var expected = new MediaExpectation(ContainerFor(output), ProbeCodec(video?.Codec),
                 segmented && options.Mode == MediaMode.Audio ? "aac" : ProbeCodec(audio?.Codec),
                 video?.Width ?? 0, video?.PixelHeight ?? 0, options.FrameRate, chapters.Count,
-                MaxShortEdge: options.MaxHeight);
+                MaxShortEdge: options.QualityLimit);
             void Verify() => progress.Report(new("正在校验成品", done, done, Recovery.Step));
             if (segmented && tracks.Count == 1 && chapters.Count == 0
                 && options.Mode == MediaMode.VideoAndAudio && options.Container == "MP4")

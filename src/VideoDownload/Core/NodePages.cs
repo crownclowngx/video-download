@@ -1,16 +1,7 @@
 namespace VideoDownload.Core;
 
-// 节点路径用于定位。显式文件另存稳定引用，不持有旧节点、能力或加载器。
-internal record FileIntent(string Site, string Key, string Title)
-{
-    public bool Matches(Node node) => node.File is { } file && file.Site == Site && file.Key == Key;
-}
-
-internal record RefreshTarget(string Title, string[] Path, FileIntent? File = null)
-{
-    public bool Matches(Node node) => node.Id == Path[^1]
-        && (File?.Matches(node) ?? (node.File != null || node.HasMore || node.Children.Count > 0));
-}
+// 返回是否还需继续读取下一页。调用方决定哪些路径需要恢复。
+internal delegate Task<bool> RestorePage(List<Node> items, CancellationToken token);
 internal record LoadIssue(string Message, bool RequiresLogin = false, string? Site = null);
 
 /// <summary>一次目录加载的游标、请求和身份刷新状态。只替换本加载器产生的子树。</summary>
@@ -30,11 +21,11 @@ internal sealed class NodePages(Node owner)
     private readonly List<Node> fetched = [];
 
     /// <summary>每次只提交完整的一页。保留失败前的游标，允许原地重试。</summary>
-    public Task Expand(CancellationToken token, IEnumerable<RefreshTarget>? targets = null)
+    public Task Expand(CancellationToken token, RestorePage? restore = null)
     {
         if (pending is { IsCompleted: false })
             return pending.WaitAsync(token);
-        pending = ReadPage(refreshPending, token, targets);
+        pending = ReadPage(refreshPending, token, restore);
         return pending;
     }
 
@@ -49,35 +40,7 @@ internal sealed class NodePages(Node owner)
             refreshPending = true;
     }
 
-    // 仅在尚未发布的新页上恢复原路径。找不到中间目录时不遍历无关分支。
-    private static async Task RestorePaths(List<Node> roots, Dictionary<string, RefreshTarget> remaining,
-        CancellationToken token)
-    {
-        var nodes = roots.SelectMany(n => n.Walk()).ToDictionary(n => n.Id);
-        foreach (var (id, target) in remaining.ToArray())
-        {
-            if (!nodes.ContainsKey(id))
-            {
-                for (var i = 0; i + 1 < target.Path.Length; i++)
-                {
-                    if (!nodes.TryGetValue(target.Path[i], out var parent))
-                        continue;
-                    var childId = target.Path[i + 1];
-                    while (!nodes.ContainsKey(childId) && !nodes.ContainsKey(id) && parent.HasMore)
-                    {
-                        var start = parent.Children.Count;
-                        await parent.Expand(token);
-                        foreach (var child in parent.Children.Skip(start).SelectMany(n => n.Walk()))
-                            nodes.Add(child.Id, child);
-                    }
-                }
-            }
-            if (nodes.TryGetValue(id, out var found) && target.Matches(found))
-                remaining.Remove(id);
-        }
-    }
-
-    private async Task ReadPage(bool refresh, CancellationToken token, IEnumerable<RefreshTarget>? targets)
+    private async Task ReadPage(bool refresh, CancellationToken token, RestorePage? restore)
     {
         var loader = refresh ? firstPage : Next;
         if (loading || loader == null)
@@ -91,7 +54,7 @@ internal sealed class NodePages(Node owner)
             var previous = refresh ? fetched.ToHashSet() : null;
             var retained = previous == null ? owner.Children : owner.Children.Where(n => !previous.Contains(n));
             var ids = retained.Select(n => n.Id).ToHashSet();
-            var remaining = targets?.ToDictionary(t => t.Path[^1]);
+            var moreTargets = false;
             var incoming = new List<Node>();
             var count = 0;
             var next = loader;
@@ -105,9 +68,9 @@ internal sealed class NodePages(Node owner)
                     return;
                 if (page.Items.Any(n => !ids.Add(n.Id)))
                     throw new InvalidDataException("目录中存在重复节点，请重新解析。");
-                if (remaining is { Count: > 0 })
+                if (restore != null)
                 {
-                    await RestorePaths(page.Items, remaining, token);
+                    moreTargets = await restore(page.Items, token);
                     token.ThrowIfCancellationRequested();
                     if (version != identityVersion)
                         return;
@@ -115,7 +78,7 @@ internal sealed class NodePages(Node owner)
                 incoming.AddRange(page.Items);
                 next = page.Next;
                 count++;
-            } while (refresh && next != null && (count < pages || remaining?.Count > 0));
+            } while (refresh && next != null && (count < pages || moreTargets));
             if (previous != null)
             {
                 owner.Children.RemoveAll(previous.Contains);

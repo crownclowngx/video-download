@@ -7,6 +7,8 @@ namespace VideoDownload.Core;
 public sealed class Preflight
 {
     public List<(Node Node, Output Output)> Ready { get; } = [];
+    public record SpecChange(Node Node, Options Requested, Options Proposed);
+    public List<SpecChange> Changes { get; } = [];
     public List<string> Problems { get; } = [];
     public HashSet<string> LoginSites { get; } = [];
     public List<string> Renamed { get; } = [];
@@ -19,8 +21,8 @@ public sealed class Preflight
     public int UnknownSizes { get; private set; }
     public bool Estimated { get; private set; }
 
-    // 输出记录还带有文案、计数、临时候选等无关信息，不能直接依赖记录相等性。
-    private readonly record struct Identity(string Site, string Key, Options Options, string Path)
+    // 任务身份使用稳定引用、有效规格与规范化路径。
+    private readonly record struct Identity(ResourceRef File, Options Options, string Path)
     {
         public static Identity For(Output output)
         {
@@ -28,8 +30,7 @@ public sealed class Preflight
             // Selection.For 已在生成清单时去除了无关选项，队列保存同一份有效规格。
             var path = System.IO.Path.GetFullPath(output.Path);
             return new(
-                file.Site,
-                file.Key,
+                file,
                 output.Options,
                 OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path
             );
@@ -79,11 +80,17 @@ public sealed class Preflight
             if (stale.Contains(node))
                 continue;
             // 逐文件询问对应站点。同一父节点下的附件和正文可以有不同身份要求。
-            var file = output.File;
+            var file = node.File!;
             var name = Path.GetFileName(output.Path);
             if (file.Profile is { } profile && !profile.Supports(output.Options))
             {
                 result.Problems.Add(name + " · 所选规格已不可用，请调整。");
+                continue;
+            }
+            if (selection.ChangedIntent(node, output.Options) is { } requested)
+            {
+                result.Changes.Add(new(node, requested, output.Options));
+                result.Problems.Add(name + " · 原输出规格已变化，请确认当前规格。");
                 continue;
             }
             var availability = await sites.Inspect(file, output.Options, token);

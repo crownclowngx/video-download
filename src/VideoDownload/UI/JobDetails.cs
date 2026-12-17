@@ -210,7 +210,7 @@ public partial class MainWindow
         ToolTip.SetTip(name, path);
         var actions = H(4);
         var status = T("", 13);
-        var icon = Icon(file.Output.File.Media ? "video" : "file");
+        var icon = Icon(file.Output.Options.Media != null ? "video" : "file");
         var info = V(4, Col("Auto,*,Auto", icon, Pad(name, 8), status));
         var row = Col("*,Auto", info, actions);
         Status? previous = null;

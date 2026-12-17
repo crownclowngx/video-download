@@ -108,14 +108,14 @@ var categorized = await site.Resolve("ep98", default);
 Check(categorized.Root.Children.Select(n => n.Title).SequenceEqual(["正片", "特别篇", "附加内容"])
     && new Selection(categorized).Plan(dir).Single().Node.Title == "特别篇"
     && categorized.Root.Children[2].Walk().All(n => n.File == null), "剧集分类、特别篇定位与未发布");
-var media = selected.Plan(dir)[0].Output.File;
+var media = selected.Plan(dir)[0].Node.File!;
 Check((await site.Inspect(media, new(), default)) is { Bytes: 12, TemporaryBytes: 12 },
     "多段媒体由策略声明合并暂存空间");
 var firstMedia = selected.Plan(dir)[0].Node;
 selected.SetBatch(media, new(Media: new(Container: "MKV")));
-selected.Override(firstMedia, new(Media: new(Mode: MediaMode.Audio, Audio: "FLAC", MaxHeight: 720)));
+selected.Override(firstMedia, new(Media: new(Mode: MediaMode.Audio, Audio: "FLAC", QualityLimit: 720)));
 var biliPlan = selected.Plan(dir);
-Check(biliPlan[0].Output.Path.EndsWith(".flac") && biliPlan[0].Output.Options.Media!.MaxHeight == 0
+Check(biliPlan[0].Output.Path.EndsWith(".flac") && biliPlan[0].Output.Options.Media!.QualityLimit == 0
     && biliPlan.Skip(1).All(p => p.Output.Path.EndsWith(".mkv")), "B 站批量 MKV 与单文件 FLAC");
 selected.Override(firstMedia, null);
 foreach (var (codec, ext) in new[] { ("", "m4a"), ("AAC", "m4a"), ("E-AC-3", "eac3") })
@@ -260,8 +260,8 @@ var job = new Job
     Directory = dir,
     Files =
     [
-        new Entry(new(file, Path.Combine(dir, "main.pdf"), new())) { State = Status.Running },
-        new Entry(new(file with { Key = "bad" }, Path.Combine(dir, "extra.pdf"), new()))
+        new Entry(new(file.Reference, Path.Combine(dir, "main.pdf"), new())) { State = Status.Running },
+        new Entry(new(file.Reference with { Key = "bad" }, Path.Combine(dir, "extra.pdf"), new()))
         {
             State = Status.Paused,
         },
@@ -298,7 +298,7 @@ Check(
         && new Workspace(local).Data.Jobs[0].Finished != null,
     "仅补下失败文件并归档"
 );
-var published = new Entry(new(file, Path.Combine(dir, "published.pdf"), new())) { State = Status.Paused };
+var published = new Entry(new(file.Reference, Path.Combine(dir, "published.pdf"), new())) { State = Status.Paused };
 var interrupted = new Job { Title = "已经发布", Source = "source", Directory = dir, Files = [published] };
 restored.Data.Jobs.Add(interrupted);
 await File.WriteAllTextAsync(published.Output.Path, "published");
@@ -382,7 +382,7 @@ Check(branch.Walk().Single(n => n.Title == "返回起点").HasMore, "选择整�
 selectedPath.Select(path.Id);
 var firstClip = interactive.Root.Walk().First(n => n.File?.Media == true).File!;
 Check(pathMedia.Length == 2 && pathMedia[0].Key == firstClip.Key
-    && selectedPath.Plan(dir).Count(output => output.Output.File.Media) == 2
+    && selectedPath.Plan(dir).Count(output => output.Node.File!.Media) == 2
     && branch.Walk().Single(n => n.Title == "循环").Note?.Contains("循环") == true
     && branch.Walk().Single(n => n.Title == "返回起点").HasMore,
     "路径按顺序交付，汇合片段使用同一引用，循环停止递归");
@@ -478,7 +478,14 @@ if (MediaTools.HasPair(toolDir))
     await session.Validate(Work("lossless.m4a"), Work("verified.m4a"), new(Mode: MediaMode.Audio), 3,
         new(new("m4a", "mp4"), AudioCodec: "alac"), ct);
     Console.WriteLine("PASS 同一 M4A 容器按声明校验 AAC 与 ALAC");
-    var book = new MediaProfile([MediaMode.Audio], ChapterModes: [MediaMode.Audio]);
+    var broadcast = new MediaProfile([new(MediaMode.Audio, Containers: [
+        new("m4a", "M4A", "m4a"), new("mka", "Matroska", "mka")])]);
+    var radio = broadcast.Effective(new(MediaMode.Audio, Audio: "AAC", Container: "mka"));
+    var radioPath = Work("broadcast." + broadcast.Choice(radio)!.Extension);
+    await session.Mux([Work("sound.m4a")], false, radioPath, radio, 3, ct,
+        new(new("mka", "matroska"), AudioCodec: "aac"));
+    Check(File.Exists(radioPath), "AAC 从 M4A 无损封装到 MKA，FFprobe 独立核对容器与编码");
+    var book = new MediaProfile([new(MediaMode.Audio, CanEmbedChapters: true)]);
     var narration = book.Effective(new(MediaMode.Audio, EmbedChapters: true));
     await session.Mux([Work("sound.m4a")], false, Work("book.m4a"), narration, 3, ct,
         new(new("m4a", "mp4"), AudioCodec: "aac", Chapters: 2),
@@ -505,7 +512,7 @@ if (MediaTools.HasPair(toolDir))
     await Encode(["-f", "lavfi", "-i", "color=black:size=180x320:rate=24", "-t", "1",
         "-c:v", "libx264", Work("portrait.mp4")]);
     var portrait = new MediaExpectation(new("mp4", "mp4"), "h264", Width: 180, Height: 320);
-    var videoOnly = new MediaOptions(Mode: MediaMode.Video, MaxHeight: 100);
+    var videoOnly = new MediaOptions(Mode: MediaMode.Video, QualityLimit: 100);
     await session.Validate(Work("portrait.mp4"), Work("portrait.mp4"), videoOnly, 1, portrait, ct);
     await session.Validate(Work("portrait.mp4"), Work("portrait.mp4"), videoOnly, 1,
         portrait with { MaxShortEdge = 180 }, ct);
@@ -521,7 +528,7 @@ if (MediaTools.HasPair(toolDir))
     phaseB.Assets["/song.m4a"] = await File.ReadAllBytesAsync(Work("sound.m4a"), ct);
     phaseB.RedirectMusic = true;
     var musicWork = Directory.CreateDirectory(Work("music")).FullName;
-    await extended.Download(new(songFile, Path.Combine(musicWork, "verified.m4a"), songOptions), musicWork, false,
+    await extended.Download(new(songFile.Reference, Path.Combine(musicWork, "verified.m4a"), songOptions), musicWork, false,
         new Progress<Transfer>(), ct);
     Check(File.Exists(Path.Combine(musicWork, "verified.m4a")) && phaseB.UsedMediaRedirect,
         "原生音频下载、可信 CDN 重定向和 FFprobe 核验");
@@ -545,7 +552,7 @@ if (MediaTools.HasPair(toolDir))
     phaseB.Assets["/vod/joined.ts"] = ts.SelectMany(segment => segment).ToArray();
     phaseB.Playlists["/vod/main.m3u8"] = tsManifest.AppendLine("#EXT-X-ENDLIST").ToString();
     var hlsWork = Directory.CreateDirectory(Work("hls")).FullName;
-    var replayOutput = new Output(replayFile, Path.Combine(hlsWork, "verified.mp4"), replayOptions);
+    var replayOutput = new Output(replayFile.Reference, Path.Combine(hlsWork, "verified.mp4"), replayOptions);
     await extended.Download(replayOutput, hlsWork, false, new Progress<Transfer>(), ct);
     Check(File.Exists(replayOutput.Path) && phaseB.FullAssetReads == ts.Length + 1,
         "真实 TS 清单的连续字节范围、时间线断点、无损封装与成品校验");
@@ -582,10 +589,10 @@ if (MediaTools.HasPair(toolDir))
         picture/source.m3u8
         """;
     var multiTrack = await extended.Inspect(replayFile, replayOptions, ct);
-    var explicitHls = new Options(Media: replayOptions.Media! with { MaxHeight = 180, Codec = "AVC", AudioTrack = "audio:普通话", FrameRate = 24 });
+    var explicitHls = new Options(Media: replayOptions.Media! with { QualityLimit = 180, Codec = "AVC", AudioTrack = "audio:普通话", FrameRate = 24 });
     var separateWork = Directory.CreateDirectory(Work("separate")).FullName;
     var separate = Path.Combine(separateWork, "verified.mp4");
-    await extended.Download(new(replayFile, separate, explicitHls), separateWork, false, new Progress<Transfer>(), ct);
+    await extended.Download(new(replayFile.Reference, separate, explicitHls), separateWork, false, new Progress<Transfer>(), ct);
     Check(multiTrack.Media!.AudioTracks?.Single().Id == "audio:普通话" && File.Exists(separate),
         "真实 fMP4 初始化段、独立音轨、规格选择、封装与 FFprobe 核验");
     Check(!phaseB.CookieOnAssets, "登录不会将凭据写入媒体及清单请求");
@@ -594,7 +601,7 @@ if (MediaTools.HasPair(toolDir))
     var downloaded = Work("bilibili-direct.mp4");
     var stages = new List<string>();
     var liveSite = new BiliSite(api, new BiliCatalog(api), transfer, new MediaTools(local, restored));
-    await liveSite.Download(new(media, downloaded, new(Media: a with { FrameRate = 0 })), dir, false,
+    await liveSite.Download(new(media.Reference, downloaded, new(Media: a with { FrameRate = 0 })), dir, false,
         new DownloadProgress(update => stages.Add(update.Stage)), ct);
     Check(stages.Contains("正在刷新下载地址") && !stages.Contains("正在合并媒体")
         && handler.UsedBackup && File.ReadAllBytes(downloaded).SequenceEqual(handler.DirectMedia),

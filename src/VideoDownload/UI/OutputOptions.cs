@@ -5,6 +5,9 @@ namespace VideoDownload;
 
 public partial class MainWindow
 {
+    // 切换模式时只在当前编辑范围记住容器，不把隐藏的容器写入任务或偏好。
+    private readonly Dictionary<(OptionGroup Group, string? Node, ResourceRef? File, MediaMode Mode), string> containersByMode = [];
+
     // 按候选序号回传值。文案可以重复或翻译，不从显示字符串反推配置。
     private static ComboBox Pick<TValue>(
         IEnumerable<TValue> source, TValue current, Func<TValue, string> label, Action<TValue> change)
@@ -67,9 +70,22 @@ public partial class MainWindow
                 MediaMode.Video => "仅视频",
                 _ => "视频 + 音频",
             };
+            void SwitchMode(MediaMode mode)
+            {
+                var id = target?.Id;
+                var reference = target?.File?.Reference;
+                if (currentMedia.Container != "")
+                    containersByMode[(key, id, reference, currentMedia.Mode)] = currentMedia.Container;
+                // 首次进入某模式时，只复用目标模式也声明支持的容器。
+                var container = containersByMode.GetValueOrDefault((key, id, reference, mode))
+                    ?? modes.Select(m => containersByMode.GetValueOrDefault((key, id, reference, m)))
+                        .FirstOrDefault(c => c != null && media.For(mode)?.Containers?.Any(f => f.Id == c) == true)
+                    ?? "";
+                ChangeMedia(media.ChangeMode(currentMedia with { Container = container }, mode));
+            }
             rows.Add(Col("*,Auto", title, modes.Length == 1 && modes.Contains(currentMedia.Mode)
                 ? T(Name(currentMedia.Mode), 13, "SecondaryText")
-                : Pick(modes, currentMedia.Mode, Name, mode => ChangeMedia(media.ChangeMode(currentMedia, mode)))));
+                : Pick(modes, currentMedia.Mode, Name, SwitchMode)));
         }
         if (nodes.Length > 1)
         {
@@ -117,11 +133,11 @@ public partial class MainWindow
             if (o.Mode != MediaMode.Audio)
             {
                 var qualities = choices?.Qualities ?? [];
-                if (qualities.Length > 0 || o.MaxHeight > 0)
-                    Row("视频清晰度", Pick(qualities.Select(q => q.Limit).Prepend(0), o.MaxHeight,
+                if (qualities.Length > 0 || o.QualityLimit > 0)
+                    Row("视频清晰度", Pick(qualities.Select(q => q.Limit).Prepend(0), o.QualityLimit,
                         limit => limit == 0 ? "最佳可用"
                             : qualities.FirstOrDefault(q => q.Limit == limit)?.Label ?? $"上限 {limit}",
-                        limit => ChangeMedia(o with { MaxHeight = limit })));
+                        limit => ChangeMedia(o with { QualityLimit = limit })));
             }
             var expanded = advanced.Contains(key);
             rows.Add(B("更多媒体选项", () =>
@@ -132,10 +148,11 @@ public partial class MainWindow
             }, expanded ? "down" : "chev", "muted"));
             if (expanded)
             {
+                var modeProfile = capabilities.For(o.Mode);
+                if (modeProfile?.Containers is { Length: > 0 } containers)
+                    Row("输出容器", Formats(containers, o.Container, v => ChangeMedia(o with { Container = v })));
                 if (o.Mode != MediaMode.Audio)
                 {
-                    if (capabilities.Containers is { Length: > 0 } containers)
-                        Row("输出容器", Formats(containers, o.Container, v => ChangeMedia(o with { Container = v })));
                     Spec("视频编码", choices?.Codecs, o.Codec, v => ChangeMedia(o with { Codec = v }));
                     Spec("动态范围", choices?.Ranges, o.Range, v => ChangeMedia(o with { Range = v }));
                     if (choices?.FrameRates is { Length: > 0 } || o.FrameRate > 0)
@@ -146,7 +163,7 @@ public partial class MainWindow
                     rows.Add(Check("写入章节", o.EmbedChapters, value => ChangeMedia(o with { EmbedChapters = value })));
                 if (o.Mode != MediaMode.Video)
                 {
-                    if (o.Mode == MediaMode.Audio && capabilities.AudioFiles is { } audio)
+                    if (modeProfile?.NativeFiles is { Length: > 0 } audio)
                     {
                         var available = audio.Where(f => f.Id == "" || choices?.Audio == null
                             || choices.Audio.Contains(f.Id)).ToArray();

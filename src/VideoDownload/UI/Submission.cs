@@ -17,7 +17,8 @@ public partial class MainWindow
         panel.Margin = new Thickness(0, 14, 12, 16);
         var rows = panel.Children;
         var flags = s.Effective();
-        var hints = s.Nodes.Where(n => flags[n.Id] && n.HasMore).SelectMany(n => n.OptionalTypes);
+        var hints = s.Nodes.Where(n => flags[n.Id] && n.HasMore).SelectMany(n => n.OptionalTypes)
+            .Concat(s.DeferredTypes);
         var files = s.Nodes.Where(n => n.File != null && !s.IsSubmitted(n))
             .Select(n => n.File!).ToLookup(f => f.Kind);
         var types = files.Select(g => new TypeHint(g.Key, g.First().Type, g.First().Default))
@@ -34,9 +35,9 @@ public partial class MainWindow
                 message = "";
                 Draw();
             });
-            var chosen = plan.Where(p => p.Output.File.Kind == key).ToList();
-            var groups = chosen.Where(p => p.Output.File.Profile != null)
-                .GroupBy(p => OptionGroup.For(p.Output.File)).ToArray();
+            var chosen = plan.Where(p => p.Node.File!.Kind == key).ToList();
+            var groups = chosen.Where(p => p.Node.File!.Profile != null)
+                .GroupBy(p => OptionGroup.For(p.Node.File!)).ToArray();
             var count = files[key].Count();
             if (groups.Length != 1)
                 rows.Add(Col("*,Auto", check, T(count == 0 ? "待查询" : $"{chosen.Count} / {count}", 13, "SecondaryText")));
@@ -121,6 +122,24 @@ public partial class MainWindow
         return panel;
     }
 
+    private static string Describe(Options options)
+    {
+        if (options.Media is not { } m)
+            return options.Format == "" ? "固定格式" : options.Format;
+        var mode = m.Mode switch
+        {
+            MediaMode.Audio => "仅音频",
+            MediaMode.Video => "仅视频",
+            _ => "视频 + 音频",
+        };
+        string[] parts = [mode, m.Container, m.Codec, m.Audio, m.Range,
+            m.QualityLimit > 0 ? $"画质上限 {m.QualityLimit}" : "",
+            m.FrameRate > 0 ? $"{m.FrameRate} fps" : "",
+            m.AudioBitrate > 0 ? $"{m.AudioBitrate / 1000m} kb/s" : "",
+            m.AudioTrack == "" ? "" : "指定音轨", m.EmbedChapters ? "写入章节" : ""];
+        return string.Join(" · ", parts.Where(p => p.Length > 0));
+    }
+
     /// <summary>
     /// 提交分两个阶段。若仍有未知分支，先补全目录并返回给用户复核。
     /// 清单确定后才预检权限、磁盘与冲突，并以最终确认结果生成任务。
@@ -169,9 +188,21 @@ public partial class MainWindow
                 T($"可执行 {readyFiles.Count} 份 · {DownloadSize(report.KnownBytes, report.UnknownSizes, report.Estimated)}",
                     12, "SecondaryText")
             );
+            if (report.Changes.Count > 0)
+            {
+                foreach (var change in report.Changes)
+                    blocked.Children.Add(Wrap($"{change.Node.Title} · {Describe(change.Requested)} → {Describe(change.Proposed)}"));
+                blocked.Children.Add(B("采用当前规格并返回核对", () =>
+                {
+                    dismiss?.Invoke();
+                    foreach (var change in report.Changes)
+                        s.Override(change.Node, change.Proposed);
+                    Draw();
+                }, "", "accent"));
+            }
             foreach (var site in report.LoginSites.Where(sites.Accounts.ContainsKey))
                 blocked.Children.Add(
-                    B("登录 " + sites.All[site].Name, () => _ = Login(site), "link", "accent")
+                    B("登录 " + sites.Accounts[site].Name, () => _ = Login(site), "link", "accent")
                 );
             if (
                 !await Dialog(
@@ -201,8 +232,8 @@ public partial class MainWindow
         var catalog = s.Catalog;
         var title = catalog.Title;
         if (
-            readyFiles.All(pair => !string.IsNullOrEmpty(pair.Output.File.CountId))
-            && readyFiles.Select(pair => pair.Output.File.CountKey).Distinct().Count() == 1
+            readyFiles.All(pair => !string.IsNullOrEmpty(pair.Node.File!.CountId))
+            && readyFiles.Select(pair => pair.Node.File!.CountKey).Distinct().Count() == 1
             && readyFiles[0].Node.Title != title
         )
             title += " · " + readyFiles[0].Node.Title;
@@ -217,7 +248,7 @@ public partial class MainWindow
         };
         queue.Jobs.Add(job);
         var previous = new Dictionary<string, Options>(settings.ProfilePreferences);
-        s.Remember(readyFiles.Select(p => p.Output));
+        s.Remember(readyFiles.Select(p => p.Node));
         queue.Save();
         if (queue.StorageError != null)
         {

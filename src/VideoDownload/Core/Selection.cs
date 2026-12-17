@@ -2,6 +2,18 @@ using System.Runtime.ExceptionServices;
 
 namespace VideoDownload.Core;
 
+// 节点路径用于定位。显式文件另存稳定引用，不持有旧节点、能力或加载器。
+internal record FileIntent(ResourceRef Reference, string Title, TypeHint Type, bool Selected)
+{
+    public bool Matches(Node node) => node.File?.Reference == Reference;
+}
+
+internal record RefreshTarget(string Title, string[] Path, FileIntent? File = null)
+{
+    public bool Matches(Node node) => node.Id == Path[^1]
+        && (File?.Matches(node) ?? (node.File != null || node.HasMore || node.Children.Count > 0));
+}
+
 /// <summary>
 /// 一次内容选择会话，与 Avalonia 控件生命周期独立。折叠、筛选和切换主题都能重新绘制同一份状态。
 /// branches 保存子树的选择意图，exceptions 只覆盖节点自身的文件，二者均不依赖加载顺序。
@@ -12,16 +24,40 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     public HashSet<string> Expanded { get; } = [catalog.Root.Id];
     public HashSet<string> Folders { get; } =
         catalog.Folders.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
-    private readonly HashSet<(string Node, string Site, string Key)> submitted = [];
+    private readonly HashSet<(string Node, ResourceRef File)> submitted = [];
     public bool Numbered { get; set; } = true;
     private readonly Dictionary<TypeKey, bool> enabled = [];
     private readonly Dictionary<OptionGroup, Options> grouped = [];
-    private readonly Dictionary<(string Node, string Site, string Key), Options?> overrides = [];
-    private readonly Dictionary<(string Site, string Key), Options> history = [];
-    private readonly Dictionary<(string Site, string Key, Options Options), string> verified = [];
+    private readonly Dictionary<(string Node, ResourceRef File), Options?> overrides = [];
+    private readonly Dictionary<ResourceRef, Options> history = [];
+    private readonly Dictionary<(ResourceRef File, Options Options), string> verified = [];
     // 明确勾选的节点若在新身份下消失，保留标题供用户在预检时确认。
     private readonly Dictionary<string, Dictionary<string, RefreshTarget>> missing = [];
-    public IEnumerable<string> MissingSelections => missing.Values.SelectMany(items => items.Values).Select(t => t.Title);
+    private bool Active(RefreshTarget target) =>
+        target.File is not { } file || Enabled(file.Type.Key, file.Type.Enabled);
+
+    // 父目录未选且旧行已隐藏时，仍要能在面板重新开启原先单选的文件类型。
+    internal IEnumerable<TypeHint> DeferredTypes =>
+        exceptions.Values.Where(intent => intent.Selected).Select(intent => intent.Type);
+
+    public IEnumerable<string> MissingSelections =>
+        missing.Values.SelectMany(items => items.Values).Where(Active).Select(t => t.Title);
+
+    // 外层目录已换新，关闭的可选项仍保留路径。重新启用时只补齐路径上尚未找到的下一层。
+    private bool NeedsTarget(Node node)
+    {
+        foreach (var (owner, items) in missing)
+        foreach (var target in items.Values)
+        {
+            if (!Active(target))
+                continue;
+            var i = node.Id == owner ? 0 : Array.IndexOf(target.Path, node.Id) + 1;
+            if ((i > 0 || node.Id == owner) && i < target.Path.Length
+                && !node.CurrentChildren.Any(child => child.Id == target.Path[i]))
+                return true;
+        }
+        return false;
+    }
     private readonly Settings preferences = settings ?? new();
 
     public bool Enabled(TypeKey key, bool initial)
@@ -45,7 +81,9 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
             return value;
         Options?[] candidates = [
             preferences.ProfilePreferences.GetValueOrDefault(group.PreferenceKey),
-            preferences.DefaultOptions,
+            // 画质数值仅在同一配置组内可比较。
+            preferences.DefaultOptions is { Media: { } media } global
+                ? global with { Media = media with { QualityLimit = 0 } } : preferences.DefaultOptions,
         ];
         foreach (var candidate in candidates.OfType<Options>())
         {
@@ -63,8 +101,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     // null 是显式恢复统一设置，避免下一次预览再次套用历史值。
     public void Override(Node node, Options? value) => overrides[Position(node)] = value;
 
-    private static (string Node, string Site, string Key) Position(Node node) =>
-        (node.Id, node.File!.Site, node.File.Key);
+    private static (string Node, ResourceRef File) Position(Node node) =>
+        (node.Id, node.File!.Reference);
 
     public bool IsSubmitted(Node node) => node.File != null && submitted.Contains(Position(node));
 
@@ -75,15 +113,19 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     }
 
     private Options? Individual(Node node) => overrides.TryGetValue(Position(node), out var value)
-        ? value : history.GetValueOrDefault((node.File!.Site, node.File.Key));
+        ? value : history.GetValueOrDefault(node.File!.Reference);
 
     public bool HasOverride(Node node) => Individual(node) != null;
+
+    // 偏好允许回退。历史和单文件指定的成品若因能力变化丢失选项，必须先确认。
+    internal Options? ChangedIntent(Node node, Options proposed) =>
+        Individual(node) is { } requested && requested != proposed ? requested : null;
 
     // 历史按稳定引用回填，延迟加载的文件也可命中。多种历史规格不能任意选取其中一种。
     public bool Restore(IEnumerable<Output> outputs)
     {
         bool ambiguous = false;
-        foreach (var group in outputs.GroupBy(o => (o.File.Site, o.File.Key)))
+        foreach (var group in outputs.GroupBy(o => o.File))
         {
             var choices = group.Select(o => o.Options).Distinct().ToList();
             if (choices.Count == 1)
@@ -117,23 +159,23 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         return node;
     }
 
-    public void Remember(IEnumerable<Output> submitted)
+    public void Remember(IEnumerable<Node> submitted)
     {
-        foreach (var file in submitted.Select(o => o.File).Where(f => f.Profile != null)
+        foreach (var file in submitted.Select(n => n.File!).Where(f => f.Profile != null)
             .DistinctBy(OptionGroup.For))
             preferences.ProfilePreferences[OptionGroup.For(file).PreferenceKey] = file.Profile!.Effective(Batch(file));
     }
 
     internal void ConfirmExtension(Resource file, Options options, string extension) =>
-        verified[(file.Site, file.Key, options)] = extension;
+        verified[(file.Reference, options)] = extension;
 
     public string[]? ScopeIds { get; private set; } = catalog.Initial;
     private readonly Dictionary<string, bool> branches = catalog.Initial.ToDictionary(
         id => id,
         _ => true
     );
-    // 缺少记录表示继承，null 表示明确取消，选中时绑定该位置的原文件。
-    private readonly Dictionary<string, FileIntent?> exceptions = [];
+    // 选中和取消都绑定原资源。替代项不能冒充单选目标，也不继承原文件的取消。
+    private readonly Dictionary<string, FileIntent> exceptions = [];
     public IEnumerable<Node> Nodes => Catalog.Root.CurrentTree();
 
     /// <summary>
@@ -159,7 +201,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         ForgetMissing(node, self);
         if (self)
         {
-            exceptions[node.Id] = value && node.File is { } file ? new(file.Site, file.Key, node.Title) : null;
+            if (node.File is { } file)
+                exceptions[node.Id] = new(file.Reference, node.Title, new(file.Kind, file.Type, file.Default), value);
             return;
         }
         foreach (var item in node.Walk())
@@ -213,11 +256,14 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
     /// <summary>
     /// 最终可提交状态还要排除已提交文件和临时关闭的类型，过滤不会清除手动勾选。
     /// </summary>
-    public bool Picked(Node n, Dictionary<string, bool> flags) =>
-        n.File is { } file
-        && !IsSubmitted(n)
-        && Enabled(file)
-        && (exceptions.TryGetValue(n.Id, out var intent) ? intent?.Matches(n) == true : flags[n.Id]);
+    public bool Picked(Node n, Dictionary<string, bool> flags)
+    {
+        if (n.File is not { } file || IsSubmitted(n) || !Enabled(file))
+            return false;
+        if (!exceptions.TryGetValue(n.Id, out var intent))
+            return flags[n.Id];
+        return intent.Selected ? intent.Matches(n) : !intent.Matches(n) && flags[n.Id];
+    }
 
     private bool ExplicitBranch(Node node) => branches.GetValueOrDefault(node.Id);
 
@@ -235,8 +281,8 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
             return false;
         if (flags[node.Id] && (!node.LoadOnlyOnDemand || ExplicitBranch(node)))
             return true;
-        return node.RefreshPending && (missing.ContainsKey(node.Id)
-            || node.LoadedNodes.Any(child => ExplicitBranch(child) || Picked(child, flags)));
+        return NeedsTarget(node) || node.RefreshPending
+            && node.LoadedNodes.Any(child => ExplicitBranch(child) || Picked(child, flags));
     }
 
     internal IEnumerable<Node> PendingResolution()
@@ -297,7 +343,7 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         void Collect(Node child)
         {
             path.Add(child.Id);
-            if (exceptions.GetValueOrDefault(child.Id) is { } intent)
+            if (exceptions.GetValueOrDefault(child.Id) is { Selected: true } intent)
                 targets[child.Id] = new(intent.Title, path.ToArray(), intent);
             else if (ExplicitBranch(child))
                 targets[child.Id] = new(child.Title, path.ToArray());
@@ -309,13 +355,49 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
         }
         foreach (var child in node.LoadedRoots)
             Collect(child);
-        await node.Refresh(focus == null ? targets.Values : targets.Values.Append(focus), token);
+        var remaining = targets.Values.Where(Active).ToDictionary(t => t.Path[^1]);
+        if (focus != null)
+            remaining[focus.Path[^1]] = focus;
+        await node.Refresh(async (items, ct) =>
+        {
+            if (remaining.Count > 0)
+                await RestorePaths(items, remaining, ct);
+            return remaining.Count > 0;
+        }, token);
         if (node.RefreshPending)
             return;
 
         if (targets.Count > 0)
             missing[node.Id] = targets;
         ReconcileMissing();
+    }
+
+    // 仅在尚未发布的新页上恢复原路径。找不到中间目录时不遍历无关分支。
+    private async Task RestorePaths(List<Node> roots, Dictionary<string, RefreshTarget> remaining,
+        CancellationToken token)
+    {
+        var nodes = roots.SelectMany(n => n.Walk()).ToDictionary(n => n.Id);
+        foreach (var (id, target) in remaining.ToArray())
+        {
+            if (!nodes.ContainsKey(id))
+            {
+                for (var i = 0; i + 1 < target.Path.Length; i++)
+                {
+                    if (!nodes.TryGetValue(target.Path[i], out var parent))
+                        continue;
+                    var childId = target.Path[i + 1];
+                    while (!nodes.ContainsKey(childId) && !nodes.ContainsKey(id) && CanExpand(parent))
+                    {
+                        var start = parent.Children.Count;
+                        await parent.Expand(token);
+                        foreach (var child in parent.Children.Skip(start).SelectMany(n => n.Walk()))
+                            nodes.Add(child.Id, child);
+                    }
+                }
+            }
+            if (nodes.TryGetValue(id, out var found) && target.Matches(found))
+                remaining.Remove(id);
+        }
     }
 
     private void ReconcileMissing()
@@ -384,14 +466,14 @@ public sealed class Selection(Catalog catalog, Settings? settings = null)
                     );
                 var prefix = Numbered && number != null && !alreadyNumbered ? number + " " : "";
                 var options = For(node);
-                var ext = verified.GetValueOrDefault((file.Site, file.Key, options))
+                var ext = verified.GetValueOrDefault((file.Reference, options))
                     ?? file.Profile?.Choice(options)?.Extension ?? file.Extension;
                 // 无效后缀只在预览中使用安全占位，预检会明确拒绝。
                 if (!OutputProfile.ValidExtension(ext))
                     ext = "invalid";
                 var name = Safe(prefix + node.Title) + "." + ext;
                 outputs.Add(
-                    (node, new Output(file, Path.Combine(path, name), options))
+                    (node, new Output(file.Reference, Path.Combine(path, name), options))
                 );
             }
             foreach (var child in node.CurrentChildren)

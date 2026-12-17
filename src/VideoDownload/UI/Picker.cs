@@ -103,6 +103,7 @@ public partial class MainWindow
         if (result.Request.History is { } options && !selection.Restore(options))
             message = "历史中同一资源有多种输出规格，请重新确认。";
         editing.Clear();
+        containersByMode.Clear();
         treePosition = optionsPosition = default;
         scrollToEntry = true;
         advanced.Clear();
@@ -155,8 +156,8 @@ public partial class MainWindow
                     $"附件列表暂不可用，可重试或取消相关类型。{LocalData.Reason(e)}";
             }
         }
-        foreach (var group in s.Plan(saveTo).Where(p => p.Output.File.Profile != null)
-            .GroupBy(p => OptionGroup.For(p.Output.File)))
+        foreach (var group in s.Plan(saveTo).Where(p => p.Node.File!.Profile != null)
+            .GroupBy(p => OptionGroup.For(p.Node.File!)))
         {
             var sample = group.FirstOrDefault(p => p.Node.Id == editing.GetValueOrDefault(group.Key));
             if (sample.Node == null)
@@ -208,7 +209,7 @@ public partial class MainWindow
     {
         var catalog = s.Catalog;
         var plan = s.Plan(saveTo);
-        var files = plan.Select(v => v.Output.File).ToList();
+        var files = plan.Select(v => v.Node.File!).ToList();
         var site = sites.All[catalog.Site];
         var crumb = H(
             6,
@@ -623,7 +624,7 @@ public partial class MainWindow
                 await Tell("暂时无法预览", blocked.Message);
                 return;
             }
-            if (!await Dialog("登录后预览", Wrap(blocked.Message), "登录 " + sites.All[site].Name, "稍后再说")
+            if (!await Dialog("登录后预览", Wrap(blocked.Message), "登录 " + sites.Accounts[site].Name, "稍后再说")
                 || !await Login(site, focusId: node.Id) || closing || selection != s)
                 return;
         }

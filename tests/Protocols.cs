@@ -19,6 +19,14 @@ var dir = Directory.CreateTempSubdirectory("shiliu-protocols-").FullName;
 var local = new LocalData(dir);
 try
 {
+    // 原快照含完整 Resource 和旧画质字段。读取后仅保留执行所需的信息。
+    var previous = System.Text.Json.JsonSerializer.Deserialize<Output>("""
+        {"File":{"Site":"talks","Key":"talk-1","TypeId":"lecture","Default":false},
+         "Path":"lecture.mp4","Options":{"Media":{"MaxHeight":720}}}
+        """)!;
+    Check(previous.File == new ResourceRef("talks", "talk-1") && previous.Options.Media?.QualityLimit == 720
+        && System.Text.Json.JsonSerializer.Deserialize<Output>(System.Text.Json.JsonSerializer.Serialize(previous)) == previous,
+        "旧任务保留稳定引用与画质上限，新快照可往返");
     var workspace = new Workspace(local);
     Check(workspace.Data.Jobs.Count == 0 && workspace.Data.ProfilePreferences.Count == 0,
         "新工作区没有任务和分组偏好");
@@ -29,8 +37,8 @@ try
     var pdf = new Resource("docs", "pdf", "资料", "pdf", "1", "场", TypeId: "handout");
     var audio = new Resource("tapes", "record", "录音", "m4a", "1", "场", TypeId: "sound", Media: true)
     {
-        Profile = new("recording", Media: new(Modes: [MediaMode.Audio],
-                AudioFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "无损", "flac")])),
+        Profile = new("recording", Media: new([new(MediaMode.Audio,
+                NativeFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "无损", "flac")])])),
     };
     var a = Item("a", data);
     var captions = new Resource("docs", "text", "字幕", "srt", "1", "场", TypeId: "caption")
@@ -63,9 +71,9 @@ try
     s.SetBatch(audio, new(Media: new(MediaMode.Audio, 1080, "HEVC", Audio: "FLAC")));
     var plan = s.Plan(dir);
     Check(plan.Select(p => Path.GetExtension(p.Output.Path)).SequenceEqual([".json", ".csv", ".flac", ".pdf"])
-        && s.For(c).Media!.Codec == "" && s.For(c).Media!.MaxHeight == 0 && s.For(c).Media!.Container == "",
+        && s.For(c).Media!.Codec == "" && s.For(c).Media!.QualityLimit == 0 && s.For(c).Media!.Container == "",
         "固定讲义、纯音频、数据格式及逐文件覆盖互不影响");
-    s.Remember(plan.Select(p => p.Output));
+    s.Remember(plan.Select(p => p.Node));
     workspace.Save();
     var reopened = Session(root, new Workspace(local).Data);
     Check(reopened.For(b).Format == "json" && reopened.For(c).Media!.Audio == "FLAC", "按站点、类型和配置组保存批量偏好");
@@ -83,7 +91,7 @@ try
     recordings.SetBatch(audio, exact);
     recordings.Override(c, exact);
     var tracks = recordings.Plan(dir).Select(p => p.Output).ToArray();
-    recordings.Remember(tracks);
+    recordings.Remember([c, other]);
     var recovered = Session(recordings.Catalog.Root, recordingSettings);
     Check(tracks[0].Options == exact && tracks[1].Options.Media is { Audio: "AAC", AudioTrack: "" }
         && recordingSettings.ProfilePreferences.Values.Single().Media!.AudioTrack == ""
@@ -165,14 +173,14 @@ try
     Check(resolvedAgain.Catalog.Site == "tapes" && resolvedAgain.Request.History!.Single(o => o.File.Key == audio.Key)
         .Options == exact, "多轮失败后仍由原入口站点恢复历史单文件音轨");
 
-    var bookProfile = new MediaProfile([MediaMode.Audio, MediaMode.Video], ChapterModes: [MediaMode.Audio]);
+    var bookProfile = new MediaProfile([new(MediaMode.Audio, CanEmbedChapters: true), new(MediaMode.Video)]);
     var book = audio with { Profile = new("book", Media: bookProfile) };
     var bookSettings = new Settings();
     var books = Session(Item("book", book), bookSettings);
-    books.SetBatch(book, new(Media: new(MediaMode.Audio, MaxHeight: 720, Container: "MKV",
+    books.SetBatch(book, new(Media: new(MediaMode.Audio, QualityLimit: 720, Container: "MKV",
         AudioTrack: "private", EmbedChapters: true)));
     var savedBook = books.Plan(dir).Single().Output;
-    books.Remember([savedBook]);
+    books.Remember([books.Catalog.Root]);
     Check(savedBook.Options.Media == new MediaOptions(MediaMode.Audio, EmbedChapters: true)
         && bookSettings.ProfilePreferences.Values.Single() == savedBook.Options
         && !bookProfile.ChangeMode(savedBook.Options.Media!, MediaMode.Video).EmbedChapters,
@@ -183,6 +191,22 @@ try
         && (await Preflight.Check(Session(Item("book", book)), dir, bookSite, workspace, default)).Ready.Count == 1,
         "支持章节的音频将章节选项计入任务判重");
     workspace.Data.Jobs.Clear();
+    var tableNow = Item("export", data with { Profile = null });
+    var changedTable = Session(tableNow);
+    changedTable.Restore([new(data.Reference, "export.json", new(Format: "json"))]);
+    var lostFormat = await Inspect(changedTable);
+    Check(lostFormat.Ready.Count == 0 && lostFormat.Changes.Single().Requested.Format == "json"
+        && lostFormat.Problems.Single().Contains("export.csv"), "历史 JSON 变为固定 CSV 必须重新确认");
+    changedTable.Override(tableNow, lostFormat.Changes.Single().Proposed);
+    Check((await Inspect(changedTable)).Ready.Single().Output.Path.EndsWith("export.csv"),
+        "明确接受当前规格后再次预检才放行");
+    var simpleBook = Item("book", book with { Profile = new("simple", Media: new([new(MediaMode.Audio)])) });
+    var lost = Session(simpleBook);
+    lost.Restore([savedBook]);
+    var lostChapters = await Preflight.Check(lost, dir, bookSite, workspace, default);
+    Check(lostChapters.Ready.Count == 0 && lostChapters.Changes.Single().Requested.Media!.EmbedChapters
+        && !lostChapters.Changes.Single().Proposed.Media!.EmbedChapters, "历史章节能力消失不能静默降级");
+
     var lazyRequests = 0;
     var lazy = new Node("lazy", "后续选项")
     {
@@ -202,8 +226,37 @@ try
 
     var fixedVideo = new Resource("docs", "fixed", "视频", "mp4", "", "", "movie", Media: true)
     {
-        Profile = new("fixed-video", Media: new([MediaMode.VideoAndAudio])),
+        Profile = new("fixed-video", Media: new([new(MediaMode.VideoAndAudio)])),
     };
+    var qualitySettings = new Settings { DefaultOptions = new(Media: new(QualityLimit: 1080, Codec: "AVC")) };
+    var qualitySession = Session(Item("lecture", fixedVideo), qualitySettings);
+    Check(qualitySession.Batch(fixedVideo).Media is { QualityLimit: 0, Codec: "AVC" },
+        "全局偏好不传播来源自定义画质上限");
+    qualitySession.SetBatch(fixedVideo, new(Media: new(QualityLimit: 3)));
+    qualitySession.Remember([qualitySession.Catalog.Root]);
+    var remapped = fixedVideo with { Site = "tapes" };
+    Check(Session(Item("lecture", fixedVideo), qualitySettings).Batch(fixedVideo).Media!.QualityLimit == 3
+        && Session(Item("lecture", remapped), qualitySettings).Batch(remapped).Media!.QualityLimit == 0,
+        "按站点和配置组记忆画质档位，不传播给另一站点");
+
+    var radio = audio with { Site = "docs", Profile = new("radio", Media: new([
+        new(MediaMode.Audio, Containers: [new("m4a", "M4A", "m4a"), new("mka", "Matroska", "mka")])
+    ])) };
+    var radioNode = Item("radio", radio);
+    var radioSettings = new Settings();
+    var stream = Session(radioNode, radioSettings);
+    stream.SetBatch(radio, new(Media: new(MediaMode.Audio, Audio: "AAC", Container: "mka")));
+    var matroska = (await Inspect(stream)).Ready.Single().Output;
+    stream.Remember([radioNode]);
+    stream.Override(radioNode, new(Media: new(MediaMode.Audio, Audio: "AAC", Container: "m4a")));
+    var mpeg = (await Inspect(stream)).Ready.Single().Output;
+    Check(matroska.Path.EndsWith(".mka") && mpeg.Path.EndsWith(".m4a") && matroska.Options != mpeg.Options
+        && Session(radioNode, radioSettings).For(radioNode) == matroska.Options, "同一 AAC 编码独立选择容器，保留批量偏好和单文件规格");
+    workspace.Data.Jobs.Add(new Job { Title = "广播", Source = "radio", Directory = dir,
+        Files = [new(matroska with { Path = mpeg.Path })] });
+    Check((await Inspect(stream)) is { Ready.Count: 1, Renamed.Count: 1 },
+        "同路径不同音频容器进入冲突处理，不合并为重复任务");
+    workspace.Data.Jobs.Clear();
     var fixedNode = Item("fixed", fixedVideo);
     var withPreference = Session(fixedNode, new Settings
         { DefaultOptions = new(Media: new(Container: "MKV", EmbedChapters: true)) });
@@ -215,6 +268,43 @@ try
     Check((await Inspect(Session(fixedNode))).Problems.Single().Contains("已在队列"),
         "未声明的容器偏好不影响队列判重");
     workspace.Data.Jobs.Remove(existingVideo);
+
+    // 外层换号重建，内层可选加载器也必须遵守当前类型开关。
+    var noteCalls = 0;
+    var locked = false;
+    var notes = new Node("school", "课程")
+    {
+        LoaderSite = "docs", RefreshOnIdentityChange = true,
+        LoadPage = _ => Task.FromResult(new ChildPage([
+            Item("public", pdf),
+            new Node("notes", "私人笔记")
+            {
+                LoaderSite = "campus", OptionalTypes = [new(captions.Kind, "笔记")],
+                LoadPage = _ =>
+                {
+                    noteCalls++;
+                    if (locked) throw new LoginRequired("需校内授权");
+                    return Task.FromResult(new ChildPage([Item("personal", captions), Item("other", captions with { Key = "other" })]));
+                },
+            },
+        ])),
+    };
+    var school = Session(notes);
+    await school.ResolveSelected(default);
+    school.Toggle(notes.Children[1], false);
+    school.Toggle(notes.Children[1].Children[0], true, self: true);
+    school.Enable(captions.Kind, false);
+    locked = true;
+    await school.RefreshIdentity("docs", default);
+    var publicOnly = await Inspect(school);
+    Check(noteCalls == 1 && publicOnly.Problems.Count == 0 && publicOnly.LoginSites.Count == 0
+        && publicOnly.Ready.Single().Node.Id == "public", "换号不请求已关闭的嵌套私人笔记，公开讲义可提交");
+    locked = false;
+    school.Enable(captions.Kind, true);
+    await school.ResolveSelected(default);
+    Check(noteCalls == 2 && !school.MissingSelections.Any()
+        && (await Inspect(school)).Ready.Select(p => p.Node.Id).SequenceEqual(["public", "personal"]),
+        "重新启用后即使父目录未选也能按原引用恢复单份笔记");
 
     var refresh = 0;
     var reloadable = new Node("translations", "翻译")
@@ -400,12 +490,22 @@ try
     }
     currentFile = pdf;
     await single.RefreshIdentity("docs", default);
-    Check(!single.MissingSelections.Any() && single.Plan(dir).Single().Output.File == pdf, "原资源再次出现后恢复单选");
+    Check(!single.MissingSelections.Any() && single.Plan(dir).Single().Output.File == pdf.Reference, "原资源再次出现后恢复单选");
     currentFile = pdf with { Key = "replacement" };
     await single.RefreshIdentity("docs", default);
     single.Toggle(reports.Children.Single(), true, self: true);
-    Check(!single.MissingSelections.Any() && single.Plan(dir).Single().Output.File == currentFile,
+    Check(!single.MissingSelections.Any() && single.Plan(dir).Single().Output.File == currentFile.Reference,
         "用户可明确接受替代文件");
+
+    var inherited = Session(reports);
+    inherited.Toggle(reports.Children.Single(), false, self: true);
+    currentFile = pdf;
+    await inherited.RefreshIdentity("docs", default);
+    Check(inherited.Plan(dir).Single().Output.File == pdf.Reference,
+        "整枝跟随新资源，取消旧文件的例外不误伤同位置替代项");
+    currentFile = pdf with { Key = "replacement" };
+    await inherited.RefreshIdentity("docs", default);
+    Check(!inherited.Plan(dir).Any(), "原文件再次出现仍遵循单文件取消");
 
     var nestedVersion = 0;
     var unrelated = 0;
@@ -573,12 +673,12 @@ try
     var roundTrip = new Workspace(local);
     Check(!File.ReadAllText(local.Location("workspace.json")).Contains("结构化数据")
         && roundTrip.Data.Jobs.Last().Files.Single().Output.Options.Format == "csv"
-        && roundTrip.Data.Jobs.Last().Files.Single().Output.File.Profile == null,
+        && !File.ReadAllText(local.Location("workspace.json")).Contains("\"TypeId\""),
         "仅持久化输出意图，候选能力不写入任务");
     var paused = roundTrip.Data.Jobs.First().Files.Single();
     Check(paused.State == Status.Paused && paused.Output.Path == recording.Path
-        && paused.Output.Options == recording.Options && paused.Output.File.Kind == audio.Kind,
-        "暂停任务重启后保留路径、有效规格和类型标识");
+        && paused.Output.Options == recording.Options && paused.Output.File == audio.Reference,
+        "暂停任务重启后保留路径、有效规格和稳定引用");
     var queued = roundTrip.Data.Jobs.Last().Files.Single();
     queued.State = Status.Login;
     queued.LoginSite = "tapes";

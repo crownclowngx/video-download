@@ -44,18 +44,19 @@ ISite 的主要操作是 Matches、Resolve、Inspect、Download。支持分享�
 
 具体音轨 `AudioTrack` 只在单个资源内有效。单文件设置按节点、站点与资源键隔离，历史按稳定资源引用恢复。批量设置和偏好回填调用 `ForBatch` 去掉音轨 ID，仍保留编码与码率。多文件统一设置不列出样本的具体音轨。只有一份文件或切到单文件设置时可以选择。
 
-`MediaAvailability.Qualities` 按来源顺序提供 `MediaQualityChoice(Limit, Label)`。同一配置组内的 Limit 为唯一、稳定的正数上限。选择器保留 0 表示最佳可用，其他档位直接展示来源的名称，如“节省流量”。任务仍使用 `MaxHeight` 保存数值上限，文案变化不改变任务身份。共享工具不从档位推断像素要求。站点通过 `MediaExpectation.Width`、`Height` 指定精确宽高，按短边比较的来源可额外声明 `MaxShortEdge`。
+`MediaAvailability.Qualities` 按来源顺序提供 `MediaQualityChoice(Limit, Label)`。同一配置组内的 Limit 为唯一、稳定的正数上限。选择器保留 0 表示最佳可用，其他档位直接展示来源的名称，如“节省流量”。`QualityLimit` 保存数值上限，工作区沿用 `MaxHeight` 序列化键。全局默认不传播该值，配置组内可记忆，文案变化不改变任务身份。共享工具不从档位推断像素要求。站点通过 `MediaExpectation.Width`、`Height` 指定精确宽高，按短边比较的来源可额外声明 `MaxShortEdge`。
 
 | 选项 | 适用范围 | 批量设置和偏好 | 文件任务与判重 |
 | --- | --- | --- | --- |
 | Format | 声明互斥输出的普通文件 | 同配置组可统一设置和记忆 | 保存有效格式标识 |
-| Mode、Container | 媒体模式，非纯音频且声明可选容器时使用 Container | 可批量设置。固定容器不保存容器偏好 | 只保留适用字段 |
-| MaxHeight、Codec、Range、FrameRate | 含视频的模式 | 可批量设置和记忆 | 保留上限、编码、动态范围、帧率 |
+| Mode、Container | 任何声明可选容器的模式，含纯音频 | 可批量设置。固定容器不保存容器偏好 | 只保留适用字段 |
+| QualityLimit | 含视频的模式 | 同组批量设置与记忆，不读全局上限 | 保留数值上限 |
+| Codec、Range、FrameRate | 含视频的模式 | 可批量设置和记忆 | 保留编码、动态范围、帧率 |
 | Audio、AudioBitrate | 含音频的模式 | 可批量设置和记忆 | 保留音频编码、码率 |
 | AudioTrack | 含音频的具体文件 | 禁止批量传播和写入偏好 | 单文件标识随任务保存，按稳定引用恢复 |
-| EmbedChapters | 来源在 ChapterModes 中列出的模式，可包含纯音频 | 可批量设置和记忆 | 仅在支持时生效，未声明时清除 |
+| EmbedChapters | 来源声明 CanEmbedChapters 的模式，可包含纯音频 | 可批量设置和记忆 | 仅在支持时生效，未声明时清除 |
 
-章节显示和有效规格统一调用 `CanEmbedChapters`。例如有声书可声明 `new MediaProfile([MediaMode.Audio], ChapterModes: [MediaMode.Audio])`。站点仍须在 `Inspect` 核对具体文件是否具备章节、容器是否支持写入。
+章节显示和有效规格统一调用 `CanEmbedChapters`。例如有声书可声明 `new MediaProfile([new(MediaMode.Audio, CanEmbedChapters: true)])`。站点仍须在 `Inspect` 核对具体文件是否具备章节、容器是否支持写入。
 
 例如，同一门课里，录音只提供音频选项，讲义 PDF 直接保存，字幕选择 SRT 或 ASS。用户只勾选讲义时，无需查询录音规格、验证录音账号或安装媒体工具。同一资源若需同时交付两种字幕，适配器应声明两个独立文件。一个文件的格式下拉框只能选一种。
 
@@ -68,9 +69,9 @@ var data = new Resource("docs", "table-1", "数据表", "csv", "talk-1", "场", 
 };
 ```
 
-无可选容器时，`MediaProfile.Effective` 清空容器偏好，固定后缀取自文件。带候选列表时保留失效的显式选择，由预检提示调整。
+无可选容器时，`MediaProfile.Effective` 清空容器偏好。原生音频后缀取自对应候选，固定后缀取自文件。带候选列表时保留失效的显式选择，由预检提示调整。
 
-普通文件省略 Profile。可转换文件使用 Formats，首项为默认格式。媒体设置 `Resource.Media = true`，通过 `OutputProfile.Media` 声明 `MediaProfile`，包括 Modes 和可选的 Containers、AudioFiles、ChapterModes。原生音频候选以音频编码为标识，空标识表示自动选择。互斥候选的标识应唯一，显示名允许重复。静态候选不代表当前账号一定可用。
+普通文件省略 Profile。可转换文件使用 Formats，首项为默认格式。媒体设置 `Resource.Media = true`，通过 `OutputProfile.Media` 声明 `MediaProfile`，每个 `MediaModeProfile` 声明一种模式。`Containers` 用于独立选择容器，`NativeFiles` 用于按编码选择原生音频文件。两者互斥，都省略时使用固定后缀。原生音频候选以音频编码为标识，空标识表示自动选择。互斥候选的标识应唯一，显示名允许重复。静态候选不代表当前账号一定可用。
 
 
 | 文件 | 来源声明 | 选择后写入任务 |
@@ -84,11 +85,13 @@ var data = new Resource("docs", "table-1", "数据表", "csv", "talk-1", "场", 
 [媒体配置](../src/VideoDownload/Core/MediaProfile.cs)与文件格式独立。例如，录音站点可以在同一个容器内提供不同编码。站点按用户选择传入 `MediaExpectation.AudioCodec`，公共工具不能用后缀覆盖它。
 
 ```csharp
-var profile = new OutputProfile("recording", Media: new(
-    Modes: [MediaMode.Audio],
-    AudioFiles: [new("AAC", "普通", "m4a"), new("ALAC", "无损", "m4a")]));
+var profile = new OutputProfile("recording", Media: new([
+    new(MediaMode.Audio, NativeFiles: [new("AAC", "普通", "m4a"), new("ALAC", "无损", "m4a")])
+]));
 var choice = profile.Effective(new(Media: new(MediaMode.Audio, Audio: "ALAC")));
 ```
+
+同一 AAC 编码也可以分别保存到 M4A 和 MKA。此时使用 `new MediaModeProfile(MediaMode.Audio, Containers: [new("m4a", "M4A", "m4a"), new("mka", "Matroska", "mka")])`。编码由 `MediaAvailability.Audio` 提供，两项独立进入偏好和判重。切换模式后，隐藏的容器只在当前编辑范围内暂存。
 
 **从预览到执行的流程**
 
@@ -128,13 +131,15 @@ var choice = profile.Effective(new(Media: new(MediaMode.Audio, Audio: "ALAC")));
 ## 5. 任务持久化与回归
 
 - `Workspace` 按当前结构直接读写任务、历史和两级偏好。媒体选项使用 `Options.Media`，不迁移旧版平铺字段。
-- 工作区保存已确认的资源引用、有效输出规格、成品路径和任务状态。任务序列化排除 Profile、加载器、登录凭据和临时下载地址。重新启动后处理方应能只凭文件引用、Options 和路径完成任务。
+- 工作区保存 `Output(ResourceRef File, string Path, Options Options)` 和任务状态。`ResourceRef` 只有 Site 和 Key。计数、展示和选择能力从当前节点读取。任务序列化排除 Profile、加载器、登录凭据和临时下载地址。重新启动后处理方应能只凭文件引用、Options 和路径完成任务。
 - [Preflight](../src/VideoDownload/Core/Preflight.cs) 按处理方、稳定资源键、对该文件生效的规格和规范化路径比较，排除显示名、候选列表及其他文件的偏好。同一批和未完成队列采用相同规则。不同资源占用同一路径仍走冲突处理。
 - [再次下载](../src/VideoDownload/UI/Archive.cs)重新解析入口，按稳定引用回填已有规格。同一资源有多种历史规格时提示重新确认。未匹配的文件沿用本次偏好。原始链接的初始勾选仍由来源决定。
 
+偏好可以回退。对历史或单文件明确规格，若候选仍存在但指定值失效，应要求调整。若能力消失导致有效规格变化，例如 JSON 变为固定 CSV、原有章节无法写入，`Preflight.Changes` 列出原规格和当前提议，受影响文件不进入 Ready。选择“采用当前规格并返回核对”仅更新对应位置的单文件选择。取消保留原意图，其他文件可单独提交。
+
 | 验证入口 | 覆盖重点 |
 | --- | --- |
-| [协议回归](../tests/Protocols.cs) | 同编号跨站提取与重试、无账号 PDF、未展开目录换号、同位置替换文件、权限隔离、分页失败和取消、分组偏好、章节判重、路径确认、任务保存与重启 |
-| [站点与队列回归](../tests/Regression.cs) | 实际 M4A 双章节写入与校验、B 站合集定位、分 P、剧集、批量 MKV 与独立音频后缀、断点、附件补下 |
-| [桌面回归](../tests/Desktop.cs) | 退出选择页后换号、重试时授权目标变化、历史音轨、来源画质名称、有声书章节、CSV / JSON 单独覆盖与发布。固定响应驱动 B 站 P2 和整条视频切换、MKV / FLAC 与字幕预览 |
-| [界面验收](../design/acceptance.md) | T01–T06、A08–A12 和 S08–S09。真实站点权限、付费内容和断网场景仍需实测 |
+| [协议回归](../tests/Protocols.cs) | 同编号跨站提取与重试、无账号 PDF、关闭嵌套可选类型再恢复、历史规格变化、同编码多容器、画质隔离、未展开目录换号、同位置替换文件、权限隔离、分页失败和取消、分组偏好、章节判重、路径确认、任务保存与重启 |
+| [站点与队列回归](../tests/Regression.cs) | AAC 从 M4A 封装到 MKA、实际 M4A 双章节写入与校验、B 站合集定位、分 P、剧集、批量 MKV 与独立音频后缀、断点、附件补下 |
+| [桌面回归](../tests/Desktop.cs) | 独立授权方与资源库重试、历史章节差异、纯音频容器、退出选择页后换号、重试时授权目标变化、历史音轨、来源画质名称、有声书章节、CSV / JSON 单独覆盖与发布。固定响应驱动 B 站 P2 和整条视频切换、MKV / FLAC 与字幕预览 |
+| [界面验收](../design/acceptance.md) | T01–T06、A08–A14 和 S08–S18。真实站点权限、付费内容和断网场景仍需实测 |

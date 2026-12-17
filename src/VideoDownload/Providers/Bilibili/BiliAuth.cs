@@ -15,6 +15,7 @@ public sealed class BiliAuth : IAuthProvider
     private readonly string path;
     private readonly object identity = new();
     private long generation;
+    public string Name => "哔哩哔哩";
     public string Site => "bili";
     public string Method => "扫码登录";
     public string? Account { get; private set; }

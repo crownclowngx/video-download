@@ -33,7 +33,7 @@ public partial class MainWindow
     /// </summary>
     private async Task AddResource()
     {
-        var link = new TextBox { PlaceholderText = "视频或剧集链接" };
+        var link = new TextBox { PlaceholderText = "链接或分享文案" };
         if (
             !await Dialog(
                 "添加到资源库",
@@ -43,18 +43,42 @@ public partial class MainWindow
             )
         )
             return;
-        var source = link.Text?.Trim() ?? "";
-        await Run(
-            "正在解析资源…",
-            async ct =>
+        var requests = inputs.Prepare(link.Text?.Trim() ?? "");
+        if (requests.Length != 1)
+        {
+            await Tell("请提供一个资源入口", "每次可收藏一条链接或包含一个入口的分享文案。");
+            return;
+        }
+        var request = requests[0];
+        var attempted = new HashSet<string>();
+        while (!closing)
+        {
+            InputResult? result = null;
+            await Run("正在解析资源…", async ct => result = await inputs.Resolve(request, ct));
+            if (result is InputFailure failure)
             {
-                var catalog = await sites.Match(source).Resolve(source, ct);
-                if (settings.Library.Any(b => b.Matches(catalog.Key, sites)))
-                    throw new InvalidOperationException("资源库中已有此链接。");
-                settings.Library.Add(new(catalog.Title, catalog.Source, catalog.Cover, catalog.Site));
-                queue.Save();
+                if (failure.LoginSite is { } site && sites.Accounts.ContainsKey(site) && attempted.Add(site))
+                {
+                    if (await Login(site))
+                        continue;
+                    return;
+                }
+                await Tell("无法添加资源", failure.Reason);
+                return;
             }
-        );
+            if (result is not ResolvedInput ready || closing)
+                return;
+            var catalog = ready.Catalog;
+            if (settings.Library.Any(b => b.Matches(catalog.Key, sites)))
+            {
+                await Tell("资源库中已有此链接", catalog.Title);
+                return;
+            }
+            settings.Library.Add(new(catalog.Title, catalog.Source, catalog.Cover, catalog.Site));
+            queue.Save();
+            Draw();
+            return;
+        }
     }
 
     /// <summary>

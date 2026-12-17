@@ -28,7 +28,7 @@ var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Ban
     new MediaTools(local, workspace));
 var partner = new FixtureAuth("partner");
 var sampleSite = new FixtureSite(partner: partner);
-var sites = new Sites([sampleSite, new FixtureSite("partner"), bili], [auth, partner]);
+var sites = new Sites([sampleSite, new FixtureSite("second"), new FixtureSite("storage", partner), bili], [auth, partner]);
 var queue = new DownloadQueue(sites, workspace, new Bandwidth());
 var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace), new InputResolver(sites));
 window.Show();
@@ -94,6 +94,7 @@ Click("选择下载内容");
 Expect("1 节  ·  3 个文件");
 Click("设置");
 Expect("全部站点与账号");
+Expect("合作站点");
 
 // 从已有选择进入账号管理。取消第一次验证，再允许第二次完成，确认只恢复发起位置。
 Click("登录");
@@ -222,6 +223,18 @@ reopenPartner.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.Click
 Expect("站点乙资料");
 Click("下载队列");
 Console.WriteLine("PASS 同源字符串的跨站重试、收藏和重新打开互不覆盖");
+partner.Logout();
+Click("资源库");
+Click("添加资源");
+Controls<TextBox>().Last().Text = "收藏校内资料";
+var beforeLogin = partner.Logins;
+Click("解析并保存");
+Expect("校内资料");
+if (partner.Logins != beforeLogin + 1 || sites.All.ContainsKey("partner")
+    || workspace.Data.Library.Single(b => b.Source == "library-private").Site != "test")
+    throw new Exception("资源库未按独立授权方恢复分享入口");
+Console.WriteLine("PASS 纯授权方完成登录，资源库按原请求解析并收藏");
+Click("下载队列");
 Controls<TextBox>().First().Text = "local-A\nprivate";
 Click("解析链接");
 Click("设置");
@@ -344,16 +357,76 @@ SelectValue("仅视频");
 if (Controls<CheckBox>().Any(c => c.Content as string == "写入章节"))
     throw new Exception("不支持章节的模式不应展示章节开关");
 SelectValue("节省流量");
-if (sampleSite.LastBook is not { Mode: MediaMode.Video, MaxHeight: 480, EmbedChapters: false })
+if (sampleSite.LastBook is not { Mode: MediaMode.Video, QualityLimit: 480, EmbedChapters: false })
     throw new Exception("画质显示名和稳定上限映射有误");
 SelectValue("仅音频");
 EnableChapters();
 Click("加入队列");
 Spin(500);
 if (queue.Jobs.Single(j => j.Source == "book").Files.Single().Output.Options.Media
-    is not { EmbedChapters: true, Mode: MediaMode.Audio, MaxHeight: 0 })
+    is not { EmbedChapters: true, Mode: MediaMode.Audio, QualityLimit: 0 })
     throw new Exception("纯音频输出未正确保留章节");
 Console.WriteLine("PASS 画质文案由来源提供，纯音频章节从选择到提交一致");
+// 重新解析时能力变化。确认差异只修改当前会话，不能自动提交。
+sampleSite.BookChapters = false;
+if (!string.IsNullOrWhiteSpace(phaseScreens))
+{
+    workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "听书资料");
+    Click("历史记录");
+    Click("再次下载");
+    Click("加入队列");
+    Expect("原输出规格已变化");
+    Capture(phaseScreens, "spec-change");
+    Click("返回修改");
+    Click("返回");
+    Click("切换主题");
+    window.Width = 900;
+    window.Height = 640;
+    Click("再次下载");
+    Click("加入队列");
+    Capture(phaseScreens, "spec-change-compact");
+    Click("返回修改");
+    Click("下载队列");
+    OpenRadio();
+    Capture(phaseScreens, "audio-container-compact");
+    Click("切换主题");
+    window.Width = 1280;
+    window.Height = 850;
+    Capture(phaseScreens, "audio-container");
+    Click("返回");
+    workspace.Data.Directory = dir;
+}
+Click("历史记录");
+Click("再次下载");
+Click("加入队列");
+Expect("原输出规格已变化");
+Expect("写入章节");
+Click("返回修改");
+Click("加入队列");
+Click("采用当前规格并返回核对");
+if (queue.Jobs.Count(j => j.Source == "book") != 1)
+    throw new Exception("确认规格变化后不应自动入队");
+Click("加入队列");
+Expect("同名文件将另存");
+Click("取消");
+Click("下载队列");
+Console.WriteLine("PASS 取消后继续提示章节差异，明确接受后再次核对");
+void OpenRadio()
+{
+    Controls<TextBox>().First().Text = "radio";
+    Click("解析链接");
+    Click("更多媒体选项");
+    SelectValue("AAC");
+    SelectValue("Matroska");
+    Expect("广播.mka");
+}
+OpenRadio();
+Click("加入队列");
+Spin(500);
+if (queue.Jobs.Single(j => j.Source == "radio").Files.Single().Output.Options.Media
+    is not { Audio: "AAC", Container: "mka", Mode: MediaMode.Audio })
+    throw new Exception("纯音频容器与音频编码未独立保存");
+Console.WriteLine("PASS 独立音频容器从选择到提交保留编码和后缀");
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
@@ -455,6 +528,7 @@ Directory.Delete(dir, true);
 sealed class FixtureAuth(string site = "test") : IAuthProvider
 {
     public string Site => site;
+    public string Name => Site == "partner" ? "合作站点" : "测试站点";
     public string Method => "站点授权";
     public string? Account { get; private set; }
     private readonly TaskCompletionSource approved = new(
@@ -480,16 +554,26 @@ sealed class FixtureAuth(string site = "test") : IAuthProvider
 sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : ISite
 {
     public string Id => site;
-    public string Name => Id == "partner" ? "合作站点" : "测试站点";
+    public string Name => Id == "second" ? "第二站点" : "测试站点";
 
     private bool firstAttempt = true;
     public Queue<Exception> Failures { get; } = [];
     public MediaOptions? LastBook { get; private set; }
-    public bool Matches(string input) => Id == "test" ? input is "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book"
-        : input == "local-B";
+    public bool BookChapters { get; set; } = true;
+    public bool Matches(string input) => Id == "test" ? input is "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book" or "radio"
+        : Id == "second" && input == "local-B";
+
+    public IEnumerable<string> ExtractInputs(string text) =>
+        Id == "test" && text == "收藏校内资料" ? ["library-private"] : [];
 
     public Task<Catalog> Resolve(string input, CancellationToken ct)
     {
+        if (input == "library-private")
+        {
+            if (partner?.Account == null)
+                throw new LoginRequired("校内资料需要授权", "partner");
+            return Task.FromResult(new Catalog(Id, "校内资料", input, null, new("docs", "资料"), null, [], [], []));
+        }
         if (input == "private")
         {
             var sequence = 0;
@@ -506,14 +590,26 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
                 return new(Id, folder.Title, input, null, folder, null, [], [], []);
             }
         }
+        if (input == "radio")
+        {
+            var radio = new Node("radio", "广播")
+            {
+                File = new Resource(Id, "radio", "节目录音", "m4a", "1", "期", "radio", Media: true)
+                {
+                    Profile = new("radio", Media: new([new(MediaMode.Audio, Containers: [
+                        new("m4a", "M4A", "m4a"), new("mka", "Matroska", "mka")])])),
+                },
+            };
+            return Task.FromResult(new Catalog(Id, "电台", input, null, radio, null, [radio.Id], [], []));
+        }
         if (input == "book")
         {
             var book = new Node("book", "有声书")
             {
                 File = new Resource(Id, "book", "读物", "m4a", "book", "本", "book", Media: true)
                 {
-                    Profile = new("book", Media: new([MediaMode.Audio, MediaMode.Video],
-                        Containers: [new("mp4", "MP4", "mp4")], ChapterModes: [MediaMode.Audio])),
+                    Profile = new(BookChapters ? "book" : "plain", Media: new([new(MediaMode.Audio, CanEmbedChapters: BookChapters),
+                        new(MediaMode.Video, Containers: [new("mp4", "MP4", "mp4")])])),
                 },
             };
             return Task.FromResult(new Catalog(Id, book.Title, input, null, book, null, [book.Id], [], []));
@@ -524,7 +620,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
                 throw error;
             var group = new Node("group", "访谈");
             var file = new Resource(Id, "audio1", "录音", "m4a", "", "", "sound", Media: true)
-                { Profile = new("recordings", Media: new([MediaMode.Audio])) };
+                { Profile = new("recordings", Media: new([new(MediaMode.Audio)])) };
             group.Children.Add(new("first", "第一份录音") { File = file });
             group.Children.Add(new("second", "第二份录音") { File = file with { Key = "audio2" } });
             return Task.FromResult(new Catalog(Id, group.Title, input, null, group, null, [group.Id], [], []));
@@ -545,7 +641,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
             var rootNode = new Node("archive", "跨站资料");
             rootNode.Children.Add(new("remote", "共享讲义")
             {
-                File = new Resource(Id, "remote", "讲义", "txt", "", "", "data")
+                File = new Resource("storage", "remote", "讲义", "txt", "", "", "data")
                     { Previewable = true, Profile = new("remote", Formats: [new("txt", "文本", "txt")]) },
             });
             rootNode.Children.Add(new("explore", "可选路径")
@@ -564,8 +660,8 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
             };
             var sound = new Resource(Id, "record", "录音", "m4a", "1", "场", TypeId: "audio", Media: true)
             {
-                Profile = new("audio", Media: new(Modes: [MediaMode.Audio],
-                        AudioFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "FLAC", "flac")])),
+                Profile = new("audio", Media: new([new(MediaMode.Audio,
+                        NativeFiles: [new("AAC", "AAC", "m4a"), new("FLAC", "FLAC", "flac")])])),
             };
             group.Children.AddRange([
                 new("record", "访谈录音") { File = sound },
@@ -617,6 +713,8 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
 
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct)
     {
+        if (file.Key == "radio")
+            return Task.FromResult(new Availability(Media: new(Audio: ["AAC"])));
         if (file.Key == "book")
         {
             LastBook = options.Media;

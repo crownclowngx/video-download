@@ -240,7 +240,7 @@ internal record Playback(
         if (Segments.Count > 0)
         {
             if (
-                o.MaxHeight > 0 && (Segments[0].Height <= 0 || Segments[0].Height > o.MaxHeight)
+                o.QualityLimit > 0 && (Segments[0].Height <= 0 || Segments[0].Height > o.QualityLimit)
                 || o.Mode != MediaMode.Audio && o.Codec != "" && o.Codec != Segments[0].Codec
                 || o.Audio != ""
                 || o.Range is not ("" or "SDR")
@@ -256,7 +256,7 @@ internal record Playback(
             var v = Video
                 .Where(t =>
                     t.Urls.Length > 0 && t.Codec is "AVC" or "HEVC" or "AV1"
-                    && (o.MaxHeight == 0 || t.Height > 0 && t.Height <= o.MaxHeight)
+                    && (o.QualityLimit == 0 || t.Height > 0 && t.Height <= o.QualityLimit)
                     && (o.Codec == "" || t.Codec == o.Codec)
                     && (o.Range == "" || t.Range == o.Range)
                     && (o.FrameRate == 0 || t.FrameRate == o.FrameRate)

@@ -23,7 +23,7 @@ public sealed partial class BiliSite
         var list = await ReadHls(uri, ct);
         if (list.Media is { } single)
         {
-            if (options.MaxHeight > 0 || options.Codec.Length > 0 || options.FrameRate > 0
+            if (options.QualityLimit > 0 || options.Codec.Length > 0 || options.FrameRate > 0
                 || options.Range.Length > 0 || options.AudioBitrate > 0 || options.AudioTrack.Length > 0
                 || options.Audio is not ("" or "AAC"))
                 throw new InvalidOperationException("此 HLS 只提供单一媒体流，请用自动规格。");
@@ -32,7 +32,7 @@ public sealed partial class BiliSite
         if (options.AudioBitrate > 0)
             throw new InvalidOperationException("该 HLS 列表未提供独立音轨码率，请用自动音质。");
         var variant = list.Variants.Where(v =>
-                (options.MaxHeight <= 0 || v.Height > 0 && Math.Min(v.Height, v.Width) <= options.MaxHeight)
+                (options.QualityLimit <= 0 || v.Height > 0 && Math.Min(v.Height, v.Width) <= options.QualityLimit)
                 && (options.Codec == "" || VideoCodec(v) == options.Codec)
                 && (options.Range == "" || v.Range == options.Range)
                 && (options.FrameRate == 0 || v.Frames == options.FrameRate)
@@ -137,7 +137,7 @@ public sealed partial class BiliSite
             options.Mode == MediaMode.Audio || picked.Variant == null ? "" : ProbeCodec(VideoCodec(picked.Variant)),
             options.Mode == MediaMode.Video ? "" : audioCodec,
             picked.Variant?.Width ?? 0, picked.Variant?.Height ?? 0, options.FrameRate, chapters.Count,
-            MaxShortEdge: options.MaxHeight);
+            MaxShortEdge: options.QualityLimit);
         await session.Mux(inputs.ToArray(), false, output.Path, options, picked.Seconds, ct, expected, chapters,
             () => progress.Report(new("正在校验成品", done, done, Recovery.Step)));
 

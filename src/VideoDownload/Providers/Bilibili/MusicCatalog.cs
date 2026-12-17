@@ -3,9 +3,9 @@ namespace VideoDownload.Providers.Bilibili;
 public sealed partial class BiliCatalog
 {
     internal static readonly OutputProfile MusicProfile = new("music",
-        Media: new(Modes: [MediaMode.Audio],
-            AudioFiles: [new("", "自动", "m4a"), new("AAC", "AAC", "m4a"), new("MP3", "MP3", "mp3"),
-                new("FLAC", "FLAC", "flac")]));
+        Media: new([new(MediaMode.Audio,
+            NativeFiles: [new("", "自动", "m4a"), new("AAC", "AAC", "m4a"), new("MP3", "MP3", "mp3"),
+                new("FLAC", "FLAC", "flac")])]));
 
     internal static Uri MusicPage(long id, bool menu = false) =>
         new("https://www.bilibili.com/audio/" + (menu ? "am" : "au") + id);

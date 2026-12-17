@@ -22,6 +22,7 @@ public record Resource(
     string? CountScope = null
 )
 {
+    [JsonIgnore] public ResourceRef Reference => new(Site, Key);
     [JsonIgnore] public TypeKey Kind => new(TypeScope ?? Site, TypeId);
     [JsonIgnore] public (string Scope, string Id) CountKey => (CountScope ?? Site, CountId);
     [JsonIgnore] public OutputProfile? Profile { get; init; }
@@ -119,8 +120,8 @@ public sealed class Node(string id, string title)
     public IEnumerable<Node> Walk() => Children.SelectMany(n => n.Walk()).Prepend(this);
 
     public Task Expand(CancellationToken token) => pages?.Expand(token) ?? Task.CompletedTask;
-    internal Task Refresh(IEnumerable<RefreshTarget> targets, CancellationToken token) =>
-        pages?.Expand(token, targets) ?? Task.CompletedTask;
+    internal Task Refresh(RestorePage restore, CancellationToken token) =>
+        pages?.Expand(token, restore) ?? Task.CompletedTask;
     public void InvalidateFiles() => pages?.InvalidateFiles();
 }
 
@@ -159,7 +160,10 @@ public record Availability(
 /// <summary>用于选择页预览的内存内容。适配器按文件返回文字或图片字节。</summary>
 public record FilePreview(string? Text = null, byte[]? Image = null);
 
-public record Output(Resource File, string Path, Options Options);
+/// <summary>跨进程定位同一份资源。任务不携带目录展示、选项候选或类型开关。</summary>
+public readonly record struct ResourceRef([property: JsonRequired] string Site, [property: JsonRequired] string Key);
+
+public record Output(ResourceRef File, string Path, Options Options);
 
 /// <summary>
 /// 当前步骤可用的恢复方式。Bytes 允许按字节继续，Segment 仅保证已完成段，
@@ -224,6 +228,7 @@ public record LoginStep(string Message, byte[]? Image = null);
 /// </summary>
 public interface IAuthProvider
 {
+    string Name { get; }
     string Site { get; }
     string? Account { get; }
     string Method { get; }

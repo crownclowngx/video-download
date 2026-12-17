@@ -62,15 +62,21 @@ internal record Part(
 /// </summary>
 public sealed partial class BiliCatalog(BiliApi api)
 {
-    internal static readonly OutputProfile VideoProfile = new(
-        "playback",
-        Media: new(Modes: [MediaMode.VideoAndAudio, MediaMode.Video, MediaMode.Audio],
-            Containers: [new("MP4", "MP4", "mp4"), new("MKV", "MKV", "mkv")],
-            AudioFiles: [
+    internal static readonly OutputProfile VideoProfile = PlaybackProfile("playback", true);
+
+    private static OutputProfile PlaybackProfile(string id, bool chapters)
+    {
+        OutputChoice[] containers = [new("MP4", "MP4", "mp4"), new("MKV", "MKV", "mkv")];
+        return new(id, Media: new([
+            new(MediaMode.VideoAndAudio, containers, CanEmbedChapters: chapters),
+            new(MediaMode.Video, containers, CanEmbedChapters: chapters),
+            new(MediaMode.Audio, NativeFiles: [
                 new("", "自动", "m4a"), new("AAC", "AAC", "m4a"),
                 new("FLAC", "FLAC", "flac"), new("E-AC-3", "E-AC-3", "eac3"),
-            ],
-            ChapterModes: [MediaMode.VideoAndAudio, MediaMode.Video]));
+            ]),
+        ]));
+    }
+
     private static readonly OutputProfile SubtitleProfile = new("subtitle",
         Formats: [new("srt", "SRT", "srt"), new("ass", "ASS", "ass"), new("json", "原始 JSON", "json")]);
     private static readonly OutputProfile DanmakuProfile = new("danmaku",
