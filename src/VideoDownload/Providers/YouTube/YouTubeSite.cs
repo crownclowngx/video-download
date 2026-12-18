@@ -12,11 +12,11 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
     public const string SiteId = "youtube";
     public string Id => SiteId;
     public string Name => "YouTube";
-    private static readonly ExtractionScope ItemScope = new("Youtube", [
+    internal static readonly ExtractionScope ItemScope = new("Youtube", [
         "https://www.youtube.com/watch", "https://www.youtube.com/youtubei/",
         "https://www.youtube.com/s/player/", "https://www.youtube.com/iframe_api",
         "https://www.youtube.com/tv", "https://manifest.googlevideo.com/api/manifest/"
-    ]);
+    ]) { UseLocalSystemProxy = true };
     private static readonly OutputProfile Profile = new("avc-aac", Media: new([
         new(MediaMode.VideoAndAudio, Containers: [new("mp4", "MP4", "mp4")])
     ]));
@@ -77,7 +77,7 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
         var id = Parse(input) ?? throw new InvalidDataException("请提供有效的 YouTube 单条视频链接。");
         var tracks = await Read(id, token);
         var file = Video(id);
-        if (account == null && tracks.Select(Profile.Defaults) is { } best)
+        if (account?.Account == null && tracks.Select(Profile.Defaults) is { } best)
             samples.Add(file, new(tracks.Choices, best.Bytes, Stopwatch.GetTimestamp()));
         var node = new Node(id, tracks.Title) { File = file };
         return new(Id, node.Title, Watch(id), null, node, id, [id], [new("当前视频", id)], []);
@@ -86,13 +86,14 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
     public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (samples.TryGetValue(file, out var sample) && samples.Remove(file)
+        if (account?.Account == null && samples.TryGetValue(file, out var sample) && samples.Remove(file)
             && options == Profile.Defaults && Stopwatch.GetElapsedTime(sample.Created) < TimeSpan.FromSeconds(30))
             return new(Bytes: sample.Bytes, Extension: "mp4", Estimated: true, TemporaryBytes: sample.Bytes,
                 Media: sample.Choices);
         Tracks tracks;
         try { tracks = await Read(IdOf(file.Reference), token); }
-        catch (UnauthorizedAccessException e) { return new(Access.Denied, e.Message); }
+        catch (YouTubeDenied e) { return new(Access.Denied, e.Message); }
+        catch (UnauthorizedAccessException) { return new(Access.Denied, "当前账号无权访问此内容。"); }
         catch (InvalidDataException e) { return new(Access.Denied, e.Message); }
         if (tracks.Select(options) is not { } pair)
             return new(Access.Denied, Specification, Media: tracks.Choices);

@@ -5,6 +5,7 @@ import ipaddress
 import json
 import subprocess
 import sys
+from http.cookiejar import Cookie
 from urllib.parse import urlsplit
 
 
@@ -12,19 +13,24 @@ class Rejected(Exception):
     pass
 
 
-def guard(prefixes, node):
+def guard(prefixes, node, origin=None, local_port=None):
     # The pinned stdlib urllib backend emits this event again for redirects.
     # This is a dedicated-provider restriction, not a general network sandbox.
     def audit(event, args):
         if event == "urllib.Request":
             url = args[0]
             parts = urlsplit(url)
+            if origin and parts.netloc != origin and any(
+                    key.lower() in ("cookie", "authorization", "proxy-authorization") for key in args[2]):
+                raise Rejected("blocked")
             path = parts._replace(query="", fragment="").geturl()
             if parts.scheme != "https" or not any(
                     path.startswith(p) if p.endswith("/") else path == p for p in prefixes):
                 raise Rejected("blocked")
         elif event == "socket.connect":
             endpoint = args[1]
+            if local_port and endpoint == ("127.0.0.1", local_port):
+                return
             if not isinstance(endpoint, tuple) or endpoint[1] != 443:
                 raise Rejected("blocked")
             try:
@@ -88,6 +94,31 @@ def extract(ydl, request):
             "tracks": tracks}
 
 
+def challenge(error):
+    text = str(error).casefold()
+    return "not a bot" in text or "captcha" in text
+
+
+def restricted(error):
+    # 只上报明确的身份/权益挑战，不把网络、限流或人机验证误判成登录。
+    text = str(error).casefold()
+    if challenge(error):
+        return False
+    return any(s in text for s in (
+        "private video", "this video is private", "sign in if you've been granted access",
+        "sign in to confirm your age", "sign in to view this video",
+        "only available to members", "members-only content", "join this channel to get access",
+        "only available to premium", "requires authentication"))
+
+
+def bind_session(ydl, origin, entries):
+    # 站点显式授权的单次请求。仅限目标 HTTPS 主机，不读取任何本地浏览器文件。
+    for row in entries:
+        ydl.cookiejar.set_cookie(Cookie(
+            0, row["name"], row["value"], None, False, origin, False, False,
+            row["path"], True, True, None, True, None, None, {}))
+
+
 def run(request):
     if request.get("version") != 1 or request.get("op") not in ("probe", "page", "item"):
         raise Rejected("version")
@@ -103,15 +134,27 @@ def run(request):
         return {"resolver": __version__, "scripts": version, "node": runtime, "python": sys.version.split()[0]}
 
     prefixes = tuple(request["scope"]["metadataPrefixes"])
-    sys.addaudithook(guard(prefixes, node))
+    origin = urlsplit(request["page"]).hostname
+    port = request.get("localPort")
+    if port is not None and (type(port) is not int or not 1 <= port <= 65535):
+        raise Rejected("blocked")
+    sys.addaudithook(guard(prefixes, node, origin if request.get("session") else None, port))
     with YoutubeDL({
         "simulate": True, "skip_download": True, "check_formats": False,
         "noplaylist": request["op"] == "item", "extract_flat": True,
-        "quiet": True, "no_warnings": True, "cachedir": False, "proxy": "",
+        "quiet": True, "no_warnings": True, "cachedir": False,
+        "proxy": f"http://127.0.0.1:{port}" if port else "",
         "source_address": "0.0.0.0", "socket_timeout": 12, "extractor_retries": 0,
         "js_runtimes": {"node": {"path": node}}, "remote_components": set(),
     }, auto_init=False) as ydl:
-        return extract(ydl, request)
+        bind_session(ydl, origin, request.get("session", ()))
+        from yt_dlp.utils import DownloadError, ExtractorError
+        try:
+            return extract(ydl, request)
+        except (DownloadError, ExtractorError) as error:
+            if challenge(error):
+                raise Rejected("challenge") from None
+            raise Rejected("restricted" if restricted(error) else "failed") from None
 
 
 def main():

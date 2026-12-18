@@ -21,7 +21,7 @@ dotnet run --project src/VideoDownload
 
 1. 在下载队列粘贴 B 站投稿、剧集、课程、合集、系列、音频、专辑、歌单或已结束的回放链接，按 Enter。支持 BV、AV、EP、SS、MD、AU、AM、指定分 P、移动页和 b23.tv 短链。可批量贴入链接或分享文案。成功项按顺序选择，失败项可以单独重试。
 2. 在左侧切换范围或勾选具体文件，在右侧设置保存目录、媒体规格和附件格式。可按组设置，也可调整单个文件。打开「更多媒体选项」可按站点实际候选选择编码、动态范围、帧率、音轨和码率。通过「逐项核对」查看批量规格覆盖数量，或点「全部文件」检查保存路径。部分文件受限时可先提交可用项。
-3. 访客可直接下载公开内容。如需验证账号，在选择页或设置中扫码。登录后保留选择，重新检查权限与规格。仅下载有权访问和保存的内容。
+3. 访客可直接下载公开内容。如需验证账号，在选择页或设置中按站点提示登录。登录后保留选择，重新检查权限与规格。仅下载有权访问和保存的内容。
 4. 在队列中查看进度。暂停后能否接着写取决于站点与服务器响应。遇到版本变化等无法验证的情况，程序会请求确认重下。完成后从历史记录查看结果。资源库可保存和重新打开来源链接，远程订阅和交换格式仍待设计。
 
 字幕可选 SRT、ASS 或原始 JSON，按语言分别勾选。弹幕支持站点当前返回的 XML 池或转换后的 ASS。封面、简介、章节和视频信息可各自勾选和预览。站点提供章节时，可选择保存独立文件或将章节写入 MP4、MKV。
@@ -38,9 +38,9 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 ## 开发验证
 
-YouTube 访客单条支持观看页、短链和 Shorts。请仅保存有权下载的内容。在 Windows x64 安装 Python 3.13 和 Node 24 后，用 PowerShell 7 执行 `./tools/Extraction.ps1 Install` 和 `./tools/Extraction.ps1 Verify`。解析工具使用项目锁定的版本。粘贴链接后可选择实际可用的画质上限和 MP4，拾流下载独立 H.264 与 AAC 轨道并封装。缺少可验证的播放轨时停止。其他站点不需要这套解析工具。
+YouTube 单条支持观看页、短链和 Shorts。请仅保存有权下载的内容。在 Windows x64 安装 Python 3.13 和 Node 24 后，用 PowerShell 7 执行 `./tools/Extraction.ps1 Install` 和 `./tools/Extraction.ps1 Verify`。解析工具使用项目锁定的版本。粘贴链接后可选择实际可用的画质上限和 MP4，拾流下载独立 H.264 与 AAC 轨道并封装。缺少可验证的播放轨时停止。其他站点不需要这套解析工具。
 
-YouTube 登录和整份播放列表、Vimeo、通用访客兜底尚未开放。带列表参数的观看页当前仅处理指定视频。详见[站点与证据](docs/media-extraction/site-matrix.md)、[实施进度](docs/media-extraction/progress.md)和[详细设计](docs/media-extraction/design.md)。
+YouTube 可在设置中用专用 Edge 窗口完成官网登录，关闭窗口后复验身份。会话经 Windows 当前用户加密保存，退出会清除本机授权。见[登录与验证范围](docs/youtube/login.md)。整份播放列表、Vimeo、通用访客兜底尚未开放。带列表参数的观看页当前仅处理指定视频。详见[站点与证据](docs/media-extraction/site-matrix.md)、[实施进度](docs/media-extraction/progress.md)和[详细设计](docs/media-extraction/design.md)。
 
 以下 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 

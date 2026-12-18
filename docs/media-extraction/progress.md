@@ -14,10 +14,10 @@
 | --- | --- | --- | --- | --- |
 | A 复核 | 验收通过 | 无 | 下方基线 | 仅作对照 |
 | M1 C1 | 验收通过 | Providers/YouTube/Tracks.cs、YouTubeTransfer.cs | YouTube 离线与公开 | 长时真实中断仍可追加实测 |
-| M1 D1 | 验收通过 | Providers/YouTube/YouTubeSite.cs、App.axaml.cs、tests/YouTube.cs | YouTube 离线与公开 | 仅开放访客单条 |
-| M2 B1 | 离线通过 | tests/ExternalLogin.cs | ExternalLogin、WebLogin | 校园样例已验证文字等待和取消，真实外部浏览器仍缺承接 |
-| M2 B2 | 开发中 | Providers/YouTube/YouTubeAccount.cs | YouTube | 只有会话能力及生命周期，待实现用户明确授权的专用浏览器桥接、存储和退出清理 |
-| M2 D2 | 开发中 | YouTubeSite.cs、tests/YouTube.cs | YouTube | 仅夹具，待同一受限授权片对照及换号实测 |
+| M1 D1 | 验收通过 | Providers/YouTube/YouTubeSite.cs、App.axaml.cs、tests/YouTube.cs | YouTube 离线与公开 | 访客公开片已验证 |
+| M2 B1 | 验收通过 | tests/ExternalLogin.cs、YouTubeBrowser.cs | ExternalLogin、WebLogin、YouTubeLogin --login | 专用 Edge 交接和官网验证通过 |
+| M2 B2 | 待实测 | YouTubeAccount.cs、YouTubeLogin.cs、SiteGrant.cs | YouTubeLogin --offline、--browser、--check | 独立进程重开通过，Windows 重启、长期有效性待验 |
+| M2 D2 | 待实测 | YouTubeSite.cs、tests/YouTube.cs | YouTube、YouTubeLogin --check | 登录公开片成品通过，同一受限授权片对照及真实换号待验 |
 | M3 D3 | 离线通过 | Providers/YouTube/Playlist.cs | YouTube | 真实列表分页、登录恢复及定位成本待验，默认关闭 |
 | M4 C2 | 离线通过 | Providers/Vimeo/Manifest.cs、VimeoTransfer.cs | Vimeo | 主从、音频组、字节范围、fMP4、TS 本地化。待授权点播 |
 | M4 C3 | 离线通过 | 同上 | Vimeo | 静态单周期 DASH，实测限生成的时间线样例 |
@@ -38,18 +38,18 @@
 
 ## 2026-12-18 M2–M7
 
-上表的测试名按 `dotnet run --file tests/<名称>.cs` 执行。仅 YouTube 的 `--public` 使用真实站点，Vimeo 和 GenericMedia 均用固定响应。
+上表的测试名按 `dotnet run --file tests/<名称>.cs` 执行。YouTube 的显式在线参数使用真实站点，Vimeo 和 GenericMedia 均用固定响应。
 
-- **身份**　校园账号用现有 LoginStep.Message 表达外部等待，验证取消、迟到、超时、重试及返回设置。WebLogin 的 4 个检查验证原生网页宿主。YouTubeAccount 仅持有站点专用会话能力，访客解析组件没有授权入口。模拟登录后复查目标，身份有效但无权限时拒绝，网络异常不注销，服务端确认过期时释放会话。尚未产生生产用授权引用，没有读取阶段 0 或日常浏览器数据。下一项为实现受用户授权的专用配置和最小授权范围，分别验浏览器、应用、Windows 重启及长期有效性，完成前不注册 IAuthProvider。
+- **身份**　校园账号用现有 LoginStep.Message 表达外部等待，验证取消、迟到、超时、重试及返回设置。WebLogin 的 4 个检查验证原生网页宿主。YouTubeAccount 仅持有站点专用会话能力，访客解析组件没有授权入口。模拟登录后复查目标，身份有效但无权限时拒绝，网络异常不注销，服务端确认过期时释放会话。已在 App 注册账号，详见[正式登录与复验](../youtube/login.md)。受限对照按用户选择保留待验。
 - **列表**　每页 50 条，续页重取上一页末条，复制出现次数，节点键用视频与出现次数，文件键不含列表位置。纯列表默认整表，携带视频时先定位指定项。100 项选 1、2、5，预检只查三份详情，第 5 项单改上限，队列仅发布三份。另验第 55 项定位、重复资源、换号替换、第二页授权、取消和边界漂移。阶段 A 偏移分页会重扫早期条目，总工作量随页数近似平方增长，最多 10000 条。不保证重排时能区分相同视频的两次出现。正式组装不传 playlists=true。
 - **分片**　B 站 HlsPlaylist 绑定 BiliApi.Asset 和站内范围类型，网易 PointPlaylist 只处理合轨 TS。两站继续按原策略运行。Vimeo 内部只支持单初始化段、明文完整点播与单周期 SegmentTemplate。生成的本地清单只包含自建文件名。测试用 FFmpeg 生成 320×180、4 秒的三种样本，FFprobe 核对 MP4、H.264、AAC、尺寸和时长。逐协议验证暂停、强 ETag 变化、过期刷新、缺片、清单拒绝及跳转。无强版本不承诺断点复用。未做跨站抽象。
 - **Vimeo**　[官方说明](https://help.vimeo.com/hc/en-us/articles/12427806914577-About-video-file-download-links-from-the-API)描述了账号范围、授权作用域、重定向和地址时效。未使用真实团队或个人账号，未知套餐及视频权限。仅演练公开页和播放器页映射，非公开参数拒绝外发。密码、团队权限与嵌入限制尚无身份策略，禁用注册。拒绝完整文件、DRM 或无权时兜底调用为零。
-- **出站限制**　C# 的专属媒体连接禁用系统代理、自动重定向和 Cookie，DNS 后核对 IP 并按该 IP 连接。特殊地址排除项参照 IANA 的 [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) 和 [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) 登记。虚拟 DNS 覆盖 15 个危险地址。Vimeo 手动跳转逐跳重新校验，最多 3 次。Python 审计钩子增加 socket.connect 检查，仍无法证明其他后端与 Node 子进程全覆盖。通用兜底保持关闭。F3 独立讲义样本先持久化访客任务，再启用同域专属、停用访客新入口，原任务手动继续并发布。
+- **出站限制**　C# 的直连媒体路径禁用系统代理、自动重定向和 Cookie，DNS 后核对 IP 并按该 IP 连接。特殊地址排除项参照 IANA 的 [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) 和 [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) 登记。虚拟 DNS 覆盖 15 个危险地址。Vimeo 手动跳转逐跳重新校验，最多 3 次。Python 审计钩子增加 socket.connect 检查，仍无法证明其他后端与 Node 子进程全覆盖。通用兜底保持关闭。F3 独立讲义样本先持久化访客任务，再启用同域专属、停用访客新入口，原任务手动继续并发布。
 - **安装**　`dotnet run --file tools/ExtractionRelease.cs -- status` 查看实际安装。候选来自项目锁定包，先运行固定响应回归，再用 `activate <候选目录>` 复制到独立目录、核对摘要和许可文件、握手及公开元数据，最后原子切换。用 `rollback` 复验并切回上一安装。在途请求使用原目录。测试在系统临时目录演练损坏包、协议拒绝、取消和回滚。本机正式目录只执行 status 与 Verify，未切换或删除。当前锁不接受任意新版本。
 
 ## 隔离复核
 
-最终 Release 边界构建零警告零错误。相对 0b4a8e2 的 Core、UI、B 站、网易各站目录均无差异。没有新增 Core 文件。新回归 YouTube 42、ExternalLogin 2、Vimeo 14、GenericMedia 8、ExtractionRelease 4 项 PASS，原站点与通用回归同上。Git 检查没有新增媒体、工具二进制、真实身份或解析响应。工作区未提交、未推送。
+最终 Release 边界构建零警告零错误。相对 0b4a8e2 的 Core、UI、B 站、网易各站目录均无差异。没有新增 Core 文件。新回归 YouTube 42、ExternalLogin 2、Vimeo 14、GenericMedia 8、ExtractionRelease 4 项 PASS，原站点与通用回归同上。Git 检查没有新增媒体、工具二进制、真实身份或解析响应。首批提交 f9a8ebf，未推送。
 
 从仓库根目录运行以下命令。前两项应无输出。最后一项独立编译 Core、基础设施和桌面，另用 Protocols、InputRouting 与校园、讲义样本核对语义。
 

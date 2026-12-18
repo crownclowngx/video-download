@@ -11,7 +11,10 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
     public void Dispose() => http.Dispose();
 
     public static YouTubeTransfer Create(ITransferBudget budget) =>
-        new(budget, new PublicMediaHandler());
+        new(budget, LocalProxy.For(YouTubeBrowser.Home) is { } proxy
+            ? new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false,
+                Proxy = new WebProxy(proxy), MaxResponseDrainSize = 0, ConnectTimeout = TimeSpan.FromSeconds(12) }
+            : new PublicMediaHandler());
 
     private const int Block = 512 * 1024;
     private sealed record Checkpoint(string Version, string? Tag, List<string> Hashes);

@@ -5,10 +5,10 @@ namespace VideoDownload.Providers.YouTube;
 
 public sealed partial class YouTubeSite
 {
-    private static readonly ExtractionScope ListScope = new("YoutubeTab", [
+    internal static readonly ExtractionScope ListScope = new("YoutubeTab", [
         "https://www.youtube.com/playlist", "https://www.youtube.com/youtubei/",
         "https://www.youtube.com/s/player/", "https://www.youtube.com/iframe_api"
-    ]);
+    ]) { UseLocalSystemProxy = true };
 
     private sealed record ListEntry(string Key, string? Current, int? Position)
     {

@@ -3,7 +3,10 @@ using System.Text.Json.Serialization;
 namespace VideoDownload.Infrastructure.Extraction;
 
 /// <summary>由专属适配器提供固定提取器和元数据路径。每个前缀必须包含 HTTPS 主机及路径。</summary>
-public sealed record ExtractionScope(string Extractor, string[] MetadataPrefixes);
+public sealed record ExtractionScope(string Extractor, string[] MetadataPrefixes)
+{
+    [JsonIgnore] public bool UseLocalSystemProxy { get; init; }
+}
 
 public sealed record ToolVersions(string Resolver, string Scripts, string Python, string Node);
 public sealed record MediaSummary(string Id, string Title);
@@ -34,7 +37,7 @@ public interface IMediaExtractor
     Task<MediaPage> Page(ExtractionScope scope, Uri page, int offset, int count, CancellationToken ct);
 }
 
-public enum ExtractionError { Missing, Integrity, Version, InvalidData, Blocked, Unsupported, Failed, Timeout, Limit }
+public enum ExtractionError { Missing, Integrity, Version, InvalidData, Blocked, Unsupported, Failed, Timeout, Limit, Restricted, Challenge }
 
 public sealed class ExtractionException(ExtractionError error) : Exception(error switch
 {
@@ -44,6 +47,8 @@ public sealed class ExtractionException(ExtractionError error) : Exception(error
     ExtractionError.InvalidData => "解析结果格式异常。",
     ExtractionError.Blocked => "请求超出当前站点允许的解析范围。",
     ExtractionError.Unsupported => "当前入口没有支持的媒体候选。",
+    ExtractionError.Restricted => "此内容需要有访问权限的账号。",
+    ExtractionError.Challenge => "站点要求人机验证，请在官网确认访问状态或稍后再试。",
     ExtractionError.Timeout => "资源解析超时，请稍后重试。",
     ExtractionError.Limit => "解析数据超出限制。",
     _ => "解析进程失败，请检查工具与网络。"
@@ -55,6 +60,9 @@ public sealed class ExtractionException(ExtractionError error) : Exception(error
 /// <summary>解析层仅返回候选。是否可下载、选择哪组轨道由站点策略决定。</summary>
 public sealed class MediaExtractor(IExtractionChannel channel) : IMediaExtractor
 {
+    // 仅本次请求可使用的站点授权。不向 IMediaExtractor、Core 或调用进程的命令行暴露。
+    private readonly SiteGrant? grant;
+    internal MediaExtractor(IExtractionChannel channel, SiteGrant grant) : this(channel) => this.grant = grant;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         NumberHandling = JsonNumberHandling.Strict,
@@ -119,10 +127,15 @@ public sealed class MediaExtractor(IExtractionChannel channel) : IMediaExtractor
                 : page!.GetLeftPart(UriPartial.Path) == p)))
             throw new ExtractionException(ExtractionError.Blocked);
 
-        var request = JsonSerializer.SerializeToUtf8Bytes(new { version = 1, op, scope, page, offset, count }, Json);
+        var localPort = scope?.UseLocalSystemProxy == true ? Network.LocalProxy.For(page!)?.Port : null;
+        var request = JsonSerializer.SerializeToUtf8Bytes(new { version = 1, op, scope, page, offset, count, localPort }, Json);
         if (request.Length > 16384)
             throw new ExtractionException(ExtractionError.Limit);
-        var bytes = await channel.Exchange(request, ct);
+        if (grant != null)
+            request = grant.Bind(request, scope, page);
+        byte[] bytes;
+        try { bytes = await channel.Exchange(request, ct); }
+        finally { if (grant != null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(request); }
         ct.ThrowIfCancellationRequested();
         try
         {
@@ -137,6 +150,8 @@ public sealed class MediaExtractor(IExtractionChannel channel) : IMediaExtractor
                 {
                     "blocked" => ExtractionError.Blocked,
                     "unsupported" => ExtractionError.Unsupported,
+                    "restricted" => ExtractionError.Restricted,
+                    "challenge" => ExtractionError.Challenge,
                     "version" => ExtractionError.Version,
                     "limit" => ExtractionError.Limit,
                     _ => ExtractionError.Failed

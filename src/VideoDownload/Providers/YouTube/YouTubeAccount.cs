@@ -10,12 +10,25 @@ public interface IYouTubeSession : IDisposable
     Task<MediaPage> Page(Uri page, int offset, int count, CancellationToken token);
 }
 
-public sealed class YouTubeAccount(Func<CancellationToken, Task<IYouTubeSession>> authorize) : IAuthProvider
+internal sealed class YouTubeDenied() : Exception("当前账号无权访问此内容，请确认授权范围或更换账号。");
+
+public sealed class YouTubeAccount : IAuthProvider, IDisposable
 {
+    private readonly Func<CancellationToken, Task<IYouTubeSession>> authorize;
+    private readonly YouTubeLogin? store;
+    private volatile bool verified;
+
+    public YouTubeAccount(Func<CancellationToken, Task<IYouTubeSession>> authorize) => this.authorize = authorize;
+    public YouTubeAccount(YouTubeLogin login) : this(login.Open)
+    {
+        store = login;
+        current = login.Restore();
+    }
+
     public string Site => YouTubeSite.SiteId;
     public string Name => "YouTube";
     public string Method => "专用浏览器登录";
-    public string? Account => current == null ? null : "已验证账号";
+    public string? Account => current == null ? null : verified ? "已验证账号" : "等待官网复验";
     private readonly object gate = new();
     private volatile IYouTubeSession? current;
     private long generation;
@@ -30,7 +43,7 @@ public sealed class YouTubeAccount(Func<CancellationToken, Task<IYouTubeSession>
         IYouTubeSession? next = null;
         try
         {
-            steps.Report(new("请在专用浏览器中完成官网登录，关闭专用窗口后将核对身份。"));
+            steps.Report(new("请在专用 Edge 窗口完成 YouTube 官网登录，然后关闭该窗口。继续即授权拾流复验并在本机加密保存本站会话。请勿开启同步或保存密码。"));
             next = await authorize(ct);
             ct.ThrowIfCancellationRequested();
             steps.Report(new("正在复验官网身份…"));
@@ -41,7 +54,9 @@ public sealed class YouTubeAccount(Func<CancellationToken, Task<IYouTubeSession>
                 ct.ThrowIfCancellationRequested();
                 if (generation != attempt)
                     throw new InvalidOperationException("登录请求已失效。");
+                store?.Save(next);
                 (current, next) = (next, current);
+                verified = true;
                 generation++;
             }
         }
@@ -61,19 +76,31 @@ public sealed class YouTubeAccount(Func<CancellationToken, Task<IYouTubeSession>
         {
             token.ThrowIfCancellationRequested();
             if (current != session) return current != null;
-            if (valid) return true;
+            if (valid)
+            {
+                if (!verified) store?.Save(session);
+                return verified = true;
+            }
+            store?.Clear();
+            verified = false;
             current = null;
+            generation++;
         }
         session.Dispose();
         return false;
     }
 
-    public void Logout()
+    public void Logout() => Release(true);
+    public void Dispose() => Release(false);
+
+    private void Release(bool logout)
     {
         IYouTubeSession? old;
         lock (gate)
         {
+            if (logout) store?.Clear();
             generation++;
+            verified = false;
             old = current;
             current = null;
         }
@@ -92,11 +119,24 @@ public sealed class YouTubeAccount(Func<CancellationToken, Task<IYouTubeSession>
                 throw new InvalidOperationException("账号已更换，请重新核对所选内容。");
             return result;
         }
-        catch (LoginRequired) when (session != null && current == session)
+        catch (Exception e) when (e is LoginRequired or ExtractionException { Error: ExtractionError.Restricted })
         {
-            if (await Validate(ct))
-                throw new UnauthorizedAccessException("当前账号无权访问此内容。");
-            throw new LoginRequired("身份已过期，请重新登录。", Site);
+            ct.ThrowIfCancellationRequested();
+            if (current != session) throw new InvalidOperationException("账号已变化，请重新核对。");
+            if (session == null) throw new LoginRequired("请登录有权访问此内容的 YouTube 账号。", Site);
+            if (await Validate(ct)) throw new YouTubeDenied();
+            // 过期后只在原站点重新确认访客可用性，公开内容不因账号过期而阻塞。
+            try
+            {
+                var result = await guest();
+                ct.ThrowIfCancellationRequested();
+                if (current != null) throw new InvalidOperationException("账号已变化，请重新核对。");
+                return result;
+            }
+            catch (ExtractionException error) when (error.Error == ExtractionError.Restricted)
+            {
+                throw new LoginRequired("请重新登录有权访问此内容的 YouTube 账号。", Site);
+            }
         }
     }
 }

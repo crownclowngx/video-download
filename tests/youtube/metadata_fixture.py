@@ -24,6 +24,10 @@ from yt_dlp.extractor.common import InfoExtractor
 from yt_dlp.networking._urllib import HTTPHandler
 
 worker = runpy.run_path(str(source / "worker.py"))
+assert worker["restricted"](Exception("Private video. Sign in if you've been granted access"))
+assert not worker["restricted"](Exception("Sign in to confirm you're not a bot"))
+assert worker["challenge"](Exception("Sign in to confirm you're not a bot"))
+assert not worker["restricted"](TimeoutError("timeout"))
 page = "https://campus.example/lesson"
 media = "https://cdn.example/audio?private-value"
 requests = []
@@ -58,6 +62,14 @@ def monitor(event, args):
 
 sys.addaudithook(monitor)
 guard = worker["guard"]((page,), "node")
+local = worker["guard"]((page,), "node", local_port=12345)
+local("socket.connect", (None, ("127.0.0.1", 12345)))
+for endpoint in (("127.0.0.1", 12346), ("192.168.0.1", 12345)):
+    try:
+        local("socket.connect", (None, endpoint))
+    except worker["Rejected"]:
+        continue
+    raise AssertionError("proxy scope too broad")
 sys.addaudithook(guard)
 for event, args in [
     ("socket.connect", (None, (ip, 443)))
@@ -85,9 +97,20 @@ with tempfile.TemporaryDirectory() as work, patch.object(HTTPHandler, "https_ope
     os.chdir(work)
     try:
         with YoutubeDL({"quiet": True, "cachedir": False, "proxy": ""}, auto_init=False) as ydl:
+            worker["bind_session"](ydl, "campus.example", [{"name": "course", "value": "fixture", "path": "/"}])
+            assert ydl.cookiejar.get_cookie_header(page) == "course=fixture"
+            assert not ydl.cookiejar.get_cookie_header(media)
+            assert not ydl.cookiejar.get_cookie_header("http://campus.example/lesson")
+            service = worker["guard"]((page, media.partition("?")[0]), "node", "campus.example")
+            for name in ("Authorization", "Cookie", "Proxy-Authorization"):
+                try:
+                    service("urllib.Request", (media, None, {name: "fixture"}))
+                except worker["Rejected"]:
+                    continue
+                raise AssertionError("cross-origin credentials")
             ydl.add_info_extractor(CourseIE())
             result = worker["extract"](ydl, {"scope": {"extractor": "Course"}, "page": page, "op": "item"})
-            assert len(result["tracks"]) == 2 and "forbidden" not in str(result)
+            assert len(result["tracks"]) == 2 and "forbidden" not in str(result) and "course=fixture" not in str(result)
         assert requests == [page] and not os.listdir(work)
     finally:
         os.chdir(old)

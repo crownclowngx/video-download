@@ -60,7 +60,7 @@ try
 
     async Task Lists()
     {
-        var account = new YouTubeAccount(_ => Task.FromResult<IYouTubeSession>(new Session(fixture)));
+        using var account = new YouTubeAccount(_ => Task.FromResult<IYouTubeSession>(new Session(fixture)));
         var enabled = new YouTubeSite(fixture, transfer, media, account, playlists: true);
         var registry = new Sites([enabled], [account]);
         const string list = "https://www.youtube.com/playlist?list=PLexample";
@@ -98,7 +98,25 @@ try
         var resource = nodes[1].File!;
         Check((await registry.Inspect(resource, resource.Profile!.Defaults, ct)).Access == Access.Required,
             "访客需登录");
+        var bound = new InputResolver(registry);
+        var original = bound.Prepare(source, enabled.Id, [check.Ready.Last().Output]).Single();
+        Check(await bound.Resolve(original,ct) is InputFailure { LoginSite: YouTubeSite.SiteId },
+            "解析授权错误定位到本站");
+        var pending = new TaskCompletionSource<IYouTubeSession>();
+        using (var interrupted = new YouTubeAccount(_ => pending.Task))
+        using (var cancelLogin = new CancellationTokenSource())
+        {
+            var waiting = interrupted.Login(new Progress<LoginStep>(),cancelLogin.Token);
+            cancelLogin.Cancel();
+            var lateSession = new Session(fixture);
+            pending.SetResult(lateSession);
+            await Reject<OperationCanceledException>(() => waiting);
+            Check(interrupted.Account == null && lateSession.Disposed && selection.Plan(root).SequenceEqual(planned),
+                "取消丢弃迟到会话并保留勾选、目录和单项覆盖");
+        }
         await account.Login(new Progress<LoginStep>(), ct);
+        Check(await bound.Resolve(original,ct) is ResolvedInput reopened && reopened.Request == original
+            && reopened.Request.History!.Single() == check.Ready.Last().Output, "登录返回沿用原请求和输出意图");
         Check((await registry.Inspect(resource, resource.Profile.Defaults, ct)).Access == Access.Allowed,
             "登录后用专属会话复查目标");
         fixture.Fault = "noaccess";
@@ -109,6 +127,29 @@ try
         Check(account.Account != null, "网络错误不注销账号");
         fixture.Fault = "expired";
         Check(!await account.Validate(ct) && account.Account == null, "身份失效释放授权引用");
+        fixture.Fault = "";
+        var retryLocal = new LocalData(local.Location("auth-recovery"));
+        var retryWorkspace = new Workspace(retryLocal);
+        var retryQueue = new DownloadQueue(registry, retryWorkspace, new TemporaryCleanup(retryWorkspace));
+        var target = check.Ready.Last().Output with { Path = retryLocal.Location("authorized.mp4") };
+        var waitingFile = new Entry(target);
+        var other = new Entry(target with { Path = retryLocal.Location("other.mp4") }) { State = Status.Login, LoginSite = "other" };
+        var paused = new Entry(target with { Path = retryLocal.Location("paused.mp4") }) { State = Status.Paused };
+        var retry = new Job { Title = "授权恢复", Source = source, Site = enabled.Id, Directory = root,
+            Files = [waitingFile,other,paused] };
+        retryQueue.Jobs.Add(retry);
+        fixture.Fault = "restricted";
+        await RunOne(retryQueue, waitingFile);
+        Check(waitingFile.State == Status.Login && waitingFile.RequiredSite == enabled.Id
+            && !File.Exists(target.Path), "受限文件进入待登录");
+        await account.Login(new Progress<LoginStep>(),ct);
+        retryQueue.Authenticated(account.Site);
+        await RunOne(retryQueue, waitingFile);
+        Check(waitingFile.State == Status.Completed && File.Exists(target.Path) && waitingFile.Output == target
+            && other.State == Status.Login && paused.State == Status.Paused, "权限恢复只发布对应文件，其他授权和手动暂停不变");
+        account.Logout();
+        fixture.Fault = "restricted";
+        Check(await bound.Resolve(original,ct) is InputFailure { LoginSite: YouTubeSite.SiteId }, "退出后原身份不可重用");
         fixture.Fault = "replace";
         await selection.RefreshIdentity(site.Id, ct);
         Check(selection.MissingSelections.Any() && selection.Plan(root).Count == 2, "换号后替换项必须确认");
@@ -122,12 +163,28 @@ try
         var batchQueue = new DownloadQueue(registry, batch, new TemporaryCleanup(batch));
         foreach (var entry in job.Files)
         {
-            batchQueue.Pump();
-            while (!batchQueue.Idle || entry.State == Status.Running) await Task.Delay(20, ct);
+            await RunOne(batchQueue, entry);
             Check(entry.State == Status.Completed && File.Exists(entry.Output.Path), "列表发布 " + Path.GetFileName(entry.Output.Path));
         }
         Check(job.Finished != null && Directory.GetFiles(Path.GetDirectoryName(job.Files[0].Output.Path)!, "*.mp4").Length == 3,
             "列表仅发布三份成品，均经 FFprobe");
+    }
+
+    // 等待终态落盘后的通知，避免在后台线程尚未登记清理时从测试线程提前启动下一项。
+    async Task RunOne(DownloadQueue queue, Entry file)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Changed()
+        {
+            if (queue.Idle && file.State is not (Status.Waiting or Status.Running)) done.TrySetResult();
+        }
+        queue.Changed += Changed;
+        try
+        {
+            queue.Pump();
+            await done.Task.WaitAsync(ct);
+        }
+        finally { queue.Changed -= Changed; }
     }
 
     async Task Failures()
@@ -372,7 +429,7 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
     public Task<PlaybackItem> Item(ExtractionScope scope, Uri page, CancellationToken ct)
     {
         Items++;
-        if (Fault is "restricted" or "noaccess") throw new LoginRequired("需登录");
+        if (Fault is "restricted" or "noaccess") throw new ExtractionException(ExtractionError.Restricted);
         if (scope.Extractor != "Youtube" || page.Query.Contains("private-value")) throw new Exception("请求越界");
         PlaybackTrack T(bool picture, bool full = false, bool drm = false)
         {
@@ -432,5 +489,6 @@ sealed class Session(Fixture fixture) : IYouTubeSession
     }
     public Task<MediaPage> Page(Uri page, int offset, int count, CancellationToken token) =>
         fixture.Page(new("YoutubeTab", []), page, offset, count, token);
-    public void Dispose() { }
+    public bool Disposed { get; private set; }
+    public void Dispose() => Disposed = true;
 }

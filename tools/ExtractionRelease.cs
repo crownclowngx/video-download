@@ -19,7 +19,7 @@ try
                 "https://www.youtube.com/watch", "https://www.youtube.com/youtubei/",
                 "https://www.youtube.com/s/player/", "https://www.youtube.com/iframe_api",
                 "https://www.youtube.com/tv", "https://manifest.googlevideo.com/api/manifest/"
-            ]);
+            ]) { UseLocalSystemProxy = true };
             var item = await candidate.Item(scope, new("https://www.youtube.com/watch?v=DTi8wZ1a1TA"), ct);
             if (item.Id != "DTi8wZ1a1TA" || item.State != "not_live"
                 || !item.Tracks.Any(t => !t.Protected && t.Protocol == "https"
