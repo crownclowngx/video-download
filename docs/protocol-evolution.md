@@ -1,6 +1,6 @@
 # 通用下载契约 · 阶段 0
 
-**2026-12-17 更新。** 本文记录[公共契约](../src/VideoDownload/Core/Contracts.cs)、[选择与预览](../src/VideoDownload/Core/Selection.cs)和[输出能力](../src/VideoDownload/Core/OutputProfile.cs)的使用方式。下面列出的扩展场景用于划分责任。各站点的交付进度独立记录，见 [B 站阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。
+**2026-12-18 更新。** 本文记录[公共契约](../src/VideoDownload/Core/Contracts.cs)、[选择与预览](../src/VideoDownload/Core/Selection.cs)和[输出能力](../src/VideoDownload/Core/OutputProfile.cs)的使用方式。下面列出的扩展场景用于划分责任。各站点的交付进度独立记录，见 [B 站阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。
 
 ## 1. 哪些变化需要进入公共层
 
@@ -27,7 +27,7 @@ ISite 的主要操作是 Matches、Resolve、Inspect、Download。支持分享�
 
 [InputResolver](../src/VideoDownload/Core/InputResolver.cs) 在解析前按 `SiteInput(Site, Input)` 去重。分享文案中的每个输入绑定提取它的站点，两个站点都提取出 `12345` 时保留两条，禁止将局部编号重新匹配给别的站点。解析成功后按 `CatalogKey(Site, Source)` 登记规范入口。
 
-现有代码按注册顺序查找第一个整行匹配。引入通用入口时按[路由计划](media-extraction/plan.md)分开专属识别和最终兜底。自研优先，专属匹配和分享提取完成后才检查剩余网址。兜底不参与专属整行匹配，不接管已认领入口的失败、登录或重试。新增专属站点不迁移已有任务。
+[InputRoutes](../src/VideoDownload/Core/InputRoutes.cs) 按组装配置区分自研、其他专属和最后兜底。同级直接匹配歧义保留失败项。先完成专属识别和分享提取，再询问注入的候选切分规则。兜底不能接管已认领入口的失败、登录或重试。新增专属站点不迁移已有任务。桌面尚未注册兜底站点，见[阶段 A 验收与后续规划](media-extraction/phase-a-and-roadmap.md)。
 
 资源库和历史任务保存入口站点，重开时直接交给该站点解析。旧记录未保存站点时按原地址匹配。入口站点可能与最终文件的处理方不同。`InputRequest` 保留输入与历史规格快照，登录返回、单条重试和进入下一条均沿用该请求。`InputFailure` 只记录最近一次失败及授权目标。
 

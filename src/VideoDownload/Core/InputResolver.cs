@@ -18,18 +18,7 @@ public sealed class InputResolver(Sites sites)
             return [new(new(sourceSite, raw), saved)];
 
         return raw.Split(['\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .SelectMany(Route).Distinct().Select(source => new InputRequest(source, saved)).ToArray();
-    }
-
-    private IEnumerable<SiteInput> Route(string line)
-    {
-        // 完整地址沿用直接匹配的优先级。分享文案提取出来的局部编号不再二次匹配。
-        var direct = sites.All.Values.FirstOrDefault(site => site.Matches(line));
-        if (direct != null)
-            return [new(direct.Id, line)];
-        return sites.All.Values
-            .SelectMany(site => site.ExtractInputs(line).Select(input => new SiteInput(site.Id, input)))
-            .DefaultIfEmpty(new SiteInput(null, line));
+            .SelectMany(sites.Routes.ForLine).Distinct().Select(source => new InputRequest(source, saved)).ToArray();
     }
 
     public async Task<InputResult> Resolve(InputRequest request, CancellationToken token)
@@ -38,7 +27,9 @@ public sealed class InputResolver(Sites sites)
         var source = request.Source;
         try
         {
-            var handler = source.Site == null ? sites.Match(source.Input) : sites.All[source.Site];
+            if (source.Site == null)
+                return new InputFailure(request, "暂不支持或无法唯一识别该地址，请检查链接或分行输入。");
+            var handler = sites.Require(source.Site);
             var catalog = await handler.Resolve(source.Input, token);
             token.ThrowIfCancellationRequested();
             return new ResolvedInput(request, catalog);

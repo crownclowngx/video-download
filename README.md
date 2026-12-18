@@ -38,7 +38,7 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 ## 开发验证
 
-多站点扩展见[详细设计](docs/media-extraction/design.md)和[分阶段开发计划](docs/media-extraction/plan.md)。自研适配器优先，未识别的网址最后尝试通用解析。yt-dlp 仅负责解析，下载和合成由拾流完成。目前 [YouTube 阶段 0](docs/youtube/phase-0.md) 为独立实验，尚未开放桌面通用入口。
+多站点扩展见[阶段 A 验收与后续规划](docs/media-extraction/phase-a-and-roadmap.md)、[详细设计](docs/media-extraction/design.md)和[分阶段开发计划](docs/media-extraction/plan.md)。已交付本地入口路由和独立解析组件。桌面应用仍使用现有站点，暂未挂载 YouTube、Vimeo 或通用兜底，无需安装 yt-dlp。
 
 以下 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 

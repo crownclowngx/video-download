@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Microsoft.Extensions.DependencyInjection;
+using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Storage;
@@ -34,6 +35,10 @@ public partial class App : Application
                 .AddSingleton<ITransferBudget>(provider => provider.GetRequiredService<Bandwidth>())
                 .AddSingleton<ITemporaryStorage, TemporaryCleanup>()
                 .AddSingleton<MediaTools>()
+                .AddSingleton(p => ExtractionTools.Default(p.GetRequiredService<LocalData>()))
+                .AddSingleton<IExtractionChannel>(p => new ProcessChannel(
+                    p.GetRequiredService<ExtractionTools>().Prepare, TimeSpan.FromSeconds(60)))
+                .AddSingleton<IMediaExtractor, MediaExtractor>()
                 .AddBilibili()
                 .AddSingleton<CourseHttp>()
                 .AddSingleton<CourseTransfer>()
@@ -43,6 +48,8 @@ public partial class App : Application
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<OpenAccount>())
                 .AddSingleton<ISite, StudySite>()
                 .AddSingleton<ISite, OpenSite>()
+                // 阶段 A 仅注册本地候选识别，桌面应用尚未启用通用入口。
+                .AddSingleton(new InputRouting(WebInputs.Candidates))
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()
                 .AddSingleton<DownloadQueue>()

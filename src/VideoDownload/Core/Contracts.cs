@@ -254,10 +254,21 @@ public interface IAuthProvider
 /// <summary>
 /// 把依赖注入提供的实现按稳定站点标识索引。注册重复标识会在启动时暴露配置错误。
 /// </summary>
-public sealed class Sites(IEnumerable<ISite> sites, IEnumerable<IAuthProvider> accounts)
+public sealed class Sites
 {
-    public readonly Dictionary<string, ISite> All = sites.ToDictionary(s => s.Id);
-    public readonly Dictionary<string, IAuthProvider> Accounts = accounts.ToDictionary(a => a.Site);
+    public readonly Dictionary<string, ISite> All;
+    public readonly Dictionary<string, IAuthProvider> Accounts;
+    internal readonly InputRoutes Routes;
+
+    public Sites(IEnumerable<ISite> sites, IEnumerable<IAuthProvider> accounts, InputRouting? routing = null)
+    {
+        All = sites.ToDictionary(s => s.Id);
+        Accounts = accounts.ToDictionary(a => a.Site);
+        Routes = new InputRoutes(All, routing);
+    }
+
+    internal ISite Require(string id) => All.TryGetValue(id, out var site) ? site
+        : throw new InvalidOperationException("原处理方不可用，请恢复对应组件或使用原地址新建任务。");
 
     /// <summary>样本、逐项核对和预检共用同一身份来源和失败分类。</summary>
     public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
@@ -281,7 +292,6 @@ public sealed class Sites(IEnumerable<ISite> sites, IEnumerable<IAuthProvider> a
             : info;
     }
 
-    public ISite Match(string input) =>
-        All.Values.FirstOrDefault(s => s.Matches(input))
-        ?? throw new InvalidOperationException("暂不支持该地址，请检查链接或资源编号。");
+    public ISite Match(string input) => Routes.Unique(input) is { } id ? Require(id)
+        : throw new InvalidOperationException("无法唯一识别该地址，请检查链接或分行输入。");
 }

@@ -20,6 +20,8 @@
     <EmbeddedResource Include="../../design/assets/icons.json" LogicalName="icons" />
     <EmbeddedResource Include="../../design/assets/wave.svg" LogicalName="wave" />
     <EmbeddedResource Include="../../design/tokens.json" LogicalName="tokens" />
+    <EmbeddedResource Include="Infrastructure/Extraction/worker.py" LogicalName="extraction.worker" />
+    <EmbeddedResource Include="Infrastructure/Extraction/requirements.txt" LogicalName="extraction.pins" />
   </ItemGroup>
   <!-- 只使用原生控制器，移除 SDK 默认附带的 WPF 和 WinForms 宿主。 -->
   <Target Name="UseWebViewCore" BeforeTargets="ResolveAssemblyReferences">

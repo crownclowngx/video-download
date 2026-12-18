@@ -209,7 +209,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
             var work = temporary.DirectoryPath(entry);
             var staging = Path.Combine(work, "finished" + Path.GetExtension(output.Path));
             var journal = Path.Combine(work, "publication.json");
-            var site = sites.All[output.File.Site];
+            var site = sites.Require(output.File.Site);
             var restart = entry.Restart;
             entry.Restart = false;
             await Task.Run(

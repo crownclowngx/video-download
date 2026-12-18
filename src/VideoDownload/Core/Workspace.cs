@@ -5,7 +5,7 @@ namespace VideoDownload.Core;
 public record Bookmark(string Title, string Source, string? Cover, string? Site = null)
 {
     public bool Matches(CatalogKey key, Sites sites) =>
-        Source == key.Source && (Site ?? sites.All.Values.FirstOrDefault(s => s.Matches(Source))?.Id) == key.Site;
+        Source == key.Source && (Site ?? sites.Routes.Unique(Source)) == key.Site;
 }
 
 public enum Status

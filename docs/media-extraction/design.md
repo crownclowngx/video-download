@@ -4,7 +4,7 @@
 
 **设计目标**　用户贴入链接后，拾流优先使用自研适配器。专属适配器可以在内部调用 yt-dlp。只有无人识别的候选网址才有机会进入通用兜底。无论哪条路径，用户都在原选择器勾选内容、指定规格和保存目录，拾流负责下载、封装、校验与发布。
 
-**交付状态**　已验证 Windows 上的独立实验。下文是目标设计，尚未把解析组件、通用入口或外部浏览器登录注册到桌面应用。阶段 0 的短片能以访客身份访问，不能据此认定私有视频、长时续传或其他站点已经可用。
+**交付状态**　[阶段 A](phase-a-and-roadmap.md) 已交付路由、解析进程、工具校验和独立回归。通用入口、YouTube 和 Vimeo 的桌面适配及外部浏览器账号仍待接入。阶段 0 的访客短片无法证明私有视频、长时续传或其他站点可用。
 
 ## 1. 谁接手一条链接
 
@@ -19,7 +19,7 @@
 
 ### 1.1 匹配顺序
 
-当前 [InputResolver.Route](../../src/VideoDownload/Core/InputResolver.cs) 先遍历所有 `Matches`，再汇总 `ExtractInputs`。直接把宽泛匹配的实现追加到注册末尾，仍可能在分享提取之前截走输入。[Bookmark.Matches](../../src/VideoDownload/Core/Workspace.cs) 还会为旧收藏单独扫描站点。两处都要使用相同的本地判定。
+[InputResolver](../../src/VideoDownload/Core/InputResolver.cs) 与 [Bookmark.Matches](../../src/VideoDownload/Core/Workspace.cs) 复用 [InputRoutes](../../src/VideoDownload/Core/InputRoutes.cs)。候选切分由组装入口注入，当前 [WebInputs](../../src/VideoDownload/Infrastructure/Network/WebInputs.cs) 只做网页地址的本地筛选。
 
 1. **已有入口优先。** `InputRequest.Source.Site`、历史或收藏已给出入口时，直接按 ID 查找。缺少原实现则提示恢复组件或另建新任务，不自动重路由。队列按 `Output.File.Site` 找文件处理方，无须重新识别入口。
 2. **先识别，再联网。** 新输入逐行处理。先让自研专属适配器匹配完整输入，再让其他专属适配器匹配。直接命中只产出一次。所有识别操作只做本地判断，不启动进程。
@@ -27,7 +27,7 @@
 4. **最后补充兜底。** 只交付未被认领且通过安全检查的网页 URL。按原位置合并，先按 `(提取方, 输入)` 去重，解析后再按 `CatalogKey(Site, Source)` 去重。明确归属之后才调用一次 `Resolve`。解析失败、取消和空结果都不重新分配入口。
 5. **历史兼容。** 旧数据缺少入口时复用上述本地判定，仅在唯一可确定时绑定。旧收藏判重不启动外部进程。无法判定时提示重新选择，禁止覆盖旧记录。
 
-建议由 [Sites](../../src/VideoDownload/Core/Contracts.cs) 保留完整 ID 索引，另提供有序的专属识别集合和至多一个兜底候选。通过 [App.axaml.cs](../../src/VideoDownload/App.axaml.cs) 的静态注册描述角色，启动时拒绝重复 ID 和多个兜底。通用处理方仍能被预检、重试和队列按 ID 找到。`Sites.Match`、`InputResolver`、旧收藏判重共用规则，公共层不比较具体站点名、域名或展示文案。
+由 [Sites](../../src/VideoDownload/Core/Contracts.cs) 保留完整 ID 索引，另提供有序的专属识别集合和至多一个兜底候选。通过 [App.axaml.cs](../../src/VideoDownload/App.axaml.cs) 的静态注册描述角色，启动时拒绝重复 ID 和多个兜底。通用处理方仍能被预检、重试和队列按 ID 找到。`Sites.Match`、`InputResolver`、旧收藏判重共用规则，公共层不比较具体站点名、域名或展示文案。
 
 **公共决策与独立回归。** 路由需要知道何时允许尝试最后一个入口。用虚构的校内讲义站和通用文档服务验证，分享文案中的讲义仅由校内站受理，校内登录失败时兜底调用次数为零，独立的未知公开讲义 URL 恰好调用一次。打乱注册顺序后结果一致。只有现有提取结果不足以定位混合文案时，才讨论增加来源区间信息。
 
@@ -56,7 +56,7 @@
 
 ### 2.1 解析进程协议
 
-阶段 0 使用 [Python 适配脚本](../../tests/youtube/resolve.py) 和[锁定依赖](../../tests/youtube/requirements.txt)。生产版先保留独立进程，封装小而稳定的请求与响应。以下是拟定的内部操作，不扩展 `ISite` 的下载签名。
+阶段 A 使用[内嵌解析脚本](../../src/VideoDownload/Infrastructure/Extraction/worker.py)。阶段 0 使用 [Python 适配脚本](../../tests/youtube/resolve.py) 和[锁定依赖](../../src/VideoDownload/Infrastructure/Extraction/requirements.txt)。生产版先保留独立进程，封装小而稳定的请求与响应。以下是拟定的内部操作，不扩展 `ISite` 的下载签名。
 
 | 操作 | 输入 | 返回给站点的最少信息 |
 | --- | --- | --- |

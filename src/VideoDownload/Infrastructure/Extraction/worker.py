@@ -1,0 +1,120 @@
+"""Isolated metadata worker. The sole stdout message goes to the host pipe."""
+import contextlib
+import itertools
+import json
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+
+class Rejected(Exception):
+    pass
+
+
+def guard(prefixes, node):
+    # The pinned stdlib urllib backend emits this event again for redirects.
+    # This is a dedicated-provider restriction, not a general network sandbox.
+    def audit(event, args):
+        if event == "urllib.Request":
+            url = args[0]
+            parts = urlsplit(url)
+            path = parts._replace(query="", fragment="").geturl()
+            if parts.scheme != "https" or not any(
+                    path.startswith(p) if p.endswith("/") else path == p for p in prefixes):
+                raise Rejected("blocked")
+        elif event == "subprocess.Popen":
+            # On Windows the executable may be None and args[1] is a command line.
+            commands = [[node, "--version"], [node, "--permission", "-"]]
+            if args[0] not in (None, node) or not any(
+                    args[1] == cmd or args[1] == subprocess.list2cmdline(cmd) for cmd in commands):
+                raise Rejected("blocked")
+    return audit
+
+
+def extract(ydl, request):
+    op = request["op"]
+    scope = request["scope"]
+    key = scope["extractor"]
+    ydl.get_info_extractor(key)
+    # Do not follow lazy entries or execute download/post-processing selection.
+    info = ydl.extract_info(request["page"], download=False, process=False, ie_key=key)
+    if not info:
+        raise Rejected("unsupported")
+    if op == "page":
+        offset, count = request["offset"], request["count"]
+        if not 0 <= offset <= 10000 or not 1 <= count <= 100:
+            raise Rejected("limit")
+        if info.get("_type") != "playlist":
+            raise Rejected("unsupported")
+        rows = list(itertools.islice(info["entries"], offset, offset + count + 1))
+        return {
+            "items": [{"id": item["id"], "title": item["title"]} for item in rows[:count]],
+            "next": offset + count if len(rows) > count else None,
+        }
+    if info.get("_type", "video") != "video":
+        raise Rejected("unsupported")
+    tracks = []
+    for fmt in info.get("formats") or ():
+        address = fmt.get("url") or ""
+        if not address.startswith("https://") or fmt.get("protocol") == "mhtml":
+            continue
+        if len(tracks) >= 512:
+            raise Rejected("limit")
+        tracks.append({
+            "address": address,
+            "protocol": fmt.get("protocol") or "https",
+            "video": fmt.get("vcodec") or "unknown",
+            "audio": fmt.get("acodec") or "unknown",
+            "protected": bool(info.get("has_drm") or fmt.get("has_drm")),
+            "language": fmt.get("language"),
+            "width": fmt.get("width"), "height": fmt.get("height"),
+            "fps": fmt.get("fps"), "bytes": fmt.get("filesize"),
+            "userAgent": (fmt.get("http_headers") or {}).get("User-Agent") or ydl.params["http_headers"].get("User-Agent"),
+        })
+    return {"id": info["id"], "title": info["title"], "duration": info.get("duration"),
+            "state": info.get("live_status") or ("is_live" if info.get("is_live") else "unknown"),
+            "tracks": tracks}
+
+
+def run(request):
+    if request.get("version") != 1 or request.get("op") not in ("probe", "page", "item"):
+        raise Rejected("version")
+    node, *wheels = sys.argv[1:]
+    sys.path[:0] = wheels
+    from yt_dlp import YoutubeDL
+    from yt_dlp.version import __version__
+    from yt_dlp_ejs import version
+    runtime = subprocess.check_output([node, "--version"], timeout=5, text=True).strip()
+    if sys.version_info[:2] != (3, 13) or not runtime.startswith("v24."):
+        raise Rejected("version")
+    if request["op"] == "probe":
+        return {"resolver": __version__, "scripts": version, "node": runtime, "python": sys.version.split()[0]}
+
+    prefixes = tuple(request["scope"]["metadataPrefixes"])
+    sys.addaudithook(guard(prefixes, node))
+    with YoutubeDL({
+        "simulate": True, "skip_download": True, "check_formats": False,
+        "noplaylist": request["op"] == "item", "extract_flat": True,
+        "quiet": True, "no_warnings": True, "cachedir": False, "proxy": "",
+        "source_address": "0.0.0.0", "socket_timeout": 12, "extractor_retries": 0,
+        "js_runtimes": {"node": {"path": node}}, "remote_components": set(),
+    }, auto_init=False) as ydl:
+        return extract(ydl, request)
+
+
+def main():
+    request = json.load(sys.stdin.buffer)
+    response = {"version": 1, "op": request.get("op")}
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            response["data"] = run(request)
+    except Rejected as error:
+        response["error"] = str(error)
+    except Exception:
+        # Never serialize upstream exception text, URLs, cookies or full metadata.
+        response["error"] = "failed"
+    print(json.dumps(response, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()
