@@ -20,11 +20,20 @@ internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, 
     {
         foreach (var input in Inputs)
         {
-            if (input.Parts.Count is 0 or > 10000 || input.Parts.Any(p => p.Duration <= 0)
+            if (input.Parts.Count is 0 or > 10000 || input.Sequence > long.MaxValue - input.Parts.Count
+                || input.Parts.Any(p => p.Duration <= 0 || p.Duration > 86400)
                 || input.Parts.Select(p => (p.Address, p.Start, p.Length)).Distinct().Count() != input.Parts.Count
                 || Math.Abs((double)input.Seconds - expected) > Math.Max(0.5, expected * .01)
                 || Math.Abs(input.Seconds - Picture.Seconds) > 0.5m)
                 throw Invalid();
+            // 同一对象内仅接受按顺序且不重叠的范围。整对象不得再次作为初始化段或媒体范围。
+            var ends = new Dictionary<Uri,long>();
+            foreach (var part in input.Init == null ? input.Parts.AsEnumerable() : input.Parts.Prepend(input.Init))
+            {
+                if (ends.TryGetValue(part.Address, out var end) && (part.Length == null || part.Start < end))
+                    throw Invalid();
+                ends[part.Address] = part.Length is { } size ? checked(part.Start + size) : long.MaxValue;
+            }
         }
     }
 
@@ -101,6 +110,7 @@ internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, 
             if (!row.StartsWith('#'))
             {
                 if (duration <= 0) throw Invalid();
+                if (parts.Count >= 10000) throw Invalid();
                 parts.Add(Locate(row, slice, duration));
                 duration = 0;
                 slice = null;
@@ -145,7 +155,9 @@ internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, 
         var period = root.Element(ns + "Period")!;
         var seconds = (decimal)XmlConvert.ToTimeSpan((string?)root.Attribute("mediaPresentationDuration")
             ?? throw Invalid()).TotalSeconds;
-        if (seconds <= 0 || period.Attribute("start") is { } start && XmlConvert.ToTimeSpan(start.Value) != TimeSpan.Zero)
+        if (seconds <= 0 || period.Attribute("start") is { } start && XmlConvert.ToTimeSpan(start.Value) != TimeSpan.Zero
+            || period.Attribute("duration") is { } periodDuration
+                && XmlConvert.ToTimeSpan(periodDuration.Value) != XmlConvert.ToTimeSpan(root.Attribute("mediaPresentationDuration")!.Value))
             throw Invalid();
 
         Rendition Read(bool video)
@@ -157,7 +169,11 @@ internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, 
             var uri = source;
             foreach (var e in rep.AncestorsAndSelf().Reverse())
                 if (e.Elements(ns + "BaseURL").SingleOrDefault() is { } location) uri = new Uri(uri, location.Value);
-            var template = rep.Element(ns + "SegmentTemplate") ?? rep.Parent!.Element(ns + "SegmentTemplate") ?? throw Invalid();
+            var template = rep.Elements(ns + "SegmentTemplate").Concat(rep.Parent!.Elements(ns + "SegmentTemplate"))
+                .SingleOrDefault() ?? throw Invalid();
+            if (template.Elements().Any(e => e.Name != ns + "SegmentTimeline")
+                || template.Elements().Count() > 1 || template.HasElements && template.Attribute("duration") != null)
+                throw Invalid();
             if (template.Attribute("presentationTimeOffset") is { Value: not "0" }) throw Invalid();
             long scale = Number((string?)template.Attribute("timescale") ?? "1");
             long first = Number((string?)template.Attribute("startNumber") ?? "1");

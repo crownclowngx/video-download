@@ -47,6 +47,11 @@ static async Task Reject(Func<Task> action, ExtractionError error)
 
 var fake = new Reply();
 var service = new MediaExtractor(fake);
+foreach (var code in new[] { "password", "embedding", "team", "challenge", "restricted" })
+{
+    fake.Payload = JsonSerializer.Serialize(new { version = 1, op = "item", error = code });
+    await Reject(() => service.Item(source,page,default), Enum.Parse<ExtractionError>(code,true));
+}
 fake.Payload = """{"version":1,"op":"page","data":{"items":[{"id":"n1","title":"讲义"}],"next":1,"future":true}}""";
 var first = await service.Page(source, page, 0, 1, default);
 Check(first.Items.Single().Title == "讲义" && first.Next == 1, "模拟目录页、续页与额外字段");

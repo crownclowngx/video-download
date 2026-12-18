@@ -111,6 +111,19 @@ def restricted(error):
         "only available to premium", "requires authentication"))
 
 
+def error_code(error):
+    text = str(error).casefold()
+    if challenge(error):
+        return "challenge"
+    if "protected by a password" in text or "video password" in text:
+        return "password"
+    if "embed-only video" in text or "cannot be played here" in text:
+        return "embedding"
+    if "only available to team members" in text or "team access required" in text:
+        return "team"
+    return "restricted" if restricted(error) else "failed"
+
+
 def bind_session(ydl, origin, entries):
     # 站点显式授权的单次请求。仅限目标 HTTPS 主机，不读取任何本地浏览器文件。
     for row in entries:
@@ -152,9 +165,7 @@ def run(request):
         try:
             return extract(ydl, request)
         except (DownloadError, ExtractorError) as error:
-            if challenge(error):
-                raise Rejected("challenge") from None
-            raise Rejected("restricted" if restricted(error) else "failed") from None
+            raise Rejected(error_code(error)) from None
 
 
 def main():

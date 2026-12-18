@@ -28,6 +28,9 @@ assert worker["restricted"](Exception("Private video. Sign in if you've been gra
 assert not worker["restricted"](Exception("Sign in to confirm you're not a bot"))
 assert worker["challenge"](Exception("Sign in to confirm you're not a bot"))
 assert not worker["restricted"](TimeoutError("timeout"))
+for message, expected in (("protected by a password", "password"), ("embed-only video", "embedding"),
+                          ("only available to team members", "team"), ("timeout", "failed")):
+    assert worker["error_code"](Exception(message + " private-value")) == expected
 page = "https://campus.example/lesson"
 media = "https://cdn.example/audio?private-value"
 requests = []

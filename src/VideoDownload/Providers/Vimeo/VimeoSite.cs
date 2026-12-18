@@ -42,8 +42,16 @@ public sealed class VimeoSite(IMediaExtractor extractor, VimeoTransfer transport
 
     private async Task<PlaybackItem> Read(string id, CancellationToken ct)
     {
-        var item = await extractor.Item(new("Vimeo", [Page(id), $"https://player.vimeo.com/video/{id}/"]),
-            new(Page(id)), ct);
+        PlaybackItem item;
+        try
+        {
+            item = await extractor.Item(new("Vimeo", [Page(id), $"https://player.vimeo.com/video/{id}/"]),
+                new(Page(id)), ct);
+        }
+        catch (ExtractionException e) when (e.Error == ExtractionError.Restricted)
+        {
+            throw new InvalidOperationException("Vimeo 访客无访问权限，当前入口尚未接入账号授权。");
+        }
         if (item.Id != id || item.State is not ("not_live" or "was_live") || item.Duration is not (> 0 and < int.MaxValue))
             throw new InvalidDataException("无法验证该点播内容。");
         return item;
@@ -84,10 +92,17 @@ public sealed class VimeoSite(IMediaExtractor extractor, VimeoTransfer transport
 
     public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
     {
-        var item = await Read(Key(file.Reference), token);
-        var manifest = await Choose(item, options, token);
-        int quality = Math.Min(manifest.Width, manifest.Height);
-        return new(Extension: "mp4", Media: new(Qualities: [new(quality, $"{quality}p")]));
+        for (int attempt = 0; ; attempt++)
+        {
+            var item = await Read(Key(file.Reference), token);
+            try
+            {
+                var manifest = await Choose(item, options, token);
+                int quality = Math.Min(manifest.Width, manifest.Height);
+                return new(Extension: "mp4", Media: new(Qualities: [new(quality, $"{quality}p")]));
+            }
+            catch (VimeoTransfer.Expired) when (attempt == 0) { token.ThrowIfCancellationRequested(); }
+        }
     }
 
     public async Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,

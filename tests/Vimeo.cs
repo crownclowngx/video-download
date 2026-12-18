@@ -39,6 +39,14 @@ try
             "专属失败不改道 " + fault);
     }
     fixture.Fault = "";
+    foreach (var (fault, reason) in new[] { ("Password","密码"), ("Embedding","嵌入"), ("Team","团队"), ("Restricted","账号授权") })
+    {
+        fixture.Fault = fault;
+        Check(await resolver.Resolve(resolver.Prepare(link).Single(), ct) is InputFailure f
+            && f.Reason.Contains(reason) && f.LoginSite == null && fallback.Calls == 0,
+            "未支持的授权方式不要求登录也不改道 " + reason);
+    }
+    fixture.Fault = "";
     async Task Encode(params string[] args)
     {
         var start = new ProcessStartInfo(Path.Combine(tools,"ffmpeg.exe")) {
@@ -59,6 +67,9 @@ try
             "-hls_playlist_type","vod",name + ".m3u8");
     await Encode("-c:v","libx264","-g","24","-c:a","aac","-f","dash","-seg_duration","1",
         "-use_template","1","-use_timeline","1","vod.mpd");
+    await Encode("-c:v","libx264","-g","24","-c:a","aac","-f","dash","-seg_duration","1",
+        "-init_seg_name","n-init-$RepresentationID$.mp4","-media_seg_name","n-$RepresentationID$-$Number$.m4s",
+        "-use_template","1","-use_timeline","0","number.mpd");
     foreach (var file in dir.GetFiles()) fixture.Data[file.Name] = File.ReadAllBytes(file.FullName);
     fixture.Data["master.m3u8"] = Encoding.UTF8.GetBytes("""
         #EXTM3U
@@ -66,11 +77,15 @@ try
         #EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=320x180,CODECS="avc1.4d,mp4a.40.2",AUDIO="main"
         picture.m3u8
         """);
-    foreach (var name in new[] { "single.m3u8", "master.m3u8", "vod.mpd" })
+    foreach (var name in new[] { "single.m3u8", "master.m3u8", "vod.mpd", "number.mpd" })
     {
         fixture.Name = name;
         var catalog = await site.Resolve("https://player.vimeo.com/video/123",ct);
         var selection = new Selection(catalog);
+        fixture.Fault = "stale";
+        int before = fixture.Items;
+        await site.Inspect(catalog.Root.File!, selection.For(catalog.Root), ct);
+        Check(fixture.Items == before + 2 && fixture.Fault == "", name + " 清单失效后仅重新解析一次");
         foreach (var redirect in new[] { "private", "loop" })
         {
             fixture.Fault = redirect;
@@ -83,6 +98,11 @@ try
         var work = Directory.CreateDirectory(data.Location("test-" + name)).FullName;
         var output = plan.Ready.Single().Output with { Path = Path.Combine(work, "final.mp4") };
         Task Run(CancellationToken token) => site.Download(output,work,false,new Progress<Transfer>(),token);
+        fixture.Fault = "html";
+        await Reject<InvalidDataException>(() => Run(ct));
+        fixture.Fault = "";
+        Check(!File.Exists(output.Path) && !Directory.EnumerateFiles(work,"*.json").Any(),
+            name + " 拒绝伪装成片段的页面且不记录断点");
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
         fixture.Interrupt = cancel;
         await Reject<OperationCanceledException>(() => Run(cancel.Token));
@@ -98,9 +118,10 @@ try
         var original = Encoding.UTF8.GetString(fixture.Data[key]);
         var broken = name.EndsWith(".mpd") ? new[] {
             original.Replace("type=\"static\"", "type=\"dynamic\""),
-            original.Replace("<SegmentTimeline>", "<SegmentTimeline><S t=\"7\" d=\"1\"/>"),
+            name == "vod.mpd" ? original.Replace("<SegmentTimeline>", "<SegmentTimeline><S t=\"7\" d=\"1\"/>")
+                : original.Replace("timescale=\"1000000\"", "timescale=\"0\""),
             original.Replace("<Period ", "<ContentProtection/><Period "),
-            original.Replace("$Number%05d$", "same")
+            original.Replace(name == "vod.mpd" ? "$Number%05d$" : "$Number$", "same")
         } : new[] {
             original.Replace("#EXT-X-ENDLIST",""),
             original.Replace("#EXTINF:", "#EXT-X-GAP\n#EXTINF:"),
@@ -114,6 +135,24 @@ try
             await Reject<InvalidDataException>(() => site.Inspect(catalog.Root.File!, output.Options, ct));
         }
         fixture.Data[key] = Encoding.UTF8.GetBytes(original);
+        if (name == "single.m3u8")
+        {
+            var overlap = System.Text.RegularExpressions.Regex.Replace(original, @"(#EXT-X-BYTERANGE:\d+)@\d+", "$1@0");
+            if (overlap == original) throw new Exception("未产生重叠范围");
+            fixture.Data[key] = Encoding.UTF8.GetBytes(overlap);
+            await Reject<InvalidDataException>(() => site.Inspect(catalog.Root.File!, output.Options, ct));
+            fixture.Data[key] = Encoding.UTF8.GetBytes(original);
+            Console.WriteLine("PASS 同一 TS 对象范围重叠时拒绝");
+        }
+        if (name == "master.m3u8")
+        {
+            var master = fixture.Data[name];
+            fixture.Data[name] = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(master)
+                .Replace("GROUP-ID=\"main\"", "GROUP-ID=\"other\""));
+            await Reject<InvalidDataException>(() => site.Inspect(catalog.Root.File!, output.Options, ct));
+            fixture.Data[name] = master;
+            Console.WriteLine("PASS 音频组丢失不回退视频单轨");
+        }
         fixture.Fault = "missing";
         await Reject<InvalidDataException>(() => Run(ct));
         fixture.Fault = "";
@@ -156,6 +195,7 @@ sealed class Server : HttpMessageHandler, IMediaExtractor
     {
         Items++;
         if (Fault == "restricted") throw new UnauthorizedAccessException();
+        if (Enum.TryParse<ExtractionError>(Fault, out var error)) throw new ExtractionException(error);
         return Task.FromResult(new PlaybackItem("123","测试",4,"not_live", [new() {
             Address = new("https://fixture.vimeocdn.com/" + Name + "?sig=private-value"),
             Protocol = Fault == "full" ? "https" : Name.EndsWith(".mpd") ? "http_dash_segments" : "m3u8_native",
@@ -175,8 +215,10 @@ sealed class Server : HttpMessageHandler, IMediaExtractor
             return Task.FromResult(response);
         }
         var bytes = Data[name];
+        if (Fault == "stale") { Fault = ""; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Gone)); }
         if (!name.EndsWith(".mpd") && !name.EndsWith(".m3u8"))
         {
+            if (Fault == "html") bytes = new byte[bytes.Length];
             if (Interrupt != null && ++reads % 2 == 0) { Interrupt.Cancel(); ct.ThrowIfCancellationRequested(); }
             if (Fault == "expire") { Fault = ""; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)); }
             if (Fault == "missing") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));

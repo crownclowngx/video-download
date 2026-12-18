@@ -14,7 +14,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
 
     internal static bool Allowed(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == "https" && uri.UserInfo == ""
         && uri.IsDefaultPort && uri.Fragment == "" && uri.IdnHost.EndsWith(".vimeocdn.com", StringComparison.Ordinal);
-    private sealed class Expired() : Exception("点播链接过期或访问受限，请重试。");
+    internal sealed class Expired() : Exception("点播链接过期或访问受限，请重试。");
     private static RestartRequired Changed() => new("点播分片版本或时间线已变化，请确认重下。");
 
     private async Task<(Uri Final, string? Tag)> Read(Part part, Stream output, long limit,
@@ -107,6 +107,20 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
     }
 
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+    // 禁止把清单、网页或误标的渐进文件交给本地解复用器。
+    private static async Task CheckSegment(FileStream file, bool fragmented, bool init, CancellationToken ct)
+    {
+        file.Position = 0;
+        var header = new byte[fragmented ? 12 : 377];
+        if (file.Length < header.Length) throw new InvalidDataException("点播片段过短。");
+        await file.ReadExactlyAsync(header, ct);
+        bool valid = !fragmented ? file.Length % 188 == 0 && header[0] == 0x47 && header[188] == 0x47 && header[376] == 0x47
+            : init ? header.AsSpan(4,4).SequenceEqual("ftyp"u8)
+            : Encoding.ASCII.GetString(header,4,4) is "styp" or "moof" or "sidx";
+        if (!valid) throw new InvalidDataException("点播片段与预期封装不符。");
+        file.Position = 0;
+    }
+
     private sealed record Saved(string Version, string? Tag, string Digest);
 
     internal async Task<(Manifest Plan, string[] Files)> Fetch(string id, Func<Task<Manifest>> resolve,
@@ -159,6 +173,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
                             catch (JsonException) { throw Changed(); }
                             if (saved.Version != version || saved.Tag == null || !File.Exists(path)) throw Changed();
                             await using var file = File.OpenRead(path);
+                            await CheckSegment(file, input.Init != null, part == input.Init, ct);
                             if (Convert.ToHexString(await SHA256.HashDataAsync(file, ct)) != saved.Digest) throw Changed();
                             await Read(part, Stream.Null, 64 << 20, saved.Tag, ct);
                         }
@@ -170,7 +185,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
                             await using (var file = File.Create(pending))
                             {
                                 (_, tag) = await Read(part, file, 64 << 20, null, ct);
-                                file.Position = 0;
+                                await CheckSegment(file, input.Init != null, part == input.Init, ct);
                                 digest = Convert.ToHexString(await SHA256.HashDataAsync(file, ct));
                             }
                             if (!restart && File.Exists(path)) throw Changed();
