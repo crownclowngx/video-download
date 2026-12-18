@@ -26,7 +26,7 @@
 | M6 F2 | 受阻 | 未注册任何通用来源 | — | F1 未通过，待访客来源隔离和两正例一反例 |
 | M6 F3 | 离线通过 | tests/GenericMedia.cs | GenericMedia、InputRouting | 讲义模拟新旧同编号隔离及发布后历史重开，待真实兜底接入后复测 |
 | M6 F4 | 离线通过 | tools/ExtractionRelease.cs、Infrastructure/Extraction/ExtractionTools.cs、ExtractionRelease.cs | ExtractionRelease、工具 status | 仅当前锁定包的独立副本。已核对锁定摘要和包声明，跨版本及再分发审核待完成 |
-| M7 | 开发中 | [站点矩阵](site-matrix.md) | 既有记录和本轮回归 | 登记 4 个已实测站点。扩展批次等待授权材料 |
+| M7 | 离线通过 | [站点矩阵](site-matrix.md)、tools/VerifyExtraction.ps1 | 默认批量回归 | 登记 4 个已实测站点，其中本轮新增 1 站。扩展批次等待授权材料 |
 
 ## 2026-12-18 基线和 M1
 
@@ -47,9 +47,15 @@
 - **出站限制**　C# 的直连媒体路径禁用系统代理、自动重定向和 Cookie，DNS 后核对 IP 并按该 IP 连接。特殊地址排除项参照 IANA 的 [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) 和 [IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) 登记。虚拟 DNS 覆盖 15 个危险地址。Vimeo 手动跳转逐跳重新校验，最多 3 次。每次 Python 解析最多 96 个 urllib 请求、128 次连接、8 次子进程启动，只有显式允许的单条解析可运行脚本。真实 urllib 在模拟 302 后阻断回环目标，第二次 HTTP 处理未发生。限制覆盖当前钩子可见的事件，无法证明其他后端与 Node 子进程全覆盖。通用兜底保持关闭。F3 独立讲义样本先持久化访客任务，再启用同域专属、停用访客新入口，原任务手动继续并发布。
 - **安装**　`dotnet run --file tools/ExtractionRelease.cs -- status` 查看实际安装。候选来自项目锁定包，先运行固定响应回归，再用 `activate <候选目录>` 复制到独立目录、核对摘要和许可文件、握手及公开元数据，最后原子切换。用 `rollback` 复验并切回上一安装。在途请求使用原目录。测试在系统临时目录演练损坏包、协议拒绝、取消、损坏回退目标、切换和回滚，模拟账号及任务文件保持不变。候选除摘要外还核对 METADATA 包名、版本、仓库地址、许可证表达式及许可文件。本机正式目录只执行 status 与 Verify，未切换或删除。当前锁不接受任意新版本。
 
+## 2026-12-18 收尾验证
+
+- M7 的 `pwsh -NoProfile -File tools/VerifyExtraction.ps1` 默认 20 组全部通过，跳过 0 组。包含 Release 边界构建、工具摘要、固定响应、原站点、桌面、登录和媒体回归。联网结果单列。
+- 加入提取器身份检查（57a14e0）后，再次运行 YouTubeLogin --check 和 YouTubePlaylist --signed，公开短片成品及真实列表跨页重开通过。此前 YouTubePlaylist --public 也已通过。最后复跑 Extraction --public 时工具握手正常，YouTube 单片访客请求触发人机验证，未出候选。保留 M1 历史成功记录，本轮访客单片未重验通过。
+- 下一项可独立补充 F1 的进程树强制网络边界与嵌入限制。在受限样本、真实换号、长期重启以及 Vimeo、MOOC 授权样本可用后，按对应站点记录分项复测。未注册通用入口、Vimeo 和 MOOC。
+
 ## 隔离复核
 
-最终 Release 边界构建零警告零错误。相对 0b4a8e2 的 Core、UI、B 站、网易各站目录均无差异。没有新增 Core 文件。新回归 YouTube 42、ExternalLogin 2、Vimeo 14、GenericMedia 8、ExtractionRelease 4 项 PASS，原站点与通用回归同上。Git 检查没有新增媒体、工具二进制、真实身份或解析响应。首批提交 f9a8ebf，未推送。
+最终 Release 边界构建零警告零错误。相对 0b4a8e2 的 Core、UI、B 站、网易各站目录均无差异。没有新增 Core 文件。批量验证包括 YouTube 51、ExternalLogin 2、Vimeo 31、GenericMedia 10、ExtractionRelease 6、Extraction 26、WebLogin 4、元数据 4 及本机登录离线验证。原站点与通用回归同上。Git 检查没有新增媒体、工具二进制、真实身份或解析响应。首批 f9a8ebf，登录 8f5e6db，列表 6b5cc31，点播与权限分类 a321f48，出站与回滚 0dd9812。均为本地提交。
 
 从仓库根目录运行以下命令。前两项应无输出。最后一项独立编译 Core、基础设施和桌面，另用 Protocols、InputRouting 与校园、讲义样本核对语义。
 
