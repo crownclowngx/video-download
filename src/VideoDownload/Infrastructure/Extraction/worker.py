@@ -124,7 +124,7 @@ def restricted(error):
         "private video", "this video is private", "sign in if you've been granted access",
         "sign in to confirm your age", "sign in to view this video",
         "only available to members", "members-only content", "join this channel to get access",
-        "only available to premium", "requires authentication"))
+        "only available to premium", "requires authentication", "only works when logged-in"))
 
 
 def error_code(error):

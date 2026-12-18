@@ -27,6 +27,7 @@ from yt_dlp.networking.exceptions import NoSupportingHandlers
 
 worker = runpy.run_path(str(source / "worker.py"))
 assert worker["restricted"](Exception("Private video. Sign in if you've been granted access"))
+assert worker["restricted"](Exception("The web client only works when logged-in"))
 assert not worker["restricted"](Exception("Sign in to confirm you're not a bot"))
 assert worker["challenge"](Exception("Sign in to confirm you're not a bot"))
 assert not worker["restricted"](TimeoutError("timeout"))

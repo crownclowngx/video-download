@@ -53,6 +53,16 @@
 - 加入提取器身份检查（57a14e0）后，再次运行 YouTubeLogin --check 和 YouTubePlaylist --signed，公开短片成品及真实列表跨页重开通过。此前 YouTubePlaylist --public 也已通过。最后复跑 Extraction --public 时工具握手正常，YouTube 单片访客请求触发人机验证，未出候选。保留 M1 历史成功记录，本轮访客单片未重验通过。
 - 下一项可独立补充 F1 的进程树强制网络边界与嵌入限制。在受限样本、真实换号、长期重启以及 Vimeo、MOOC 授权样本可用后，按对应站点记录分项复测。未注册通用入口、Vimeo 和 MOOC。
 
+## 2026-12-18 公开链接小流量实测
+
+使用项目锁定的 yt-dlp 2026.12.12 和 EJS 0.9.0。未下载完整视频，未入队，临时测试目录已清理。
+
+| 入口与命令 | 结果 | 验证边界 |
+| --- | --- | --- |
+| [MIT OpenCourseWare 上传列表](https://www.youtube.com/playlist?list=UUEBb1b_L6zDS3xTUrIALZOw) · `dotnet run --file tests/YouTubePlaylist.cs -c Release -- --sample` | 已登录，跨页探测到第 101 项，重开第 55 项仅选中目标。H.264 与 AAC 分轨预检通过，C# 核对 206 和范围后读取视频轨 16384 字节并取消 | 列表内容会变化。未继续读取音轨或封装。授权仅用于本次 YouTube 请求 |
+| [Big Buck Bunny](https://vimeo.com/1084537)、[Sintel re-rendered](https://vimeo.com/19934655)、[Elephants Dream](https://vimeo.com/1132937) · `dotnet run --file tests/VimeoPublic.cs -c Release -- --sample` | 3 个访客请求在解析阶段停止。锁定提取器的 Web 客户端提示需要登录，未获得可提交轨道 | 仅测试中让元数据请求使用已配置的本机代理。未借用 YouTube 身份，未开放桌面入口。此结果不能推断影片本身私有 |
+| [Mux HLS](https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8)、[Akamai DASH](https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd) | 独立网络对照，读取公开清单，对首个 TS 片段和 DASH 首个音视频片段分别请求 0–1023 字节，均返回 206，核对 TS 同步字节及 styp 头 | 仅固定公开测试流的直接连接，未经过网页提取器或应用队列，不计为新增站点 |
+
 ## 隔离复核
 
 最终 Release 边界构建零警告零错误。相对 0b4a8e2 的 Core、UI、B 站、网易各站目录均无差异。没有新增 Core 文件。批量验证包括 YouTube 51、ExternalLogin 2、Vimeo 31、GenericMedia 10、ExtractionRelease 6、Extraction 26、WebLogin 4、元数据 4 及本机登录离线验证。原站点与通用回归同上。Git 检查没有新增媒体、工具二进制、真实身份或解析响应。首批 f9a8ebf，登录 8f5e6db，列表 6b5cc31，点播与权限分类 a321f48，出站与回滚 0dd9812。均为本地提交。
