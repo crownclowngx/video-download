@@ -6,22 +6,34 @@ import json
 import subprocess
 import sys
 from http.cookiejar import Cookie
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 class Rejected(Exception):
     pass
 
 
-def guard(prefixes, node, origin=None, local_port=None):
+def guard(prefixes, node, origin=None, local_port=None, scripts=False):
     # The pinned stdlib urllib backend emits this event again for redirects.
     # This is a dedicated-provider restriction, not a general network sandbox.
+    remaining = {"urllib.Request": 96, "socket.connect": 128, "subprocess.Popen": 8}
     def audit(event, args):
+        if event in remaining:
+            remaining[event] -= 1
+            if remaining[event] < 0:
+                raise Rejected("limit")
         if event == "urllib.Request":
             url = args[0]
             parts = urlsplit(url)
-            if origin and parts.netloc != origin and any(
-                    key.lower() in ("cookie", "authorization", "proxy-authorization") for key in args[2]):
+            headers = {key.lower() for key in args[2]} if len(args) > 2 else set()
+            if ("proxy-authorization" in headers or "host" in headers
+                    or (not origin or parts.netloc != origin) and headers.intersection(
+                        ("cookie", "authorization", "referer"))):
+                raise Rejected("blocked")
+            decoded = unquote(parts.path)
+            if (len(url) > 16384 or parts.username is not None or parts.fragment or "\\" in decoded
+                    or any(segment in (".", "..") for segment in decoded.split("/"))
+                    or any(ord(char) < 32 for char in decoded)):
                 raise Rejected("blocked")
             path = parts._replace(query="", fragment="").geturl()
             if parts.scheme != "https" or not any(
@@ -31,18 +43,19 @@ def guard(prefixes, node, origin=None, local_port=None):
             endpoint = args[1]
             if local_port and endpoint == ("127.0.0.1", local_port):
                 return
-            if not isinstance(endpoint, tuple) or endpoint[1] != 443:
+            if not isinstance(endpoint, tuple) or len(endpoint) < 2 or endpoint[1] != 443:
                 raise Rejected("blocked")
             try:
                 ip = ipaddress.ip_address(endpoint[0])
             except ValueError:
                 raise Rejected("blocked") from None
-            if not ip.is_global or ip.is_multicast or ip.is_reserved or getattr(ip, "ipv4_mapped", None):
+            if (not ip.is_global or ip.is_multicast or ip.is_reserved or getattr(ip, "ipv4_mapped", None)
+                    or ip.version == 6 and (ip.packed[0] & 0xe0 != 0x20 or getattr(ip, "scope_id", None))):
                 raise Rejected("blocked")
         elif event == "subprocess.Popen":
             # On Windows the executable may be None and args[1] is a command line.
             commands = [[node, "--version"], [node, "--permission", "-"]]
-            if args[0] not in (None, node) or not any(
+            if not scripts or args[0] not in (None, node) or not any(
                     args[1] == cmd or args[1] == subprocess.list2cmdline(cmd) for cmd in commands):
                 raise Rejected("blocked")
     return audit
@@ -151,14 +164,15 @@ def run(request):
     port = request.get("localPort")
     if port is not None and (type(port) is not int or not 1 <= port <= 65535):
         raise Rejected("blocked")
-    sys.addaudithook(guard(prefixes, node, origin if request.get("session") else None, port))
+    scripts = request["scope"].get("allowScriptRuntime") is True
+    sys.addaudithook(guard(prefixes, node, origin, port, scripts))
     with YoutubeDL({
         "simulate": True, "skip_download": True, "check_formats": False,
         "noplaylist": request["op"] == "item", "extract_flat": True,
         "quiet": True, "no_warnings": True, "cachedir": False,
         "proxy": f"http://127.0.0.1:{port}" if port else "",
         "source_address": "0.0.0.0", "socket_timeout": 12, "extractor_retries": 0,
-        "js_runtimes": {"node": {"path": node}}, "remote_components": set(),
+        "js_runtimes": {"node": {"path": node}} if scripts else {}, "remote_components": set(),
     }, auto_init=False) as ydl:
         bind_session(ydl, origin, request.get("session", ()))
         from yt_dlp.utils import DownloadError, ExtractorError

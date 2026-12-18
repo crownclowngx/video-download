@@ -13,7 +13,7 @@ var source = new ExtractionScope("Youtube", [
     "https://www.youtube.com/watch", "https://www.youtube.com/youtubei/",
     "https://www.youtube.com/s/player/", "https://www.youtube.com/iframe_api",
     "https://www.youtube.com/tv", "https://manifest.googlevideo.com/api/manifest/"
-]) { UseLocalSystemProxy = true };
+]) { UseLocalSystemProxy = true, AllowScriptRuntime = true };
 var page = new Uri("https://www.youtube.com/watch?v=DTi8wZ1a1TA");
 if (args.Contains("--probe") || args.Contains("--public"))
 {

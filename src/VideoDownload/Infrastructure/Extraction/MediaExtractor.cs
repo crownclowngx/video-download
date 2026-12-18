@@ -6,6 +6,7 @@ namespace VideoDownload.Infrastructure.Extraction;
 public sealed record ExtractionScope(string Extractor, string[] MetadataPrefixes)
 {
     [JsonIgnore] public bool UseLocalSystemProxy { get; init; }
+    public bool AllowScriptRuntime { get; init; }
 }
 
 public sealed record ToolVersions(string Resolver, string Scripts, string Python, string Node);

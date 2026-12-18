@@ -65,7 +65,13 @@ try
     var disabled = new DocumentSite("guest", false);
     var updated = new Sites([disabled,specific], [],new(WebInputs.Candidates, disabled.Id, specific.Id));
     var after = new InputResolver(updated);
-    Check(after.Prepare(link).Single().Source.Site == specific.Id, "新粘贴由专属入口接管");
+    var fresh = after.Prepare(link).Single();
+    Check(fresh.Source.Site == specific.Id, "新粘贴由专属入口接管");
+    var current = ((ResolvedInput)await after.Resolve(fresh,default)).Catalog;
+    var newPlan = await Preflight.Check(new Selection(current), folder.FullName, updated, restored, default);
+    Check(newPlan.Ready.Single().Output.File.Key == output.File.Key
+        && newPlan.Ready.Single().Output.File != output.File && newPlan.Ready.Single().Output.File.Site == specific.Id,
+        "同编号的新旧文件引用隔离，原任务不误拦专属预检");
     var saved = restored.Data.Library.Single();
     var job = restored.Data.Jobs.Single();
     foreach (var bound in new[] { request, after.Prepare(saved.Source, saved.Site).Single(),
@@ -81,6 +87,10 @@ try
     while (!q.Idle || job.Finished == null) await Task.Delay(20,stop.Token);
     Check(File.ReadAllText(output.Path) == disabled.Id && specific.Downloads == 0 && disabled.Downloads == 1,
         "旧队列仍由原文件处理方发布，不调用新站点");
+    var history = new Workspace(data).Data.Jobs.Single();
+    var retry = after.Prepare(history.Source,history.Site,[history.Files.Single().Output]).Single();
+    Check(await after.Resolve(retry,default) is ResolvedInput { Catalog.Site: "guest" } completed
+        && completed.Request.History!.Single() == output, "发布后重开历史保留旧处理方、路径和规格");
 }
 finally { folder.Delete(true); }
 

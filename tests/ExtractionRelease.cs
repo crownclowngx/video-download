@@ -20,6 +20,8 @@ try
         File.WriteAllText(Path.Combine(bad.FullName,Path.GetFileName(wheel)), "bad");
     }
     var original = await tools.Prepare(default);
+    var untouched = new[] { data.Location("youtube.session"), data.Location("workspace.json") };
+    foreach (var path in untouched) File.WriteAllText(path, "synthetic");
     var versions = await client.Probe(default);
     async Task Verify(IMediaExtractor extractor,CancellationToken ct)
     {
@@ -48,9 +50,20 @@ try
     var active = await tools.Prepare(default);
     if (active.WorkingDirectory == original.WorkingDirectory || original.WorkingDirectory != baseline.FullName
         || !original.ArgumentList.TakeLast(2).All(File.Exists)) throw new Exception("安装未隔离");
+    var priorWheel = original.ArgumentList.Last();
+    var priorBytes = File.ReadAllBytes(priorWheel);
+    File.WriteAllText(priorWheel, "damaged");
+    try { await release.Rollback(default); throw new Exception("损坏目标被接受"); }
+    catch (ExtractionException error) when (error.Error == ExtractionError.Integrity) { }
+    if ((await tools.Prepare(default)).WorkingDirectory != active.WorkingDirectory || await client.Probe(default) != versions)
+        throw new Exception("回退失败导致当前安装损坏");
+    File.WriteAllBytes(priorWheel, priorBytes);
+    Console.WriteLine("PASS 拒绝损坏的回滚目标，保留当前安装");
     await release.Rollback(default);
     if ((await tools.Prepare(default)).WorkingDirectory != original.WorkingDirectory
         || !active.ArgumentList.TakeLast(2).All(File.Exists)) throw new Exception("未保留在途版本");
     Console.WriteLine("PASS 按次固定目录、真实握手、切换和回滚");
+    if (untouched.Any(path => File.ReadAllText(path) != "synthetic")) throw new Exception("工具切换污染应用数据");
+    Console.WriteLine("PASS 工具切换与账号和任务分离");
 }
 finally { home.Delete(true); }

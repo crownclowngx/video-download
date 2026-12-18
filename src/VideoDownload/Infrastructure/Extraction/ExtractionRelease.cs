@@ -75,7 +75,20 @@ public sealed class ExtractionRelease(LocalData data)
         foreach (var file in Packages())
         {
             using var zip = ZipFile.OpenRead(Path.Combine(folder,file));
-            if (!zip.Entries.Any(e => e.FullName.EndsWith(".dist-info/licenses/LICENSE",StringComparison.Ordinal)))
+            var scripts = file.StartsWith("yt_dlp_ejs-", StringComparison.Ordinal);
+            var metadata = file[..^"-py3-none-any.whl".Length] + ".dist-info/";
+            if (zip.GetEntry(metadata + "licenses/LICENSE") is not { Length: > 0 }
+                || zip.GetEntry(metadata + "METADATA") is not { } entry)
+                throw new ExtractionException(ExtractionError.Integrity);
+            using var reader = new StreamReader(entry.Open());
+            var headers = new HashSet<string>(StringComparer.Ordinal);
+            while (await reader.ReadLineAsync(ct) is { Length: > 0 } line) headers.Add(line);
+            if (!headers.Contains(scripts ? "Name: yt-dlp-ejs" : "Name: yt-dlp")
+                || !headers.Contains("Version: " + (scripts ? ExtractionTools.Scripts : ExtractionTools.Resolver))
+                || !headers.Contains(scripts ? "Project-URL: Source, https://github.com/yt-dlp/ejs"
+                    : "Project-URL: Repository, https://github.com/yt-dlp/yt-dlp")
+                || !headers.Contains(scripts ? "License-Expression: Unlicense AND MIT AND ISC"
+                    : "License-Expression: Unlicense"))
                 throw new ExtractionException(ExtractionError.Integrity);
         }
         using var channel = new ProcessChannel(tools.Prepare,TimeSpan.FromSeconds(60));

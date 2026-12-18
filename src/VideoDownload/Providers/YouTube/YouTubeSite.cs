@@ -16,7 +16,7 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
         "https://www.youtube.com/watch", "https://www.youtube.com/youtubei/",
         "https://www.youtube.com/s/player/", "https://www.youtube.com/iframe_api",
         "https://www.youtube.com/tv", "https://manifest.googlevideo.com/api/manifest/"
-    ]) { UseLocalSystemProxy = true };
+    ]) { UseLocalSystemProxy = true, AllowScriptRuntime = true };
     private static readonly OutputProfile Profile = new("avc-aac", Media: new([
         new(MediaMode.VideoAndAudio, Containers: [new("mp4", "MP4", "mp4")])
     ]));

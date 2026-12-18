@@ -1,5 +1,6 @@
 """Offline test with the real pinned yt-dlp library and a recording HTTP handler."""
 import hashlib
+import contextlib
 import io
 import os
 from pathlib import Path
@@ -22,6 +23,7 @@ os.environ["YTDLP_NO_PLUGINS"] = "1"
 from yt_dlp import YoutubeDL
 from yt_dlp.extractor.common import InfoExtractor
 from yt_dlp.networking._urllib import HTTPHandler
+from yt_dlp.networking.exceptions import NoSupportingHandlers
 
 worker = runpy.run_path(str(source / "worker.py"))
 assert worker["restricted"](Exception("Private video. Sign in if you've been granted access"))
@@ -65,6 +67,23 @@ def monitor(event, args):
 
 sys.addaudithook(monitor)
 guard = worker["guard"]((page,), "node")
+budget = worker["guard"]((page,), "node")
+for _ in range(96):
+    budget("urllib.Request", (page,))
+try:
+    budget("urllib.Request", (page,))
+except worker["Rejected"] as error:
+    assert str(error) == "limit"
+else:
+    raise AssertionError("unbounded metadata requests")
+direct = worker["guard"](("https://campus.example/lesson/",), "node")
+for path in ("../outside", "%2e%2e/outside", "foo%5cbar", "a%00b"):
+    try:
+        direct("urllib.Request", (page + "/" + path,))
+    except worker["Rejected"]:
+        continue
+    raise AssertionError("unsafe metadata path")
+print("PASS bounded metadata requests and path restrictions")
 local = worker["guard"]((page,), "node", local_port=12345)
 local("socket.connect", (None, ("127.0.0.1", 12345)))
 for endpoint in (("127.0.0.1", 12346), ("192.168.0.1", 12345)):
@@ -81,6 +100,8 @@ for event, args in [
     ("socket.connect", (None, ("8.8.8.8", 80))),
     ("urllib.Request", ("https://campus.example/lesson/redirect",)),
     ("subprocess.Popen", ("other", ["other"])),
+    ("subprocess.Popen", ("node", ["node", "--permission", "-"])),
+    ("urllib.Request", (page, None, {"Host": "localhost"})),
 ]:
     try:
         guard(event, args)
@@ -118,3 +139,28 @@ with tempfile.TemporaryDirectory() as work, patch.object(HTTPHandler, "https_ope
     finally:
         os.chdir(old)
 print("PASS one metadata request, no media requests, child processes, sidecar files or cookie headers")
+
+
+def redirect(handler, req):
+    requests.append(req.full_url)
+    headers = Message()
+    headers["Location"] = "https://127.0.0.1/forbidden"
+    response = addinfourl(io.BytesIO(), headers, req.full_url, 302)
+    response.msg = "Found"
+    return response
+
+
+requests.clear()
+with contextlib.redirect_stderr(io.StringIO()), patch.object(HTTPHandler, "https_open", redirect), YoutubeDL(
+        {"quiet": True, "cachedir": False, "proxy": ""}, auto_init=False) as ydl:
+    try:
+        ydl.urlopen(page)
+    except NoSupportingHandlers as error:
+        # 真实 urllib 跳转链必须经过审计，不能由网络错误替代拦截。
+        assert len(error.unexpected_errors) == 1
+        denied = error.unexpected_errors[0]
+        assert isinstance(denied, worker["Rejected"]) and str(denied) == "blocked"
+    else:
+        raise AssertionError("private redirect accepted")
+assert requests == [page]
+print("PASS urllib redirect blocked before second HTTP handler invocation")
