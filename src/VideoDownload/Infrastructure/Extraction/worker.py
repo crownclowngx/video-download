@@ -65,7 +65,10 @@ def extract(ydl, request):
     op = request["op"]
     scope = request["scope"]
     key = scope["extractor"]
-    ydl.get_info_extractor(key)
+    extractor = ydl.get_info_extractor(key)
+    # 网站复验之外，确认提取器也识别了所授身份，避免静默按访客解析。
+    if request.get("session") and getattr(extractor, "is_authenticated", False) is not True:
+        raise Rejected("unverified")
     # Do not follow lazy entries or execute download/post-processing selection.
     info = ydl.extract_info(request["page"], download=False, process=False, ie_key=key)
     if not info:

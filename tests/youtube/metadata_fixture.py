@@ -133,6 +133,13 @@ with tempfile.TemporaryDirectory() as work, patch.object(HTTPHandler, "https_ope
                     continue
                 raise AssertionError("cross-origin credentials")
             ydl.add_info_extractor(CourseIE())
+            try:
+                worker["extract"](ydl, {"scope": {"extractor": "Course"}, "page": page,
+                                        "op": "item", "session": [{"name": "course"}]})
+            except worker["Rejected"] as error:
+                assert str(error) == "unverified" and not requests
+            else:
+                raise AssertionError("unverified session silently used guest mode")
             result = worker["extract"](ydl, {"scope": {"extractor": "Course"}, "page": page, "op": "item"})
             assert len(result["tracks"]) == 2 and "forbidden" not in str(result) and "course=fixture" not in str(result)
         assert requests == [page] and not os.listdir(work)

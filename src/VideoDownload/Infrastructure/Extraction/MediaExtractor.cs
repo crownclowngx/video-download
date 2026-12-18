@@ -41,7 +41,7 @@ public interface IMediaExtractor
 public enum ExtractionError
 {
     Missing, Integrity, Version, InvalidData, Blocked, Unsupported, Failed, Timeout, Limit,
-    Restricted, Challenge, Password, Embedding, Team
+    Restricted, Challenge, Password, Embedding, Team, Unverified
 }
 
 public sealed class ExtractionException(ExtractionError error) : Exception(error switch
@@ -57,6 +57,7 @@ public sealed class ExtractionException(ExtractionError error) : Exception(error
     ExtractionError.Password => "该视频需要独立密码，当前入口不支持密码授权。",
     ExtractionError.Embedding => "该视频限制嵌入来源，当前入口不支持。",
     ExtractionError.Team => "该视频要求团队权限，当前入口不支持团队授权。",
+    ExtractionError.Unverified => "解析工具未确认本站身份，请在设置中重新登录或检查工具版本。",
     ExtractionError.Timeout => "资源解析超时，请稍后重试。",
     ExtractionError.Limit => "解析数据超出限制。",
     _ => "解析进程失败，请检查工具与网络。"
@@ -163,6 +164,7 @@ public sealed class MediaExtractor(IExtractionChannel channel) : IMediaExtractor
                     "password" => ExtractionError.Password,
                     "embedding" => ExtractionError.Embedding,
                     "team" => ExtractionError.Team,
+                    "unverified" => ExtractionError.Unverified,
                     "version" => ExtractionError.Version,
                     "limit" => ExtractionError.Limit,
                     _ => ExtractionError.Failed
