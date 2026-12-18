@@ -16,6 +16,23 @@ $packages = foreach ($line in Get-Content -LiteralPath $pins) {
 }
 $version = $packages[0].Version + '-ejs' + $packages[1].Version
 $folder = Join-Path $env:LOCALAPPDATA "Shiliu/tools/extraction/$version"
+$pointer = "$folder.active.json"
+if ($Action -eq 'Verify' -and (Test-Path -LiteralPath $pointer)) {
+    $state = Get-Content -Raw -LiteralPath $pointer | ConvertFrom-Json
+    if ($null -ne $state.Active) {
+        $installation = ([guid]$state.Active).ToString('N')
+        $folder = "$folder-$installation"
+    }
+}
+if ($Action -eq 'Remove' -and (Test-Path -LiteralPath $pointer)) {
+    $state = Get-Content -Raw -LiteralPath $pointer | ConvertFrom-Json
+    if ($null -ne $state.Active -and $null -eq $state.Previous) {
+        throw 'The original installation is the rollback target. Roll back before removing it.'
+    }
+    if ($null -ne $state.Active) {
+        Write-Output 'Removing only the original installation. Other installations remain active.'
+    }
+}
 if ($Action -eq 'Install') {
     $python = Join-Path $env:LOCALAPPDATA 'Programs/Python/Python313/python.exe'
     & $python -I -m pip download --disable-pip-version-check --only-binary=:all: --no-deps --require-hashes --dest $folder -r $pins

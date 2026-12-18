@@ -14,6 +14,7 @@ public sealed record PlaybackItem(string Id, string Title, double? Duration, str
 public sealed class PlaybackTrack
 {
     public required Uri Address { get; init; }
+    public Uri? ManifestAddress { get; init; }
     public required string Protocol { get; init; }
     public required string Video { get; init; }
     public required string Audio { get; init; }
@@ -79,7 +80,8 @@ public sealed class MediaExtractor(IExtractionChannel channel) : IMediaExtractor
         if (item.Tracks.Length == 0)
             throw new ExtractionException(ExtractionError.Unsupported);
         foreach (var track in item.Tracks)
-            if (track == null || !Secure(track.Address) || !Valid(track.Protocol)
+            if (track == null || !Secure(track.Address) || track.ManifestAddress != null && !Secure(track.ManifestAddress)
+                || !Valid(track.Protocol)
                 || !Valid(track.Video) || !Valid(track.Audio) || track.Bytes < 0
                 || track.Width < 0 || track.Height < 0 || track.Fps is < 0 or double.PositiveInfinity
                 || track.UserAgent?.Any(char.IsControl) == true)

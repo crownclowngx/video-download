@@ -1,0 +1,139 @@
+using System.Runtime.CompilerServices;
+using System.Web;
+using VideoDownload.Infrastructure.Extraction;
+using VideoDownload.Infrastructure.Media;
+using VideoDownload.Infrastructure.Network;
+
+namespace VideoDownload.Providers.YouTube;
+
+public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransfer transfer, MediaTools media,
+    YouTubeAccount? account = null, bool playlists = false, bool acceptNew = true) : ISite
+{
+    public const string SiteId = "youtube";
+    public string Id => SiteId;
+    public string Name => "YouTube";
+    private static readonly ExtractionScope ItemScope = new("Youtube", [
+        "https://www.youtube.com/watch", "https://www.youtube.com/youtubei/",
+        "https://www.youtube.com/s/player/", "https://www.youtube.com/iframe_api",
+        "https://www.youtube.com/tv", "https://manifest.googlevideo.com/api/manifest/"
+    ]);
+    private static readonly OutputProfile Profile = new("avc-aac", Media: new([
+        new(MediaMode.VideoAndAudio, Containers: [new("mp4", "MP4", "mp4")])
+    ]));
+
+    // 公开单条首次显示样本时消费一次解析所得的规格摘要。不会缓存媒体地址，也不跨会话复用。
+    private readonly ConditionalWeakTable<Resource, FirstSample> samples = new();
+    private sealed record FirstSample(MediaAvailability Choices, long Bytes, long Created);
+
+    private static bool ValidId(string? value) => value is { Length: 11 }
+        && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
+    private static string Watch(string id) => "https://www.youtube.com/watch?v=" + id;
+
+    private static string? Parse(string input)
+    {
+        if (input.Length > 4096 || input.Contains('\\') || input.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            || !Uri.TryCreate(input, UriKind.Absolute, out var u) || u.Scheme is not ("https" or "http")
+            || u.UserInfo != "" || !u.IsDefaultPort)
+            return null;
+        var path = u.AbsolutePath.TrimEnd('/');
+        var id = u.IdnHost switch
+        {
+            "youtu.be" when path.Length > 1 => path[1..],
+            "youtube.com" or "www.youtube.com" or "m.youtube.com" => path switch
+            {
+                "/watch" => HttpUtility.ParseQueryString(u.Query)["v"],
+                _ when path.StartsWith("/shorts/", StringComparison.Ordinal) => path[8..],
+                _ => null
+            },
+            _ => null
+        };
+        return ValidId(id) ? id : null;
+    }
+
+    public bool Matches(string input) => acceptNew && (Parse(input) != null || playlists && ListEntry.Parse(input) != null);
+    public IEnumerable<string> ExtractInputs(string text) =>
+        WebInputs.Candidates(text).Select(c => c.Input).Where(Matches);
+
+    private static Resource Video(string id) =>
+        new(SiteId, "v1:video:" + id, "视频", "mp4", id, "个视频", "video") { Profile = Profile };
+
+    private static string IdOf(ResourceRef file) =>
+        file.Site == SiteId && file.Key.StartsWith("v1:video:", StringComparison.Ordinal) && ValidId(file.Key[9..])
+            ? file.Key[9..] : throw new InvalidDataException("无法识别原视频，请重新解析链接。");
+
+    private async Task<Tracks> Read(string id, CancellationToken ct)
+    {
+        var page = new Uri(Watch(id));
+        Task<PlaybackItem> Guest() => extractor.Item(ItemScope, page, ct);
+        var item = account == null ? await Guest() : await account.Request(Guest, s => s.Item(page, ct), ct);
+        ct.ThrowIfCancellationRequested();
+        return Tracks.From(id, item);
+    }
+
+    public async Task<Catalog> Resolve(string input, CancellationToken token)
+    {
+        if (playlists && ListEntry.Parse(input) is { } list)
+            return await Playlist(list, token);
+        var id = Parse(input) ?? throw new InvalidDataException("请提供有效的 YouTube 单条视频链接。");
+        var tracks = await Read(id, token);
+        var file = Video(id);
+        if (account == null && tracks.Select(Profile.Defaults) is { } best)
+            samples.Add(file, new(tracks.Choices, best.Bytes, Stopwatch.GetTimestamp()));
+        var node = new Node(id, tracks.Title) { File = file };
+        return new(Id, node.Title, Watch(id), null, node, id, [id], [new("当前视频", id)], []);
+    }
+
+    public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (samples.TryGetValue(file, out var sample) && samples.Remove(file)
+            && options == Profile.Defaults && Stopwatch.GetElapsedTime(sample.Created) < TimeSpan.FromSeconds(30))
+            return new(Bytes: sample.Bytes, Extension: "mp4", Estimated: true, TemporaryBytes: sample.Bytes,
+                Media: sample.Choices);
+        Tracks tracks;
+        try { tracks = await Read(IdOf(file.Reference), token); }
+        catch (UnauthorizedAccessException e) { return new(Access.Denied, e.Message); }
+        catch (InvalidDataException e) { return new(Access.Denied, e.Message); }
+        if (tracks.Select(options) is not { } pair)
+            return new(Access.Denied, Specification, Media: tracks.Choices);
+        return new(Bytes: pair.Bytes, Extension: "mp4", Estimated: true, TemporaryBytes: pair.Bytes,
+            Media: tracks.Choices);
+    }
+
+    private const string Specification = "没有符合所选规格的独立视频与音频，请调整画质上限或重新选择 MP4。";
+
+    public async Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
+        CancellationToken token)
+    {
+        var id = IdOf(output.File);
+        if (!new MediaContainer("mp4", "mp4").MatchesPath(output.Path))
+            throw new InvalidDataException("请重新确认 MP4 成品路径。");
+
+        async Task<Pair> ResolvePair() => (await Read(id, token)).Select(output.Options)
+            ?? throw new InvalidDataException(Specification);
+        var pair = await ResolvePair();
+        var tools = await media.Ensure(progress, token);
+        var inputs = await transfer.Fetch(work, pair, ResolvePair, allowRestart, progress, token);
+        progress.Report(new("核对独立音视频轨", pair.Bytes, pair.Bytes, Recovery.Step));
+        // 防止误标的合轨整片被映射成单轨。工具只接收本地 ISO BMFF 输入。
+        foreach (var input in inputs)
+        {
+            await using var file = File.OpenRead(input);
+            var header = new byte[12];
+            if (file.Length < header.Length) throw new InvalidDataException("播放轨文件不完整。");
+            await file.ReadExactlyAsync(header, token);
+            if (!header.AsSpan(4, 4).SequenceEqual("ftyp"u8))
+                throw new InvalidDataException("播放轨不是预期的 MP4 媒体。");
+        }
+        var expected = new MediaExpectation(new("mp4", "mp4"), "h264", "aac",
+            pair.Video.Source.Width!.Value, pair.Video.Source.Height!.Value);
+        await tools.Validate(inputs[0], inputs[0], new(MediaMode.Video), pair.Seconds,
+            expected with { AudioCodec = "" }, token);
+        await tools.Validate(inputs[1], inputs[1], new(MediaMode.Audio), pair.Seconds,
+            new(new("m4a", "mp4"), AudioCodec: "aac"), token);
+        progress.Report(new("封装 MP4", pair.Bytes, pair.Bytes, Recovery.Step));
+        await tools.Mux(inputs, false, output.Path, output.Options.Media!, pair.Seconds, token, expected,
+            new(Video: new(0), Audio: new(1)),
+            verifying: () => progress.Report(new("校验成品", pair.Bytes, pair.Bytes, Recovery.Step)));
+    }
+}

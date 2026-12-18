@@ -10,6 +10,7 @@ using VideoDownload.Providers.Bilibili;
 using VideoDownload.Providers.NetEase;
 using VideoDownload.Providers.Open163;
 using VideoDownload.Providers.Study163;
+using VideoDownload.Providers.YouTube;
 
 namespace VideoDownload;
 
@@ -48,8 +49,9 @@ public partial class App : Application
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<OpenAccount>())
                 .AddSingleton<ISite, StudySite>()
                 .AddSingleton<ISite, OpenSite>()
-                // 阶段 A 仅注册本地候选识别，桌面应用尚未启用通用入口。
-                .AddSingleton(new InputRouting(WebInputs.Candidates))
+                .AddSingleton(p => YouTubeTransfer.Create(p.GetRequiredService<ITransferBudget>()))
+                .AddSingleton<ISite, YouTubeSite>()
+                .AddSingleton(new InputRouting(WebInputs.Candidates, Specialized: [YouTubeSite.SiteId]))
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()
                 .AddSingleton<DownloadQueue>()

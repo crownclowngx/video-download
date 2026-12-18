@@ -1,6 +1,7 @@
 """Isolated metadata worker. The sole stdout message goes to the host pipe."""
 import contextlib
 import itertools
+import ipaddress
 import json
 import subprocess
 import sys
@@ -21,6 +22,16 @@ def guard(prefixes, node):
             path = parts._replace(query="", fragment="").geturl()
             if parts.scheme != "https" or not any(
                     path.startswith(p) if p.endswith("/") else path == p for p in prefixes):
+                raise Rejected("blocked")
+        elif event == "socket.connect":
+            endpoint = args[1]
+            if not isinstance(endpoint, tuple) or endpoint[1] != 443:
+                raise Rejected("blocked")
+            try:
+                ip = ipaddress.ip_address(endpoint[0])
+            except ValueError:
+                raise Rejected("blocked") from None
+            if not ip.is_global or ip.is_multicast or ip.is_reserved or getattr(ip, "ipv4_mapped", None):
                 raise Rejected("blocked")
         elif event == "subprocess.Popen":
             # On Windows the executable may be None and args[1] is a command line.
@@ -62,6 +73,7 @@ def extract(ydl, request):
             raise Rejected("limit")
         tracks.append({
             "address": address,
+            "manifestAddress": fmt.get("manifest_url") if (fmt.get("manifest_url") or "").startswith("https://") else None,
             "protocol": fmt.get("protocol") or "https",
             "video": fmt.get("vcodec") or "unknown",
             "audio": fmt.get("acodec") or "unknown",

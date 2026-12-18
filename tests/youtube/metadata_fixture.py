@@ -59,6 +59,20 @@ def monitor(event, args):
 sys.addaudithook(monitor)
 guard = worker["guard"]((page,), "node")
 sys.addaudithook(guard)
+for event, args in [
+    ("socket.connect", (None, (ip, 443)))
+    for ip in ("127.0.0.1", "10.0.0.2", "169.254.1.1", "::1", "fc00::1", "::ffff:127.0.0.1", "192.0.2.1")
+] + [
+    ("socket.connect", (None, ("8.8.8.8", 80))),
+    ("urllib.Request", ("https://campus.example/lesson/redirect",)),
+    ("subprocess.Popen", ("other", ["other"])),
+]:
+    try:
+        guard(event, args)
+    except worker["Rejected"]:
+        continue
+    raise AssertionError("unexpected outbound request")
+print("PASS blocked private targets, non-TLS ports, out-of-scope redirects and unapproved executables")
 try:
     guard("urllib.Request", (media,))
 except worker["Rejected"]:

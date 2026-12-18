@@ -1,0 +1,196 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using VideoDownload.Infrastructure.Extraction;
+using VideoDownload.Infrastructure.Network;
+
+namespace VideoDownload.Providers.Vimeo;
+
+public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler handler) : IDisposable
+{
+    public static VimeoTransfer Create(ITransferBudget budget) => new(budget, new PublicMediaHandler());
+    private readonly HttpClient http = new(handler);
+    public void Dispose() => http.Dispose();
+
+    internal static bool Allowed(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == "https" && uri.UserInfo == ""
+        && uri.IsDefaultPort && uri.Fragment == "" && uri.IdnHost.EndsWith(".vimeocdn.com", StringComparison.Ordinal);
+    private sealed class Expired() : Exception("点播链接过期或访问受限，请重试。");
+    private static RestartRequired Changed() => new("点播分片版本或时间线已变化，请确认重下。");
+
+    private async Task<(Uri Final, string? Tag)> Read(Part part, Stream output, long limit,
+        string? prior, CancellationToken ct)
+    {
+        for (int hops = 0; ; hops++)
+        {
+            // One() 返回后已释放响应和主机配额。每次跳转都重新核对地址，重新创建无身份请求。
+            var result = await One(part, output, limit, prior, ct);
+            if (result.Redirect == null) return (part.Address, result.Tag);
+            if (hops >= 3 || !Uri.TryCreate(part.Address, result.Redirect, out var next) || !Allowed(next))
+                throw new InvalidDataException("点播跳转越界或次数过多。");
+            part = part with { Address = next };
+        }
+    }
+
+    private async Task<(Uri? Redirect, string? Tag)> One(Part part, Stream output, long limit,
+        string? prior, CancellationToken ct)
+    {
+        if (!Allowed(part.Address)) throw new InvalidDataException("点播链接越出允许范围。");
+        using var slot = await budget.Acquire(part.Address.IdnHost, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, part.Address);
+        if (part.Length != null) request.Headers.Range = new(part.Start, part.Start + part.Length - 1);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(35));
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect or HttpStatusCode.MovedPermanently)
+            return (response.Headers.Location ?? throw new InvalidDataException("点播跳转缺少目标。"), null);
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Gone) throw new Expired();
+        var headers = response.Content.Headers;
+        if (part.Length is { } length
+            ? response.StatusCode != HttpStatusCode.PartialContent || headers.ContentRange is not { Unit: "bytes" } range
+                || range.From != part.Start || range.To != part.Start + length - 1
+                || range.Length is not > 0 || range.Length <= range.To || headers.ContentLength != length
+            : response.StatusCode != HttpStatusCode.OK)
+            throw new InvalidDataException("缺少点播分片或服务器返回的范围无效。");
+        if (headers.ContentLength > limit || headers.ContentEncoding.Count != 0)
+            throw new InvalidDataException("点播响应超过限制或编码无效。");
+        var tag = response.Headers.ETag is { IsWeak: false } etag
+            ? Hash(JsonSerializer.SerializeToUtf8Bytes(new { part.Address.IdnHost, part.Address.AbsolutePath,
+                etag.Tag, headers.ContentLength, Total = headers.ContentRange?.Length })) : null;
+        if (prior != null)
+        {
+            if (prior != tag) throw Changed();
+            return (null, tag);
+        }
+        using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
+        var buffer = new byte[65536];
+        long count = 0;
+        while (true)
+        {
+            deadline.CancelAfter(TimeSpan.FromSeconds(30));
+            int n = await input.ReadAsync(buffer, deadline.Token);
+            if (n == 0) break;
+            await budget.Wait(n, ct);
+            count += n;
+            if (count > limit) throw new InvalidDataException("点播响应超过大小限制。");
+            await output.WriteAsync(buffer.AsMemory(0, n), ct);
+        }
+        if (count == 0 || headers.ContentLength is { } size && size != count)
+            throw new InvalidDataException("点播分片或清单不完整。");
+        return (null, tag);
+    }
+
+    internal async Task<Manifest> Read(PlaybackTrack track, double duration, CancellationToken ct)
+    {
+        async Task<(Uri Address, string Content)> Text(Uri address)
+        {
+            using var sink = new MemoryStream();
+            var response = await Read(new(address, 0), sink, 2 << 20, null, ct);
+            return (response.Final, new UTF8Encoding(false, true).GetString(sink.ToArray()));
+        }
+        try
+        {
+            var (uri, text) = await Text(track.ManifestAddress ?? track.Address);
+            int width = track.Width!.Value, height = track.Height!.Value;
+            var result = track.Protocol == "http_dash_segments" ? Manifest.Dash(uri, text, width, height)
+                : await Manifest.Hls(uri, text, Text, width, height);
+            result.Check(duration);
+            if (result.Inputs.Any(r => r.Parts.Any(p => !Allowed(p.Address))
+                || r.Init != null && !Allowed(r.Init.Address))) throw new InvalidDataException("分片地址越界。");
+            return result;
+        }
+        catch (Exception e) when (e is System.Xml.XmlException or FormatException or ArgumentException
+            or OverflowException or InvalidOperationException)
+        {
+            throw new InvalidDataException("点播清单格式不支持。");
+        }
+    }
+
+    private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+    private sealed record Saved(string Version, string? Tag, string Digest);
+
+    internal async Task<(Manifest Plan, string[] Files)> Fetch(string id, Func<Task<Manifest>> resolve,
+        string work, bool restart, IProgress<Transfer> progress, CancellationToken ct)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var plan = await resolve();
+                string Version(Part p) => Hash(JsonSerializer.SerializeToUtf8Bytes(new {
+                    p.Address.IdnHost, p.Address.AbsolutePath, p.Start, p.Length, p.Duration
+                }));
+                var version = Hash(JsonSerializer.SerializeToUtf8Bytes(new {
+                    id, plan.Width, plan.Height, Tracks = plan.Inputs.Select(r => new {
+                        r.Sequence, Init = r.Init == null ? null : Version(r.Init), Parts = r.Parts.Select(Version)
+                    })
+                }));
+                var paths = new List<string>();
+                long bytes = 0;
+                int complete = 0;
+                foreach (var input in plan.Inputs)
+                {
+                    var prefix = $"stream{paths.Count}-";
+                    var manifest = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n")
+                        .AppendLine($"#EXT-X-TARGETDURATION:{Math.Ceiling(input.Parts.Max(p => p.Duration))}")
+                        .AppendLine($"#EXT-X-MEDIA-SEQUENCE:{input.Sequence}");
+                    if (input.Init is { } init)
+                        manifest.AppendLine($"#EXT-X-MAP:URI=\"{await Save(init, "init.mp4")}\"");
+                    for (int i = 0; i < input.Parts.Count; i++)
+                    {
+                        var part = input.Parts[i];
+                        var name = await Save(part, $"{i}." + (input.Init == null ? "ts" : "m4s"));
+                        manifest.Append("#EXTINF:").Append(part.Duration.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                            .AppendLine(",").AppendLine(name);
+                    }
+                    var local = Path.Combine(work, prefix + "local.m3u8");
+                    await File.WriteAllTextAsync(local, manifest.AppendLine("#EXT-X-ENDLIST").ToString(), ct);
+                    paths.Add(local);
+
+                    async Task<string> Save(Part part, string suffix)
+                    {
+                        var name = prefix + suffix;
+                        var path = Path.Combine(work, name);
+                        var meta = path + ".json";
+                        if (!restart && File.Exists(meta))
+                        {
+                            Saved saved;
+                            try { saved = JsonSerializer.Deserialize<Saved>(await File.ReadAllBytesAsync(meta, ct)) ?? throw Changed(); }
+                            catch (JsonException) { throw Changed(); }
+                            if (saved.Version != version || saved.Tag == null || !File.Exists(path)) throw Changed();
+                            await using var file = File.OpenRead(path);
+                            if (Convert.ToHexString(await SHA256.HashDataAsync(file, ct)) != saved.Digest) throw Changed();
+                            await Read(part, Stream.Null, 64 << 20, saved.Tag, ct);
+                        }
+                        else
+                        {
+                            var pending = path + ".part";
+                            string? tag;
+                            string digest;
+                            await using (var file = File.Create(pending))
+                            {
+                                (_, tag) = await Read(part, file, 64 << 20, null, ct);
+                                file.Position = 0;
+                                digest = Convert.ToHexString(await SHA256.HashDataAsync(file, ct));
+                            }
+                            if (!restart && File.Exists(path)) throw Changed();
+                            File.Delete(meta);
+                            File.Move(pending, path, true);
+                            LocalData.Atomic(meta, JsonSerializer.SerializeToUtf8Bytes(new Saved(version, tag, digest)));
+                        }
+                        bytes += new FileInfo(path).Length;
+                        progress.Report(new($"已核对 {++complete} 个点播片段", bytes, Recovery: Recovery.Segment));
+                        return name;
+                    }
+                }
+                return (plan, paths.ToArray());
+            }
+            catch (Expired)
+            {
+                if (attempt >= 1) throw new InvalidDataException("播放地址过期或权限不足，请重新核对。");
+                restart = false;
+                progress.Report(new("正在刷新点播地址"));
+            }
+        }
+    }
+}

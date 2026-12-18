@@ -120,7 +120,7 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 ## 模块边界与后续讨论
 
-[YouTube 阶段 0](youtube/phase-0.md) 是独立可执行实验。专用 Firefox 配置保存登录态，锁定版本的 yt-dlp 负责复验身份和解析测试片。C# 负责选轨与 Range 传输，复用带宽预算、媒体封装和校验。实验尚未注册为桌面站点。
+[YouTube 阶段 0](youtube/phase-0.md) 仍是独立实验。桌面已通过 [YouTubeSite](../src/VideoDownload/Providers/YouTube/YouTubeSite.cs) 注册访客单条，站点选择播放轨、核对版本、经共享带宽预算下载并调用本地媒体工具。使用原有 ISite、MediaProfile、Selection、Preflight 和 DownloadQueue，无任务迁移。播放列表与身份适配仅用于独立回归。详见[进度表](media-extraction/progress.md)和[站点矩阵](media-extraction/site-matrix.md)。
 
 下表保留长期分工。首版资源库先保存本地来源，远程订阅与交换格式留待单独讨论。
 

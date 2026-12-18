@@ -1,6 +1,6 @@
 # 拾流 · 通用课程下载器
 
-「拾流」是暂用名。桌面应用使用 C#、.NET 10 和 Avalonia。支持哔哩哔哩、网易云课堂普通课程和网易公开课分集，提供下载队列、历史记录和本地资源库。
+「拾流」是暂用名。桌面应用使用 C#、.NET 10 和 Avalonia。支持哔哩哔哩、网易云课堂普通课程、网易公开课分集和 YouTube 公开单条点播，提供下载队列、历史记录和本地资源库。
 
 ## 运行桌面应用
 
@@ -38,7 +38,9 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 ## 开发验证
 
-多站点扩展见[阶段 A 验收与后续规划](docs/media-extraction/phase-a-and-roadmap.md)、[详细设计](docs/media-extraction/design.md)和[分阶段开发计划](docs/media-extraction/plan.md)。已交付本地入口路由和独立解析组件。桌面应用仍使用现有站点，暂未挂载 YouTube、Vimeo 或通用兜底，无需安装 yt-dlp。
+YouTube 访客单条支持观看页、短链和 Shorts。请仅保存有权下载的内容。在 Windows x64 安装 Python 3.13 和 Node 24 后，用 PowerShell 7 执行 `./tools/Extraction.ps1 Install` 和 `./tools/Extraction.ps1 Verify`。解析工具使用项目锁定的版本。粘贴链接后可选择实际可用的画质上限和 MP4，拾流下载独立 H.264 与 AAC 轨道并封装。缺少可验证的播放轨时停止。其他站点不需要这套解析工具。
+
+YouTube 登录和整份播放列表、Vimeo、通用访客兜底尚未开放。带列表参数的观看页当前仅处理指定视频。详见[站点与证据](docs/media-extraction/site-matrix.md)、[实施进度](docs/media-extraction/progress.md)和[详细设计](docs/media-extraction/design.md)。
 
 以下 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 
