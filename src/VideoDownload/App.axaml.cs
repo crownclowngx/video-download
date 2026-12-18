@@ -6,6 +6,9 @@ using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Providers.Bilibili;
+using VideoDownload.Providers.NetEase;
+using VideoDownload.Providers.Open163;
+using VideoDownload.Providers.Study163;
 
 namespace VideoDownload;
 
@@ -32,6 +35,14 @@ public partial class App : Application
                 .AddSingleton<ITemporaryStorage, TemporaryCleanup>()
                 .AddSingleton<MediaTools>()
                 .AddBilibili()
+                .AddSingleton<CourseHttp>()
+                .AddSingleton<CourseTransfer>()
+                .AddSingleton<StudyAccount>()
+                .AddSingleton<OpenAccount>()
+                .AddSingleton<IAuthProvider>(p => p.GetRequiredService<StudyAccount>())
+                .AddSingleton<IAuthProvider>(p => p.GetRequiredService<OpenAccount>())
+                .AddSingleton<ISite, StudySite>()
+                .AddSingleton<ISite, OpenSite>()
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()
                 .AddSingleton<DownloadQueue>()

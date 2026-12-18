@@ -270,12 +270,52 @@ public partial class MainWindow
             var text = auth.Name + " · " + auth.Method;
             var screen = Dialog(text, V(15, display, messageBlock), null, "稍后再说", 460);
             var end = dismiss;
+            LoginBrowser? web = null;
             Avalonia.Media.Imaging.Bitmap? bitmap = null;
             var updates = new Progress<LoginStep>(step =>
             {
                 if (screen.IsCompleted || cts.IsCancellationRequested)
                     return;
                 messageBlock.Text = step.Message;
+                if (step.Web is { } page && web == null)
+                {
+                    if (!OperatingSystem.IsWindows())
+                    {
+                        page.Fail("此网页登录目前需要 Windows 和 Microsoft Edge WebView2 运行时。");
+                        return;
+                    }
+                    var origin = T(page.Start.IdnHost, 13, "SecondaryText");
+                    web = new LoginBrowser(page, domain => origin.Text = domain);
+                    var cancel = B("稍后再说", () => end?.Invoke(), "", "outline");
+                    var check = B("我已登录，重新检查", web.Check, "", "primary");
+                    var links = H(12, origin);
+                    if (page.Alternate is { } alternate)
+                        links.Children.Add(B("从官网首页登录", () => web.Navigate(alternate), "", "soft"));
+                    var header = Col("*,Auto", T(text, 18, "Text", true), links);
+                    messageBlock = Wrap(step.Message);
+                    var footer = Col("*,Auto", messageBlock, H(10, cancel, check));
+                    var loading = T("正在打开官方网站…", 14, "SecondaryText");
+                    loading.HorizontalAlignment = HorizontalAlignment.Center;
+                    var layout = Rows("Auto,*,Auto", header, new Panel { Children = { loading, web } }, footer);
+                    layout.RowSpacing = 12;
+                    var frame = new Border
+                    {
+                        Background = C("Surface"),
+                        CornerRadius = new CornerRadius(14),
+                        Padding = new Thickness(20, 16),
+                        Child = layout,
+                    };
+                    void Fit(object? sender, SizeChangedEventArgs? args)
+                    {
+                        frame.Width = Math.Min(1060, ClientSize.Width - 60);
+                        frame.Height = Math.Min(810, ClientSize.Height - 60);
+                    }
+                    Fit(null, null);
+                    SizeChanged += Fit;
+                    frame.DetachedFromVisualTree += (_, _) => SizeChanged -= Fit;
+                    Modal.Content = frame;
+                    cancel.Focus();
+                }
                 image.Source = null;
                 bitmap?.Dispose();
                 bitmap = null;
@@ -307,6 +347,7 @@ public partial class MainWindow
             }
             finally
             {
+                web?.CloseBrowser();
                 image.Source = null;
                 bitmap?.Dispose();
             }

@@ -14,12 +14,19 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" PrivateAssets="all" />
     <PackageReference Include="QRCoder" Version="1.8.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
     <EmbeddedResource Include="../../design/assets/icons.json" LogicalName="icons" />
     <EmbeddedResource Include="../../design/assets/wave.svg" LogicalName="wave" />
     <EmbeddedResource Include="../../design/tokens.json" LogicalName="tokens" />
   </ItemGroup>
+  <!-- 只使用原生控制器，移除 SDK 默认附带的 WPF 和 WinForms 宿主。 -->
+  <Target Name="UseWebViewCore" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf' Or '%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+    </ItemGroup>
+  </Target>
   <!-- 独立编译仅用于检查依赖方向，检查产物留在 obj，不参与发布。 -->
   <Target Name="CheckBoundaries" AfterTargets="Build" Condition="'$(CheckBoundaries)' == 'true'">
     <ItemGroup>

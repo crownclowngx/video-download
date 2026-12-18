@@ -234,7 +234,7 @@ public interface ISite
 }
 
 /// <summary>当前步骤完整的展示内容。图片仅在本步骤生效，站点自行生成和解释。</summary>
-public record LoginStep(string Message, byte[]? Image = null);
+public record LoginStep(string Message, byte[]? Image = null, WebLoginPage? Web = null);
 
 /// <summary>
 /// 可选的认证能力。策略负责与平台交互，并在验证身份成功后才完成 Login。

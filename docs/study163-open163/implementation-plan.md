@@ -1,6 +1,6 @@
 # 网易云课堂与网易公开课下载实施计划
 
-2026-12-17 · 待开发 · 依据 [工程开发模式](../development.md)、[资源树约定](../resource-tree.md) 和 LEL 本地文档 `D:/code/lel-decode/docs/platforms/study163-open163/README.md` §2–6、§8、§10。下文样本均来自同一工作区的 `artifacts/public_probe/`。本次核对了已保存的响应和实验记录，尚未在拾流中联网下载。
+2026-12-18 · 登录及 N0–N3 已接入，真实账号待验。当前范围和实测见[验收记录](verification.md)。原计划依据 [工程开发模式](../development.md)、[资源树约定](../resource-tree.md) 和 LEL 本地文档 `D:/code/lel-decode/docs/platforms/study163-open163/README.md` §2–6、§8、§10。原始样本来自同一工作区的 `artifacts/public_probe/`。
 
 **本期先接[双站官方网页登录](login-plan.md)，再完成 N0–N3。** 登录从设置单独验收，免费课继续允许访客访问。下载先用公开课的 JSON 接口串起分集定位、预检、保存和历史重开，再将文件传输用于云课堂，集中验证 DWR 目录和逐课时取址。N4 课件与 N5 已购内容后置。[中国大学 MOOC](../icourse163/implementation-plan.md) 另行实施，可复用网页登录交互。
 
@@ -66,7 +66,7 @@ N1–N2 可先发布 MP4 能力。只有 HLS 的文件在 N3 前提示具体原�
 | `experiment_free_study163_2026-12-17.json` | `1003050007 / 1003469025` 有三档 MP4。`1004987028 / 1284267257` 为 82 节课程中的 30 段明文 HLS 样本。 | 限档、缺档、未知大小、首中末课时、断点失效和完整封装。首段成功不能代表整课成功。 |
 | LEL §3、§6 与附录 A | `M6GOB7TT6` 有字幕线索。两个登录样本均缺已购内容验证。 | 补真实字幕、PDF、音频、附件和自有已购样本。分别记录模拟响应、真实接口和实际成品。 |
 
-计划新增 `tests/NetEase.cs` 和脱敏样本目录 `tests/fixtures/netease/`。本地 HTTP 断言请求次数、错误隔离、取消和恢复。按[回归入口](../protocol-evolution.md#5-任务持久化与回归)执行以下命令，媒体工具用例跳过时单独记录。
+脱敏小样本随 `tests/NetEase.cs` 内联。由独立 HTTP 处理器断言请求次数、错误隔离、取消和恢复。按[回归入口](../protocol-evolution.md#5-任务持久化与回归)执行以下命令，媒体工具用例跳过时单独记录。
 
 ```powershell
 dotnet build -c Release -p:CheckBoundaries=true

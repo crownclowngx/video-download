@@ -1,6 +1,6 @@
 # 拾流 · 通用课程下载器
 
-「拾流」是暂用名。桌面应用使用 C#、.NET 10 和 Avalonia。首版接入哔哩哔哩，提供下载队列、历史记录和本地资源库。
+「拾流」是暂用名。桌面应用使用 C#、.NET 10 和 Avalonia。支持哔哩哔哩、网易云课堂普通课程和网易公开课分集，提供下载队列、历史记录和本地资源库。
 
 ## 运行桌面应用
 
@@ -14,6 +14,10 @@ dotnet run --project src/VideoDownload
 也可用 IDE 打开 [VideoDownload.slnx](VideoDownload.slnx)。开发前请阅读 [工程开发模式](docs/development.md)。
 
 ## 首次下载
+
+网易课程可粘贴[云课堂普通课](https://study.163.com/course/introduction/1003050007.htm)或[网易公开课单集](https://open.163.com/newview/movie/free?pid=EHE4FVNHS&mid=YHE4FVNII)。支持视频 MP4 与明文合轨 TS 点播。登录从「设置 → 全部站点与账号」进入，Windows 需 WebView2 运行时。两站各自保存有效会话，公开课读取目录时也使用本站登录状态。真实授权待验项见[登录审核和下载验收](docs/study163-open163/verification.md)。
+
+### 哔哩哔哩
 
 1. 在下载队列粘贴 B 站投稿、剧集、课程、合集、系列、音频、专辑、歌单或已结束的回放链接，按 Enter。支持 BV、AV、EP、SS、MD、AU、AM、指定分 P、移动页和 b23.tv 短链。可批量贴入链接或分享文案。成功项按顺序选择，失败项可以单独重试。
 2. 在左侧切换范围或勾选具体文件，在右侧设置保存目录、媒体规格和附件格式。可按组设置，也可调整单个文件。打开「更多媒体选项」可按站点实际候选选择编码、动态范围、帧率、音轨和码率。通过「逐项核对」查看批量规格覆盖数量，或点「全部文件」检查保存路径。部分文件受限时可先提交可用项。
@@ -81,5 +85,5 @@ dotnet run --file tests/PhaseC.cs
 | 开发 B 站下载适配器 | [阶段 B 实施计划](docs/bilibili/phase-b-implementation-plan.md) · [阶段 B 验收记录](docs/bilibili/phase-b-verification.md) · [阶段 A 实施计划](docs/bilibili/phase-a-implementation-plan.md) · [阶段 A 验收记录](docs/bilibili/phase-a-verification.md) · [首版与阶段 0 记录](docs/bilibili/bilibili-download-adapter.md) |
 | 开发高级下载与性能优化 | [阶段 C 实施计划](docs/bilibili/phase-c-implementation-plan.md) · [阶段 C 开发文档](docs/bilibili/phase-c-development.md) · [阶段 C 验收记录](docs/bilibili/phase-c-verification.md) |
 | 规划中国大学 MOOC 适配 | [实施计划与 Core 改动范围（待开发）](docs/icourse163/implementation-plan.md) |
-| 规划网易云课堂与网易公开课适配 | [官方网页登录方案](docs/study163-open163/login-plan.md) · [双站实施计划与样本验收（待开发）](docs/study163-open163/implementation-plan.md) |
+| 网易云课堂与网易公开课适配 | [登录组装与验收记录](docs/study163-open163/verification.md) · [官方网页登录方案](docs/study163-open163/login-plan.md) · [双站实施计划](docs/study163-open163/implementation-plan.md) |
 | 核对改动 | [验收用例](design/acceptance.md) |
