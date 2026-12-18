@@ -38,6 +38,8 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 ## 开发验证
 
+多站点扩展见[详细设计](docs/media-extraction/design.md)和[分阶段开发计划](docs/media-extraction/plan.md)。自研适配器优先，未识别的网址最后尝试通用解析。yt-dlp 仅负责解析，下载和合成由拾流完成。目前 [YouTube 阶段 0](docs/youtube/phase-0.md) 为独立实验，尚未开放桌面通用入口。
+
 以下 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 
 加上 `-p:CheckBoundaries=true` 会分别编译 Core、Core 加基础设施、再加窗口与 UI。前两次只引用 .NET 基础库，三次都排除站点和启动入口。检查产物仅写入 obj。
