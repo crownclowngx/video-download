@@ -53,7 +53,9 @@ public partial class App : Application
                 .AddSingleton<YouTubeLogin>()
                 .AddSingleton(p => new YouTubeAccount(p.GetRequiredService<YouTubeLogin>()))
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<YouTubeAccount>())
-                .AddSingleton<ISite, YouTubeSite>()
+                .AddSingleton<ISite>(p => new YouTubeSite(p.GetRequiredService<IMediaExtractor>(),
+                    p.GetRequiredService<YouTubeTransfer>(), p.GetRequiredService<MediaTools>(),
+                    p.GetRequiredService<YouTubeAccount>(), playlists: true))
                 .AddSingleton(new InputRouting(WebInputs.Candidates, Specialized: [YouTubeSite.SiteId]))
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()

@@ -64,6 +64,10 @@ try
         var enabled = new YouTubeSite(fixture, transfer, media, account, playlists: true);
         var registry = new Sites([enabled], [account]);
         const string list = "https://www.youtube.com/playlist?list=PLexample";
+        Check(enabled.Matches(list) && !enabled.Matches(list.Replace("PLexample","RDexample"))
+            && !enabled.Matches(list.Replace("PLexample","WL")) && !enabled.Matches(list + "&list=PLother"),
+            "明确识别稳定列表，排除动态推荐、私有短代号和歧义列表");
+        await Reject<InvalidDataException>(() => enabled.Resolve(source + "&list=PLexample&index=10001",ct));
         var catalog = await enabled.Resolve(list, ct);
         var selection = new Selection(catalog);
         var rootNode = catalog.Root;
@@ -79,6 +83,18 @@ try
             && check.Ready.Select(x => x.Output.Options.Media!.QualityLimit).SequenceEqual([0,0,360])
             && check.Ready.Last().Output.Path.EndsWith(Path.Combine("播放列表 PLexample","005 第五项.mp4")),
             "100 项选 1、2、5，只查三条，单项覆盖和目录一致");
+        selection.Folders.Clear();
+        selection.Numbered = false;
+        var flat = await Preflight.Check(selection, root, registry, workspace, ct);
+        Check(flat.Ready.SequenceEqual(selection.Plan(root)) &&
+            flat.Ready.Last().Output.Path == Path.Combine(root,"第五项.mp4"), "关闭目录和原序号后预览与预检一致");
+        selection.Folders.Add("playlist");
+        selection.Numbered = true;
+        fixture.Fault = "one-denied";
+        var partial = await Preflight.Check(selection,root,registry,workspace,ct);
+        Check(partial.Problems.Count == 1 && partial.Ready.Count == 2 && partial.LoginSites.Contains(enabled.Id)
+            && partial.Ready.All(x => x.Node != nodes[1]) && selection.Plan(root).SequenceEqual(planned),
+            "单项受限保留问题与用户原选择，仅列出两份可供确认的成品");
         fixture.Fault = "second";
         await Reject<LoginRequired>(() => selection.Expand(rootNode, ct));
         fixture.Fault = "drift";
@@ -429,7 +445,8 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
     public Task<PlaybackItem> Item(ExtractionScope scope, Uri page, CancellationToken ct)
     {
         Items++;
-        if (Fault is "restricted" or "noaccess") throw new ExtractionException(ExtractionError.Restricted);
+        if (Fault is "restricted" or "noaccess" || Fault == "one-denied" && page.Query.EndsWith(Id(2)))
+            throw new ExtractionException(ExtractionError.Restricted);
         if (scope.Extractor != "Youtube" || page.Query.Contains("private-value")) throw new Exception("请求越界");
         PlaybackTrack T(bool picture, bool full = false, bool drm = false)
         {

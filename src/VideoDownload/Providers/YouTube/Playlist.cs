@@ -23,7 +23,9 @@ public sealed partial class YouTubeSite
                 || uri.Scheme is not ("http" or "https") || !uri.IsDefaultPort || uri.UserInfo != "")
                 return null;
             var query = HttpUtility.ParseQueryString(uri.Query);
-            if (query["list"] is not { Length: >= 2 and <= 100 } key
+            // 动态电台及用户专属的短代号不能作为可稳定重开的列表键。
+            if (query["list"] is not { Length: >= 3 and <= 100 } key
+                || !(key.StartsWith("PL", StringComparison.Ordinal) || key.StartsWith("UU", StringComparison.Ordinal))
                 || !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
                 return null;
             if (uri.IdnHost is "youtube.com" or "www.youtube.com" or "m.youtube.com"
@@ -32,7 +34,7 @@ public sealed partial class YouTubeSite
             var current = YouTubeSite.Parse(input);
             if (current == null) return null;
             int? index = query["index"] is not { } raw ? null :
-                int.TryParse(raw, out var n) && n > 0 ? n : -1;
+                raw.All(char.IsAsciiDigit) && int.TryParse(raw, out var n) && n is > 0 and <= 10000 ? n : -1;
             return new(key, current, index);
         }
     }
@@ -40,6 +42,7 @@ public sealed partial class YouTubeSite
     // 上游按偏移重扫。续页重读一个边界条目，拒绝跨页漂移。每次调用复制计数，取消不污染重试。
     private async Task<Catalog> Playlist(ListEntry list, CancellationToken ct)
     {
+        if (list.Position == -1) throw new InvalidDataException("列表位置无效。");
         var page = new Uri(list.Page);
         const int size = 50;
         PageLoader Load(int offset, string? prior, Dictionary<string, int> occurrences) => async token =>
@@ -84,7 +87,6 @@ public sealed partial class YouTubeSite
             await root.Expand(ct);
             if (list.Current == null) break;
             var target = Video(list.Current).Reference;
-            if (list.Position == -1) throw new InvalidDataException("列表位置无效。");
             current = list.Position is { } index ? root.Children.ElementAtOrDefault(index - 1)
                 : root.Children.FirstOrDefault(n => n.File!.Reference == target);
             if (current != null && current.File!.Reference != target)
