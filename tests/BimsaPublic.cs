@@ -41,7 +41,7 @@ try
     var expected = target.Node.File!.TypeId == "overview"
         ? (await site.Preview(target.Node.File, entry.Output.Options, default))!.Text : null;
     var queue = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace));
-    queue.Jobs.Add(new() { Title = catalog.Title, Site = site.Id, Source = catalog.Source,
+    workspace.Data.Jobs.Add(new() { Title = catalog.Title, Site = site.Id, Source = catalog.Source,
         Directory = folder.FullName, Files = [entry] });
     queue.Pump();
     var started = DateTime.UtcNow;

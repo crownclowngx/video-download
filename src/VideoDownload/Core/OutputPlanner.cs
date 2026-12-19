@@ -69,11 +69,11 @@ internal sealed class OutputPlanner(Settings preferences)
         return profile.Effective(Individual(node)?.ForCurrentGroup(file) ?? Batch(file));
     }
 
-    public void Remember(IEnumerable<Node> submitted)
+    public void Remember(IEnumerable<Node> submitted, Dictionary<string, Options>? target = null)
     {
         foreach (var file in submitted.Select(n => n.File!).Where(f => f.Profile != null)
             .DistinctBy(OptionGroup.For))
-            preferences.ProfilePreferences[OptionGroup.For(file).PreferenceKey] = file.Profile!.Effective(Batch(file));
+            (target ?? preferences.ProfilePreferences)[OptionGroup.For(file).PreferenceKey] = file.Profile!.Effective(Batch(file));
     }
 
     internal void ConfirmExtension(Resource file, Options options, string extension) =>

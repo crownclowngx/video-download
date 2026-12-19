@@ -41,5 +41,59 @@ try
     queue.Save();
     Check(queue.StorageError == null && new Workspace(local).Data.Jobs.Single(j => j.Id == retry.Id)
         .Files[0].State == Status.Waiting, "存储恢复后同一工作区写入最新状态");
+    var file = retry.Files[1];
+    retry.Files[0].State = Status.Failed;
+    blocked = Directory.CreateDirectory(path + ".new");
+    Check(queue.RetryFile(retry.Id, file.Id) == QueueResult.SaveFailed && file.State == Status.Paused,
+        "重试保存失败先还原原状态");
+    blocked.Delete();
+    Check(queue.RetryFile(retry.Id, file.Id) == QueueResult.Applied && file.State == Status.Waiting
+        && retry.Files[0].State == Status.Failed, "单项重试不扩大到任务内其他文件");
+    Check(queue.RetryFile(retry.Id, retry.Files[2].Id) == QueueResult.Stale
+        && queue.RetryFile(manual.Id, file.Id) == QueueResult.Stale, "不能绕过登录或重试其他任务的文件");
+    retry.Files[0].State = retry.Files[2].State = Status.Restart;
+    Check(queue.Resume(retry, Status.Restart) == QueueResult.Stale, "未指定确认范围不能重下");
+    queue.Resume(retry, Status.Restart, new HashSet<Guid> { retry.Files[0].Id });
+    Check(retry.Files[0].Restart && retry.Files[2].State == Status.Restart, "重下确认只覆盖已确认的文件");
+
+    var sites = new Sites([new Documents()], []);
+    var commits = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace));
+    var doc = new Resource("docs", "book", "讲义", "pdf", "", "", "doc")
+        { Profile = new("export", Formats: [new("pdf", "文档", "pdf")]) };
+    var node = new Node("book", "book") { File = doc };
+    var selection = new Selection(new("library", "课程", "source", null, node, null, [node.Id], [], []), workspace.Data);
+    Task<Preflight> CheckPlan() => Preflight.Check(selection, dir.FullName, sites, workspace, default);
+    QueueResult Commit(Preflight report) => commits.CommitSelection(selection, report, dir.FullName);
+    var expired = await CheckPlan();
+    await selection.RefreshIdentity("campus", default);
+    Check(Commit(expired) == QueueResult.Stale, "换号后原清单失效，即使输出路径保持不变");
+    var report = await CheckPlan();
+    var target = report.Ready.Single().Output.Path;
+    File.WriteAllText(target, "other");
+    Check(Commit(report) == QueueResult.Stale && File.ReadAllText(target) == "other", "确认期间新增文件不能静默改名");
+    report = await CheckPlan();
+    int observed = 0;
+    commits.Changed += () => observed = commits.Jobs.Count;
+    int count = commits.Jobs.Count;
+    blocked = Directory.CreateDirectory(path + ".new");
+    Check(Commit(report) == QueueResult.SaveFailed && observed == count && !selection.IsSubmitted(node)
+        && workspace.Data.ProfilePreferences.Count == 0, "通知前回滚任务和偏好，保留原选择");
+    blocked.Delete();
+    Check(Commit(report) == QueueResult.Applied && observed == count + 1 && selection.IsSubmitted(node)
+        && commits.Jobs.Last().Files.Single().Output == report.Ready.Single().Output
+        && new Workspace(local).Data.ProfilePreferences.Count == 1 && Commit(report) == QueueResult.Stale,
+        "解除故障后按确认路径提交一次，偏好随任务保存");
 }
 finally { dir.Delete(true); }
+
+sealed class Documents : ISite
+{
+    public string Id => "docs";
+    public string Name => "资料站";
+    public bool Matches(string input) => true;
+    public Task<Catalog> Resolve(string input, CancellationToken token) => throw new NotSupportedException();
+    public Task<Availability> Inspect(Resource file, Options options, CancellationToken token) =>
+        Task.FromResult(new Availability());
+    public Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
+        CancellationToken token) => throw new Exception("提交测试不得启动下载");
+}

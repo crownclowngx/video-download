@@ -175,18 +175,12 @@ public partial class MainWindow
                 }
             );
         }
-        var resume = queue.Jobs.Any(j => j.BatchPaused);
+        var resume = queue.CanResumeBatch;
         var batch = B(
             resume ? "全部继续" : "全部暂停",
             () =>
             {
-                foreach (var job in queue.Jobs.Where(j => j.Finished == null).ToList())
-                {
-                    if (resume && job.BatchPaused)
-                        queue.Resume(job, Status.Paused);
-                    else if (!resume && job.State is Status.Running or Status.Waiting)
-                        queue.Pause(job, true);
-                }
+                queue.SetBatchPaused(!resume);
                 Draw();
             },
             resume ? "play" : "pause",
@@ -418,6 +412,7 @@ public partial class MainWindow
                     queue.Pause(job);
                 break;
             case Status.Restart:
+                var confirmed = job.Files.Where(f => f.State == Status.Restart).Select(f => f.Id).ToHashSet();
                 if (
                     await Tell(
                         "重新下载未完成部分？",
@@ -425,7 +420,7 @@ public partial class MainWindow
                         "重新下载"
                     )
                 )
-                    queue.Resume(job, state);
+                    queue.Resume(job, state, confirmed);
                 break;
             case Status.Paused:
             case Status.Failed:

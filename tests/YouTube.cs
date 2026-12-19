@@ -176,7 +176,7 @@ try
         var paused = new Entry(target with { Path = retryLocal.Location("paused.mp4") }) { State = Status.Paused };
         var retry = new Job { Title = "授权恢复", Source = source, Site = enabled.Id, Directory = root,
             Files = [waitingFile,other,paused] };
-        retryQueue.Jobs.Add(retry);
+        retryWorkspace.Data.Jobs.Add(retry);
         fixture.Fault = "restricted";
         await RunOne(retryQueue, waitingFile);
         Check(waitingFile.State == Status.Login && waitingFile.RequiredSite == enabled.Id
@@ -442,7 +442,7 @@ try
                         Path = Path.Combine(root, $"parallel-{i}.mp4")
                     })).ToList() };
                 bandwidth.Configure(4, 0, 4);
-                queue.Jobs.Add(group);
+                workspace.Data.Jobs.Add(group);
                 fixture.Fault = "wait";
                 queue.Pump();
                 queue.Pump();

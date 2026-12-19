@@ -6,7 +6,7 @@ namespace VideoDownload.Core;
 /// 队列拥有调度与文件状态，站点拥有实际下载步骤。所有状态迁移在调用方的 UI 上下文串行完成。
 /// 按文件登记运行实例。仅在处理方允许时并发执行同一任务的多个文件。
 /// </summary>
-public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporaryStorage temporary)
+public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITemporaryStorage temporary)
 {
     private readonly Dictionary<Guid, CancellationTokenSource> running = [];
     private bool closing;
@@ -14,7 +14,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
     public bool Idle => running.Count == 0 && !temporary.Busy;
     public string? StorageError => workspace.StorageError;
     public event Action? Changed;
-    public List<Job> Jobs => workspace.Data.Jobs;
+    public IReadOnlyList<Job> Jobs { get; } = workspace.Data.Jobs.AsReadOnly();
 
     /// <summary>
     /// 状态保存失败时阻止新任务启动。现有临时文件保留，等待存储恢复。
@@ -27,10 +27,10 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
 
     public void Prioritize(Job job)
     {
-        if (job.State != Status.Waiting || !Jobs.Remove(job))
+        if (job.State != Status.Waiting || !workspace.Data.Jobs.Remove(job))
             return;
         rotation.Prioritize(job);
-        Jobs.Insert(0, job);
+        workspace.Data.Jobs.Insert(0, job);
         Save();
     }
 
@@ -70,6 +70,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
     /// </summary>
     public void Pause(Job job, bool batch = false)
     {
+        if (closing || job.Finished != null || !Jobs.Contains(job)) return;
         if (batch && job.Files.Any(e => e.State == Status.Running
             && e.Progress?.Recovery is Recovery.Restart or Recovery.Step))
             return;
@@ -78,20 +79,6 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
             entry.State = Status.Paused;
         foreach (var entry in job.Files)
             running.GetValueOrDefault(entry.Id)?.Cancel();
-        Save();
-    }
-
-    /// <summary>
-    /// 只改变用户选定状态的文件。例如补下失败项时，不能顺带启动手动暂停项。
-    /// </summary>
-    public void Resume(Job job, Status state)
-    {
-        job.BatchPaused = false;
-        foreach (var entry in job.Files.Where(f => f.State == state))
-        {
-            entry.Restart = state == Status.Restart;
-            entry.State = Status.Waiting;
-        }
         Save();
     }
 
@@ -121,7 +108,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
 
     public async Task Skip(Job job, Entry file)
     {
-        if (file.Done || file.State == Status.Running)
+        if (!Jobs.Contains(job) || !job.Files.Contains(file) || file.Done || file.State == Status.Running)
             return;
         file.State = Status.Skipped;
         Finish(job);
@@ -132,7 +119,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
     {
         if (job.Files.Any(e => running.ContainsKey(e.Id)))
             return;
-        Jobs.Remove(job);
+        if (!workspace.Data.Jobs.Remove(job)) return;
         rotation.Forget(job);
         await Retire(job.Files.Where(file => !file.Done));
     }

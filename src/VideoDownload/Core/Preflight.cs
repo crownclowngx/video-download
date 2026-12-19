@@ -6,7 +6,17 @@ namespace VideoDownload.Core;
 /// </summary>
 public sealed class Preflight
 {
-    public List<(Node Node, Output Output)> Ready { get; } = [];
+    private readonly List<(Node Node, Output Output)> ready = [];
+    public IReadOnlyList<(Node Node, Output Output)> Ready => ready.AsReadOnly();
+    private Selection? owner;
+    private string? destination;
+    private int revision;
+    private List<(Node Node, Output Output)> plan = [];
+
+    // 比较原始计划。ready 中的路径可能是用户确认过的另存结果，不能重新生成覆盖。
+    internal bool IsCurrent(Selection selection, string directory) =>
+        owner == selection && destination == directory && revision == selection.Revision
+        && ready.Count > 0 && ChangedPaths.Count == 0 && plan.SequenceEqual(selection.Plan(directory));
     public record SpecChange(Node Node, Options Requested, Options Proposed,
         string? PreviousExtension, string CurrentExtension);
     public List<SpecChange> Changes { get; } = [];
@@ -50,7 +60,7 @@ public sealed class Preflight
         Action<int, int, string>? progress = null
     )
     {
-        var result = new Preflight();
+        var result = new Preflight { revision = selection.Revision };
         result.Problems.AddRange(selection.SelectionIssues());
         // 加载失败只隔离该加载器返回的内容。保留问题提示，由用户明确确认部分提交。
         var stale = new HashSet<Node>();
@@ -182,13 +192,16 @@ public sealed class Preflight
             }
             if (target != output)
                 result.Renamed.Add(target.Path);
-            result.Ready.Add((node, target));
+            result.ready.Add((node, target));
         }
         token.ThrowIfCancellationRequested();
         progress?.Invoke(planned.Count, planned.Count, "");
         // 同卷移动不重复计费。策略声明可能与成品同时存在的输入和中间文件。
         if (result.Ready.Count > 0)
             Workspace.CheckDirectory(directory, result.RequiredBytes);
+        result.owner = selection;
+        result.destination = directory;
+        result.plan = planned;
         return result;
     }
 }

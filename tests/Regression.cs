@@ -337,7 +337,7 @@ Job Papers(string label) => new()
 };
 var large = Papers("A");
 var small = Papers("B");
-queue.Jobs.AddRange([large, small]);
+restored.Data.Jobs.AddRange([large, small]);
 await Pump();
 await Pump();
 Check(large.Files[0].Done && small.Files[0].Done && !large.Files[1].Done, "同一空位按任务轮换，单次只发布一个文件");
@@ -735,7 +735,7 @@ if (MediaTools.HasPair(toolDir))
             })
                 files.Add(new Entry(new(fileRef, Path.Combine(batch, $"{countFiles + files.Count}.{ext}"), options)));
             var group = new Job { Title = "批量稳定性", Source = course.Source, Files = files, Directory = batch };
-            batchQueue.Jobs.Add(group);
+            batchState.Data.Jobs.Add(group);
             foreach (var entry in files)
             {
                 var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

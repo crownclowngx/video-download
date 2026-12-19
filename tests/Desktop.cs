@@ -559,7 +559,7 @@ var pastMemo = new Job
     Title = "旧讲义", Source = "self", Site = sampleSite.Id, Directory = dir, Finished = DateTime.Now,
     Files = [new Entry(new(new(sampleSite.Id, "main"), Path.Combine(dir, "旧讲义.csv"), new())) { State = Status.Completed }],
 };
-queue.Jobs.Add(pastMemo);
+workspace.Data.Jobs.Add(pastMemo);
 Click("历史记录");
 Click("再次下载");
 Click("加入队列");
@@ -572,7 +572,7 @@ Expect("加入队列");
 if (queue.Jobs.Count(j => j.Source == "self") != 1)
     throw new Exception("接受固定格式变化不应自动提交");
 Click("下载队列");
-queue.Jobs.Remove(pastMemo);
+workspace.Data.Jobs.Remove(pastMemo);
 // 复用相同标识与后缀的新版配置仍然需要确认，接受后复核并保存当前作用域。
 var pastExport = new Job
 {
@@ -580,7 +580,7 @@ var pastExport = new Job
     Files = [new Entry(new(new(sampleSite.Id, "export"), Path.Combine(dir, "报告.csv"), new(Format: "standard"))
         { OptionScope = "test/test/data/previous" }) { State = Status.Completed }],
 };
-queue.Jobs.Add(pastExport);
+workspace.Data.Jobs.Add(pastExport);
 Click("历史记录");
 Click("再次下载");
 Click("加入队列");
@@ -598,7 +598,7 @@ Spin(500);
 if (queue.Jobs.Single(j => j.Source == "export" && j != pastExport).Files.Single().Output.OptionScope != "test/test/data/current")
     throw new Exception("再次提交没有保存当前导出定义");
 Console.WriteLine("PASS 同名格式跨组需确认，接受后重新提交保存新组");
-queue.Jobs.Remove(pastExport);
+workspace.Data.Jobs.Remove(pastExport);
 Controls<TextBox>().First().Text = "range";
 Click("解析链接");
 Click("待定位范围");

@@ -243,11 +243,7 @@ public partial class MainWindow
             if (file.State is Status.Failed or Status.Paused)
                 actions.Children.Add(B("重试", () =>
                 {
-                    if (file.State is Status.Failed or Status.Paused)
-                    {
-                        file.State = Status.Waiting;
-                        queue.Save();
-                    }
+                    queue.RetryFile(job.Id, file.Id);
                 }, "", "soft"));
             if (!file.Done && !running)
                 actions.Children.Add(B("跳过", async () =>

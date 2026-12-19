@@ -1373,7 +1373,7 @@ try
             var failureQueue = new DownloadQueue(new Sites([site], []), ws, new TemporaryCleanup(ws));
             var entry = new Entry(new(pdf.Reference, scratch.Location("test.pdf"), new()));
             var job = new Job { Title = "样本", Source = "book", Directory = dir, Files = [entry] };
-            failureQueue.Jobs.Add(job);
+            ws.Data.Jobs.Add(job);
             var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             failureQueue.Changed += () => { if (entry.State == state && failureQueue.Idle) stopped.TrySetResult(); };
             failureQueue.Pump();
@@ -1389,7 +1389,7 @@ try
             var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             failureQueue.Changed += () => { if (entry.State == Status.Completed && failureQueue.Idle) complete.TrySetResult(); };
             if (state == Status.Login) failureQueue.Authenticated("campus");
-            else failureQueue.Resume(job, state);
+            else failureQueue.Resume(job, state, new HashSet<Guid> { entry.Id });
             failureQueue.Pump();
             await complete.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var archived = new Workspace(scratch).Data.Jobs.Single();
@@ -1433,7 +1433,7 @@ try
     var failedQueue = new DownloadQueue(sites, failedSave, failedStorage);
     var draft = new Entry(new(pdf.Reference, Path.Combine(dir, "draft.pdf"), new()));
     var draftJob = new Job { Title = "草稿", Directory = dir, Source = "docs", Files = [draft] };
-    failedQueue.Jobs.Add(draftJob);
+    failedSave.Data.Jobs.Add(draftJob);
     failedQueue.Save();
     var draftDirectory = Directory.CreateDirectory(failedStorage.DirectoryPath(draft));
     var blockedSave = Directory.CreateDirectory(cleanupData.Location("workspace.json.new"));
@@ -1471,7 +1471,7 @@ try
     };
     var firstJob = Document("docs");
     var secondJob = Document("archive");
-    mixedQueue.Jobs.AddRange([firstJob, secondJob]);
+    mixedState.Data.Jobs.AddRange([firstJob, secondJob]);
     var firstPublished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var secondCleaned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var allIdle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

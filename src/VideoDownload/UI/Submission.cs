@@ -277,37 +277,16 @@ public partial class MainWindow
             return;
         if (readyFiles.Count == 0)
             return;
-        var catalog = s.Catalog;
-        var title = catalog.Title;
-        if (
-            readyFiles.All(pair => !string.IsNullOrEmpty(pair.Node.File!.CountId))
-            && readyFiles.Select(pair => pair.Node.File!.CountKey).Distinct().Count() == 1
-            && readyFiles[0].Node.Title != title
-        )
-            title += " · " + readyFiles[0].Node.Title;
-        var job = new Job
+        if (selection != s || closing) return;
+        var result = queue.CommitSelection(s, report, saveTo);
+        if (result != QueueResult.Applied)
         {
-            Title = title,
-            Source = catalog.Source,
-            Site = catalog.Site,
-            Cover = catalog.Cover,
-            Directory = saveTo,
-            Files = readyFiles.Select(p => new Entry(p.Output)).ToList(),
-        };
-        queue.Jobs.Add(job);
-        var previous = new Dictionary<string, Options>(settings.ProfilePreferences);
-        s.Remember(readyFiles.Select(p => p.Node));
-        queue.Save();
-        if (queue.StorageError != null)
-        {
-            queue.Jobs.Remove(job);
-            settings.ProfilePreferences = previous;
-            await Tell("保存失败", queue.StorageError);
+            if (result == QueueResult.SaveFailed)
+                await Tell("保存失败", queue.StorageError!);
+            else
+                await Tell("请重新核对", "选择、规格或保存位置已变化，请重新提交。");
             return;
         }
-        // 只有持久化成功才锁定本次提交的节点。再次提交时只处理剩余文件。
-        foreach (var entry in readyFiles)
-            s.MarkSubmitted(entry.Node);
         if (problems.Count > 0)
         {
             message = "已加入可用文件，请调整剩余选择。";

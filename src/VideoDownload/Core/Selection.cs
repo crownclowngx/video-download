@@ -22,6 +22,7 @@ public sealed class Selection
     }
 
     public Catalog Catalog { get; }
+    internal int Revision { get; private set; }
     public HashSet<string> Expanded { get; }
     public HashSet<string> Folders { get; }
     public bool Numbered { get; set; } = true;
@@ -34,6 +35,7 @@ public sealed class Selection
     public bool Enabled(Resource file) => state.Enabled(file);
     public void Enable(TypeKey key, bool value)
     {
+        Revision++;
         recovery.InvalidateBatch();
         state.Enable(key, value);
     }
@@ -44,6 +46,7 @@ public sealed class Selection
 
     public void Select(params string[] targets)
     {
+        Revision++;
         recovery.InvalidateBatch();
         recovery.Clear();
         state.Select(targets);
@@ -51,6 +54,7 @@ public sealed class Selection
 
     public void Toggle(Node node, bool value, bool self = false)
     {
+        Revision++;
         recovery.InvalidateBatch();
         recovery.ForgetMissing(node, self);
         state.Toggle(node, value, self);
@@ -74,12 +78,26 @@ public sealed class Selection
             .GroupBy(f => f.Unit).Select(g => $"{g.Count()} {g.Key}");
 
     public Options Batch(Resource file) => planner.Batch(file);
-    public void SetBatch(Resource file, Options value) => planner.SetBatch(file, value);
-    public void Override(Node node, Options? value) => planner.Override(node, value);
+    public void SetBatch(Resource file, Options value)
+    {
+        Revision++;
+        planner.SetBatch(file, value);
+    }
+    public void Override(Node node, Options? value)
+    {
+        Revision++;
+        planner.Override(node, value);
+    }
     public bool HasOverride(Node node) => planner.HasOverride(node);
     public Options For(Node node) => planner.For(node);
-    public bool Restore(IEnumerable<Output> outputs) => planner.Restore(outputs);
+    public bool Restore(IEnumerable<Output> outputs)
+    {
+        Revision++;
+        return planner.Restore(outputs);
+    }
     public void Remember(IEnumerable<Node> submitted) => planner.Remember(submitted);
+    internal void Remember(IEnumerable<Node> submitted, Dictionary<string, Options> target) =>
+        planner.Remember(submitted, target);
     internal OutputIntent? ChangedIntent(Node node, Output proposed) => planner.ChangedIntent(node, proposed);
     internal void ConfirmExtension(Resource file, Options options, string extension) =>
         planner.ConfirmExtension(file, options, extension);
@@ -98,13 +116,17 @@ public sealed class Selection
 
     public Task RefreshIdentity(string site, CancellationToken token, string? focusId = null)
     {
+        Revision++;
         recovery.InvalidateBatch();
         planner.InvalidateExtensions();
         return recovery.RefreshIdentity(site, token, focusId);
     }
 
-    public Task Expand(Node node, CancellationToken token, string? focusId = null) =>
-        recovery.Expand(node, token, focusId);
+    public Task Expand(Node node, CancellationToken token, string? focusId = null)
+    {
+        Revision++;
+        return recovery.Expand(node, token, focusId);
+    }
 
     /// <summary>刷新后按原节点和资源引用恢复预览。失效目录中的旧行不能继续使用。</summary>
     public async Task<Node?> ResolvePreview(string id, Resource file, Options options, CancellationToken token)
