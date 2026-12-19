@@ -36,6 +36,7 @@ public sealed class Entry(Output output)
     public string RequiredSite => LoginSite ?? Output.File.Site;
 
     public long Length { get; set; }
+    public DateTime? PublishedWriteUtc { get; set; }
     public Transfer? Progress { get; set; }
 
     [JsonIgnore]
@@ -95,6 +96,10 @@ public sealed class Settings
     public bool Dark { get; set; } = true;
     public string? MediaToolDirectory { get; set; }
     public int Parallel { get; set; } = 2;
+    public int FilesPerJob { get; set; } = 2;
+    public int RangesPerFile { get; set; } = 2;
+    public int InspectionParallel { get; set; } = 4;
+    public bool SkipDownloaded { get; set; } = true;
     public int Limit { get; set; }
     public List<TemporaryOutput> PendingCleanup { get; set; } = [];
     public List<Job> Jobs { get; set; } = [];

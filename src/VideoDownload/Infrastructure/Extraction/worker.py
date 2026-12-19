@@ -81,7 +81,8 @@ def extract(ydl, request):
             raise Rejected("unsupported")
         rows = list(itertools.islice(info["entries"], offset, offset + count + 1))
         return {
-            "items": [{"id": item["id"], "title": item["title"]} for item in rows[:count]],
+            "title": info.get("title"),
+            "items": [{"id": item["id"], "title": item.get("title")} for item in rows[:count]],
             "next": offset + count if len(rows) > count else None,
         }
     if info.get("_type", "video") != "video":

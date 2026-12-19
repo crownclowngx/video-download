@@ -26,6 +26,7 @@ public record Resource(
     [JsonIgnore] public (string Scope, string Id) CountKey => (CountScope ?? Site, CountId);
     [JsonIgnore] public OutputProfile? Profile { get; init; }
     [JsonIgnore] public bool Media => Profile?.Media != null;
+    [JsonIgnore] public bool DeferSample { get; init; }
     [JsonIgnore] public bool Previewable { get; init; }
 }
 
@@ -220,6 +221,12 @@ public interface ISite
     /// <summary>从一条分享文案提取本站支持的地址。直接命中的输入无需再次提取。</summary>
     IEnumerable<string> ExtractInputs(string text) => [];
     Task<Catalog> Resolve(string input, CancellationToken token);
+    /// <summary>同一处理方的相邻文件是否允许限量并行核对。默认顺序执行。</summary>
+    bool SupportsParallelInspection => false;
+    /// <summary>同一任务中的独立文件是否可以同时传输。</summary>
+    bool SupportsParallelDownloads => false;
+    /// <summary>同一资源、规格和后缀的成品是否可跨路径判重。</summary>
+    bool StableOutputs => false;
     Task<Availability> Inspect(Resource file, Options options, CancellationToken token);
     /// <summary>按当前输出选项准备预览。站点在资源上声明 Previewable 时选择页才调用。</summary>
     Task<FilePreview?> Preview(Resource file, Options options, CancellationToken token) =>

@@ -24,7 +24,7 @@
 
 ### 共享预算、清理与选择性能
 
-[Bandwidth](../src/VideoDownload/Infrastructure/Network/Bandwidth.cs) 由应用单例提供。窗口初始化和设置修改时应用并发与总限速。网络策略通过构造函数接收同一个 `ITransferBudget`，按响应流申请主机配额、按实际字节计费。站点可降低自身并发。队列按 [JobRotation](../src/VideoDownload/Core/JobRotation.cs) 轮转，每个任务一次只生成一个输出。播放协议、分块大小、源的版本校验和重试策略留在站点内部。媒体工具在每个外部进程执行期间持有独立处理槽。
+[Bandwidth](../src/VideoDownload/Infrastructure/Network/Bandwidth.cs) 由应用单例提供。窗口初始化和设置修改时应用并发与总限速。网络策略通过构造函数接收同一个 `ITransferBudget`，按响应流申请主机配额、按实际字节计费。站点可降低自身并发。队列按 [JobRotation](../src/VideoDownload/Core/JobRotation.cs) 轮转，任务数与每个任务的文件数分别限制。仅同一处理方明确允许时，才在一个任务中并行处理多个文件。每个文件独占运行令牌、断点和发布记录，暂停与关窗会取消对应的全部运行实例。播放协议、分块大小、源的版本校验和重试策略留在站点内部。媒体工具在每个外部进程执行期间持有独立处理槽。
 
 完成、跳过或移除未完成文件后，队列把待清理记录与状态一起保存。记录由输出 ID 和目标文件路径组成，私有目录统一由 [TemporaryDirectory](../src/VideoDownload/Infrastructure/Storage/TemporaryDirectory.cs) 推导。队列通过 [ITemporaryStorage](../src/VideoDownload/Core/ITemporaryStorage.cs) 定位暂存并等待清理退出。快照保存成功且登记清理占用后即可通知调度补位。设置和队列共用 [TemporaryCleanup](../src/VideoDownload/Infrastructure/Storage/TemporaryCleanup.cs)，清理时复查活跃引用、目录边界和链接。清理失败时保留登记，用户可在设置中核对和重试。
 
@@ -120,7 +120,13 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 ## 模块边界与后续讨论
 
+预检默认逐项执行。YouTube 的相邻文件按设置共用 1–6 个核对槽，默认为 4 个，任一完成就补位，串行复验身份并短时复用成功结果。官网更新只在本站账号内加密保存，文档见[轮换和复验](youtube/login.md#轮换和复验)。预检显示实际完成数、最早尚未完成的文件标题和已用时间。问题、重名和入队仍按清单顺序处理。
+
 [YouTube 阶段 0](youtube/phase-0.md) 仍是独立实验。桌面已通过 [YouTubeSite](../src/VideoDownload/Providers/YouTube/YouTubeSite.cs) 注册单条与专用账号，站点选择播放轨、核对版本、经共享带宽预算下载并调用本地媒体工具。使用原有 ISite、MediaProfile、Selection、Preflight 和 DownloadQueue，无任务迁移。专属身份经[一次性授权](youtube/login.md)传给解析进程。播放列表复用动态资源树，保留视频位置与文件引用的区别。详见[进度表](media-extraction/progress.md)和[站点矩阵](media-extraction/site-matrix.md)。
+
+YouTube 的音视频轨共用 1–4 个分块槽，默认 2 个。每轨首块 512 KiB，后续最多合并 4 个连续缺块，按实际偏移写入并串行登记各轨断点。旧连续摘要仍可复用，空洞不计为已完成。每个响应仍受全局限速、连接总数和同主机限制，强 ETag、长度或版本不一致时不得合成。
+
+YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。播放列表样本按需核对。YouTube 用首页返回的列表原名展示并建目录，列表名缺失时使用列表 ID。视频摘要必须有稳定 ID。缺少标题的条目不展示、不预检，仍计入原序号、重复次数和翻页边界。选择“整个列表”时由选择会话补全各页，有标题的视频由逐项预检判断能否下载。
 
 下表保留长期分工。首版资源库先保存本地来源，远程订阅与交换格式留待单独讨论。
 

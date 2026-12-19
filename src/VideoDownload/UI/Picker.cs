@@ -13,6 +13,7 @@ public partial class MainWindow
     private Vector treePosition,
         optionsPosition;
     private bool scrollToEntry;
+    private bool showPickerRoot;
 
     private record PickerRow(Node Node, int Depth, bool Self, bool More = false);
 
@@ -100,6 +101,7 @@ public partial class MainWindow
     {
         var catalog = result.Catalog;
         selection = new(catalog, settings);
+        showPickerRoot = false;
         if (result.Request.History is { } options && !selection.Restore(options))
             message = "历史中同一资源有多种输出规格，请重新确认。";
         editing.Clear();
@@ -158,7 +160,8 @@ public partial class MainWindow
             var sample = group.FirstOrDefault(p => p.Node.Id == editing.GetValueOrDefault(group.Key));
             if (sample.Node == null)
                 sample = group.First();
-            await InspectSample(s, sample.Node, sample.Output.Options, ct);
+            if (!sample.Node.File!.DeferSample)
+                await InspectSample(s, sample.Node, sample.Output.Options, ct);
         }
     }
 
@@ -300,7 +303,8 @@ public partial class MainWindow
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
         };
         var rootContent = RowContent(catalog.Root);
-        var showRoot = rootContent.File != null || rootContent.HasMore;
+        // 末页只移除“加载更多”。本次选择已显示的根行要保留，子行缩进和折叠入口才不会变化。
+        showPickerRoot |= rootContent.File != null || rootContent.HasMore;
         var expandAll = B(
             "展开全部",
             () =>
@@ -316,7 +320,7 @@ public partial class MainWindow
             "muted"
         );
         expandAll.IsVisible =
-            showRoot || rootContent.Children.Any(n => n.HasMore || n.Children.Count > 0);
+            showPickerRoot || rootContent.Children.Any(n => n.HasMore || n.Children.Count > 0);
         var scopeBar = Line(Col("*,Auto", scopeScroll, expandAll));
         var visible = new List<PickerRow>();
         // 仅收集逻辑上展开的节点。一个分支有自身文件时，另建一行供用户单独选取该文件。
@@ -482,7 +486,7 @@ public partial class MainWindow
             };
             return depth == 0 ? Line(container) : container;
         }
-        if (showRoot)
+        if (showPickerRoot)
             Flatten(catalog.Root, 0);
         else
         {

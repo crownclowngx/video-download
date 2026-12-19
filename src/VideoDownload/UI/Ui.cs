@@ -326,7 +326,10 @@ internal static class Ui
         {
             var i = combo.SelectedIndex;
             if (i >= 0 && i != index)
+            {
+                index = i;
                 apply(i);
+            }
         };
         return combo;
     }

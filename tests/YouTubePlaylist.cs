@@ -26,17 +26,17 @@ try
         new MediaTools(local,workspace), account, playlists: true);
     const string key = "UUEBb1b_L6zDS3xTUrIALZOw";
     var root = (await site.Resolve("https://www.youtube.com/playlist?list=" + key,ct)).Root;
-    if (root.Children.Count != 50 || !root.HasMore) throw new Exception("首页不符合预期");
+    if (root.Children.Count != 99 || !root.HasMore) throw new Exception("首页不符合预期");
     await root.Expand(ct);
-    if (root.Children.Count != 100 || !root.HasMore) throw new Exception("续页不符合预期");
-    Console.WriteLine("PASS 真实公开列表首页、跨页及第 101 项探测");
-    var target = root.Children[54].File!.Reference;
+    if (root.Children.Count != 198 || !root.HasMore) throw new Exception("续页不符合预期");
+    Console.WriteLine("PASS 真实公开列表首页、跨页及第 199 项探测");
+    var target = root.Children[104].File!.Reference;
     var current = await site.Resolve("https://www.youtube.com/watch?v=" + target.Key[9..]
-        + "&list=" + key + "&index=55",ct);
+        + "&list=" + key + "&index=105",ct);
     var plan = new Selection(current).Plan(temp.FullName).Single();
-    if (plan.Node.Number != "055" || plan.Output.File != target || account != null && !await account.Validate(ct))
+    if (plan.Node.Number != "105" || plan.Output.File != target || account != null && !await account.Validate(ct))
         throw new Exception("跨页定位不符或身份失效");
-    Console.WriteLine("PASS 列表第 55 项重开、单目标与原序号");
+    Console.WriteLine("PASS 列表第 105 项重开、单目标与原序号");
     if (args is ["--sample"])
     {
         var checkedPlan = await Preflight.Check(new Selection(current), temp.FullName, new Sites([site],[account!]), workspace, ct);

@@ -5,19 +5,20 @@ using VideoDownload.Infrastructure.Network;
 
 namespace VideoDownload.Providers.YouTube;
 
-public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler handler) : IDisposable
+public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler handler,
+    Func<int>? rangeLimit = null) : IDisposable
 {
     private readonly HttpClient http = new(handler) { Timeout = Timeout.InfiniteTimeSpan };
     public void Dispose() => http.Dispose();
 
-    public static YouTubeTransfer Create(ITransferBudget budget) =>
+    public static YouTubeTransfer Create(ITransferBudget budget, Func<int>? rangeLimit = null) =>
         new(budget, LocalProxy.For(YouTubeBrowser.Home) is { } proxy
             ? new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false,
                 Proxy = new WebProxy(proxy), MaxResponseDrainSize = 0, ConnectTimeout = TimeSpan.FromSeconds(12) }
-            : new PublicMediaHandler());
+            : new PublicMediaHandler(), rangeLimit);
 
     private const int Block = 512 * 1024;
-    private sealed record Checkpoint(string Version, string? Tag, List<string> Hashes);
+    private sealed record Checkpoint(string Version, string? Tag, List<string?> Hashes);
     private sealed class Expired : Exception;
     private static RestartRequired Changed() => new("轨道版本或暂存数据已变化，请确认重新下载音视频。");
 
@@ -31,15 +32,43 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                 File.Delete(path);
                 File.Delete(path + ".json");
             }
+        var parallel = Math.Clamp(rangeLimit?.Invoke() ?? 2, 1, 4);
         var pair = initial;
         var clock = Stopwatch.StartNew();
-        long transferred = 0;
+        var meter = new object();
+        long transferred = 0, lastReport = -100;
         for (var attempt = 0; ; attempt++)
         {
             try
             {
-                await FetchTrack(pair.Video, paths[0], 0);
-                await FetchTrack(pair.Audio, paths[1], pair.Video.Size);
+                using var video = await Open(pair.Video, paths[0], ct);
+                using var audio = await Open(pair.Audio, paths[1], ct);
+                long received = video.Verified + audio.Verified;
+                var options = new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct };
+                await Parallel.ForEachAsync(Parts(video, audio), options, async (part, token) =>
+                {
+                    var (target, index, length) = part;
+                    using var owner = System.Buffers.MemoryPool<byte>.Shared.Rent(length);
+                    var buffer = owner.Memory[..length];
+                    int reported = 0;
+                    long start = (long)index * Block;
+                    var tag = await ReadBlock(target.Track, start, buffer, (offset, n) =>
+                    {
+                        lock (meter)
+                        {
+                            transferred += n;
+                            // 同一范围重试时只累计新增进度，限速与速率仍按实际流量计算。
+                            received += Math.Max(0, offset - reported);
+                            reported = Math.Max(reported, offset);
+                            token.ThrowIfCancellationRequested();
+                            if (received < initial.Bytes && clock.ElapsedMilliseconds - lastReport < 100) return;
+                            lastReport = clock.ElapsedMilliseconds;
+                            progress.Report(new("下载分轨", received, initial.Bytes, Recovery.Bytes,
+                                transferred / Math.Max(.1, clock.Elapsed.TotalSeconds)));
+                        }
+                    }, token);
+                    await target.Commit(index, buffer, tag, token);
+                });
                 return paths;
             }
             catch (Expired)
@@ -52,16 +81,15 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
             }
         }
 
-        async Task FetchTrack(Track track, string path, long previous)
+        async Task<TrackFile> Open(Track track, string path, CancellationToken token)
         {
-            var statePath = path + ".json";
             var identity = initial.Version + ":" + track.Fingerprint;
             var point = new Checkpoint(identity, null, []);
-            if (File.Exists(statePath))
+            if (File.Exists(path + ".json"))
             {
                 try
                 {
-                    point = JsonSerializer.Deserialize<Checkpoint>(await File.ReadAllBytesAsync(statePath, ct))
+                    point = JsonSerializer.Deserialize<Checkpoint>(await File.ReadAllBytesAsync(path + ".json", token))
                         ?? throw Changed();
                 }
                 catch (JsonException) { throw Changed(); }
@@ -71,44 +99,105 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
             else if (File.Exists(path) && new FileInfo(path).Length != 0)
                 throw Changed();
 
-            await using var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,
-                FileShare.None, 65536, true);
-            var buffer = new byte[Block];
-            foreach (var digest in point.Hashes)
+            var target = new TrackFile(track, path, point);
+            try
             {
-                int count = (int)Math.Min(Block, track.Size - file.Position);
-                if (count <= 0 || file.Length - file.Position < count)
-                    throw Changed();
-                await file.ReadExactlyAsync(buffer.AsMemory(0, count), ct);
-                if (Hash(buffer, count) != digest)
-                    throw Changed();
+                await target.Verify(token);
+                if (!File.Exists(path + ".json"))
+                    LocalData.Atomic(path + ".json", JsonSerializer.SerializeToUtf8Bytes(point));
+                return target;
             }
-            // 上次写入后未原子登记的尾块从未承诺可以复用。
-            file.SetLength(file.Position);
-            while (file.Position < track.Size)
+            catch { target.Dispose(); throw; }
+        }
+    }
+
+    // 音视频轮流领取同一组并发槽。断点仍按 512 KiB 校验，连续缺块合并为最多 2 MiB 的请求。
+    private sealed record Part(TrackFile Target, int Index, int Length);
+    private static IEnumerable<Part> Parts(TrackFile video, TrackFile audio)
+    {
+        using var v = video.Missing().GetEnumerator();
+        using var a = audio.Missing().GetEnumerator();
+        while (v.MoveNext())
+        {
+            yield return v.Current;
+            if (a.MoveNext()) yield return a.Current;
+        }
+        while (a.MoveNext()) yield return a.Current;
+    }
+
+    private sealed class TrackFile(Track track, string path, Checkpoint checkpoint) : IDisposable
+    {
+        private readonly Microsoft.Win32.SafeHandles.SafeFileHandle handle = File.OpenHandle(path,
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous | FileOptions.RandomAccess);
+        private readonly object sync = new();
+        private Checkpoint point = checkpoint;
+        private string?[] original = [];
+        public Track Track => track;
+        public long Verified { get; private set; }
+        public void Dispose() => handle.Dispose();
+
+        public async Task Verify(CancellationToken ct)
+        {
+            original = point.Hashes.ToArray();
+            var buffer = new byte[Block];
+            long end = 0;
+            for (int i = 0; i < original.Length; i++)
             {
-                int count = (int)Math.Min(Block, track.Size - file.Position);
-                var memory = buffer.AsMemory(0, count);
-                var start = file.Position;
-                var tag = await ReadBlock(track, start, memory, point, (offset, n) =>
+                long start = (long)i * Block;
+                if (start >= track.Size) throw Changed();
+                if (original[i] is not { } digest) continue;
+                int count = (int)Math.Min(Block, track.Size - start);
+                for (int offset = 0; offset < count;)
                 {
-                    transferred += n;
-                    progress.Report(new("下载分轨", previous + start + offset, initial.Bytes,
-                        Recovery.Bytes, transferred / Math.Max(.1, clock.Elapsed.TotalSeconds)));
-                }, ct);
-                await file.WriteAsync(memory, ct);
-                await file.FlushAsync(ct);
-                point.Hashes.Add(Hash(buffer, count));
+                    var n = await RandomAccess.ReadAsync(handle, buffer.AsMemory(offset, count - offset), start + offset, ct);
+                    if (n == 0) throw Changed();
+                    offset += n;
+                }
+                if (Hash(buffer.AsSpan(0, count)) != digest) throw Changed();
+                Verified += count;
+                end = start + count;
+            }
+            // 未登记的尾部可以丢弃。中间空洞必须按清单补齐。
+            RandomAccess.SetLength(handle, end);
+        }
+
+        public IEnumerable<Part> Missing()
+        {
+            bool MissingAt(int i) => i >= original.Length || original[i] == null;
+            for (int i = 0; (long)i * Block < track.Size;)
+            {
+                if (!MissingAt(i)) { i++; continue; }
+                int first = i++;
+                while (first > 0 && i - first < 4 && (long)i * Block < track.Size && MissingAt(i)) i++;
+                yield return new(this, first, (int)Math.Min((i - first) * Block, track.Size - (long)first * Block));
+            }
+        }
+
+        public async Task Commit(int index, ReadOnlyMemory<byte> bytes, string? tag, CancellationToken ct)
+        {
+            var hashes = new List<string>();
+            for (int i = 0; i < bytes.Length; i += Block)
+                hashes.Add(Hash(bytes.Span.Slice(i, Math.Min(Block, bytes.Length - i))));
+            await RandomAccess.WriteAsync(handle, bytes, (long)index * Block, ct);
+            lock (sync)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (point.Hashes.Count != 0 && point.Tag != tag) throw Changed();
                 point = point with { Tag = tag };
-                LocalData.Atomic(statePath, JsonSerializer.SerializeToUtf8Bytes(point));
+                foreach (var digest in hashes)
+                {
+                    while (point.Hashes.Count <= index) point.Hashes.Add(null);
+                    point.Hashes[index++] = digest;
+                }
+                LocalData.Atomic(path + ".json", JsonSerializer.SerializeToUtf8Bytes(point));
             }
         }
     }
 
-    private static string Hash(byte[] buffer, int count) =>
-        Convert.ToHexString(SHA256.HashData(buffer.AsSpan(0, count)));
+    private static string Hash(ReadOnlySpan<byte> buffer) =>
+        Convert.ToHexString(SHA256.HashData(buffer));
 
-    private async Task<string?> ReadBlock(Track track, long start, Memory<byte> block, Checkpoint point,
+    private async Task<string?> ReadBlock(Track track, long start, Memory<byte> block,
         Action<int, int> report, CancellationToken ct)
     {
         for (int retry = 0; ; retry++)
@@ -139,8 +228,6 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                 // 版本以站点表示和 lmt 为基础，若响应另有强 ETag 则同时核验，不保存原始头。
                 var tag = response.Headers.ETag is { IsWeak: false } etag
                     ? Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(etag.Tag))) : null;
-                if (point.Hashes.Count != 0 && point.Tag != tag)
-                    throw Changed();
 
                 using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
                 int offset = 0;

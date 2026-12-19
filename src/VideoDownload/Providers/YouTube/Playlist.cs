@@ -44,39 +44,53 @@ public sealed partial class YouTubeSite
     {
         if (list.Position == -1) throw new InvalidDataException("列表位置无效。");
         var page = new Uri(list.Page);
-        const int size = 50;
+        // 每次最多读取 100 行。给续页的重叠校验预留一行，常见列表只启动一次解析。
+        const int size = 99;
+        Task<MediaPage> Fetch(int start, int count, CancellationToken token)
+        {
+            Task<MediaPage> Guest() => extractor.Page(ListScope, page, start, count, token);
+            return account == null ? Guest()
+                : account.Request(Guest, s => s.Page(page, start, count, token), token);
+        }
+
+        // 首页提供目录名。仅首次展开复用本次响应，身份变化后从头请求。
+        MediaPage? first = await Fetch(0, size, ct);
+        var title = string.IsNullOrWhiteSpace(first.Title) ? list.Key : first.Title.Trim();
         PageLoader Load(int offset, string? prior, Dictionary<string, int> occurrences) => async token =>
         {
             if (offset >= 10000)
                 throw new InvalidDataException("已到列表读取上限，请缩小范围。");
             var overlap = offset == 0 ? 0 : 1;
             var start = offset - overlap;
-            Task<MediaPage> Guest() => extractor.Page(ListScope, page, start, size + overlap, token);
-            var rows = account == null ? await Guest()
-                : await account.Request(Guest, s => s.Page(page, start, size + overlap, token), token);
+            int count = Math.Min(size, 10000 - offset) + overlap;
+            var rows = first ?? await Fetch(start, count, token);
+            first = null;
             token.ThrowIfCancellationRequested();
-            if (rows.Items.Length <= overlap || rows.Items.Length > size + overlap
+            if (rows.Items.Length <= overlap || rows.Items.Length > count
                 || prior != null && rows.Items[0].Id != prior
                 || rows.Next is { } next && next != start + rows.Items.Length)
                 throw new InvalidDataException("播放列表为空或顺序已变化，请重新打开。");
 
             var counts = new Dictionary<string, int>(occurrences);
             var nodes = new List<Node>();
+            var position = offset;
             foreach (var item in rows.Items.Skip(overlap))
             {
-                if (!ValidId(item.Id) || string.IsNullOrWhiteSpace(item.Title))
+                if (!ValidId(item.Id))
                     throw new InvalidDataException("列表有无法定位的条目，请重新核对。");
+                // 隐藏无标题占位项，仍按上游位置计算序号、重复次数和翻页边界。
+                position++;
                 int occurrence = counts[item.Id] = counts.GetValueOrDefault(item.Id) + 1;
+                if (string.IsNullOrWhiteSpace(item.Title)) continue;
                 nodes.Add(new($"entry:{item.Id}:{occurrence}", item.Title)
                 {
-                    File = Video(item.Id),
-                    Number = (offset + nodes.Count + 1).ToString("D3")
+                    File = Video(item.Id) with { DeferSample = true },
+                    Number = position.ToString("D3")
                 });
             }
             return new(nodes, rows.Next == null ? null : Load(rows.Next.Value, rows.Items[^1].Id, counts));
         };
 
-        var title = "播放列表 " + list.Key;
         var root = new Node("playlist:" + list.Key, title)
         {
             Folder = "playlist", RefreshOnIdentityChange = true, LoaderSite = Id, LoadPage = Load(0, null, [])
@@ -85,9 +99,14 @@ public sealed partial class YouTubeSite
         do
         {
             await root.Expand(ct);
-            if (list.Current == null) break;
+            if (list.Current == null)
+            {
+                if (root.Children.Count > 0) break;
+                if (!root.HasMore) throw new InvalidDataException("播放列表中没有可显示的视频。");
+                continue;
+            }
             var target = Video(list.Current).Reference;
-            current = list.Position is { } index ? root.Children.ElementAtOrDefault(index - 1)
+            current = list.Position is { } index ? root.Children.FirstOrDefault(n => n.Number == index.ToString("D3"))
                 : root.Children.FirstOrDefault(n => n.File!.Reference == target);
             if (current != null && current.File!.Reference != target)
                 throw new InvalidDataException("列表位置与指定视频不符，请重新确认。");

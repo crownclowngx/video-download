@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using static VideoDownload.Ui;
 
 namespace VideoDownload;
@@ -162,10 +163,29 @@ public partial class MainWindow
             });
         }
         else
-            await Run(
-                "正在核对权限、媒体规格与保存路径…",
-                async ct => report = await Preflight.Check(s, saveTo, sites, workspaceRef, ct)
-            );
+        {
+            var bar = ProgressStrip("Progress");
+            var count = T("");
+            var fileName = T("", 13, "SecondaryText");
+            var watch = Stopwatch.StartNew();
+            var elapsed = T("已用时 00:00", 13, "SecondaryText");
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            timer.Tick += (_, _) => elapsed.Text = $"已用时 {(int)watch.Elapsed.TotalMinutes:D2}:{watch.Elapsed.Seconds:D2}";
+            timer.Start();
+            try
+            {
+                await Run("正在核对权限、媒体规格与保存路径…",
+                    async ct => report = await Preflight.Check(s, saveTo, sites, workspaceRef, ct,
+                        (done, total, name) =>
+                        {
+                            bar.Value = (double)done / Math.Max(1, total);
+                            count.Text = $"已核对 {done} / {total} 个文件";
+                            fileName.Text = name;
+                        }),
+                    V(6, Col("*,Auto", count, elapsed), fileName), bar);
+            }
+            finally { timer.Stop(); }
+        }
         if (report == null || selection != s || closing)
             return;
         if (report.ChangedPaths.Count > 0)
@@ -176,13 +196,28 @@ public partial class MainWindow
         }
         var readyFiles = report.Ready;
         var problems = report.Problems;
+        var skipped = report.Downloaded + report.Queued;
+        var summary = $"已跳过 {skipped} 个文件（已下载 {report.Downloaded}，队列中 {report.Queued}）";
+        if (skipped > 0 && readyFiles.Count == 0 && problems.Count == 0)
+        {
+            if (report.Queued > 0)
+            {
+                if (await Tell("没有新增文件", summary + "。可在下载队列查看进度或继续已暂停的任务。", "查看下载队列"))
+                {
+                    filter = 0;
+                    Navigate(0);
+                }
+            }
+            else await Tell("已下载所选视频", summary + "。如需重新下载，可在设置中关闭跳过已下载视频。");
+            return;
+        }
         // 部分文件受限时，用户可以先提交其余文件。登录按钮回到原会话，重新确认后才会入队。
         if (problems.Count > 0)
         {
             var blocked = V(
                 12,
                 Wrap(
-                    string.Join("\n", problems.Take(8))
+                    (skipped > 0 ? summary + "\n" : "") + string.Join("\n", problems.Take(8))
                         + (problems.Count > 8 ? $"\n另有 {problems.Count - 8} 个文件" : "")
                 ),
                 T($"可执行 {readyFiles.Count} 份 · {DownloadSize(report.KnownBytes, report.UnknownSizes, report.Estimated)}",
@@ -288,6 +323,7 @@ public partial class MainWindow
             input = remainingInput;
         filter = 0;
         Navigate(0);
+        if (skipped > 0) { message = summary; Draw(); }
     }
 
     /// <summary>
@@ -297,11 +333,18 @@ public partial class MainWindow
     private string SaveList(Selection s, List<(Node Node, Output Output)> plan)
     {
         var lines = new List<string>();
+        var history = new OutputHistory(settings, sites);
         long known = 0;
         int unknown = 0;
         bool estimated = false;
         foreach (var (node, output) in plan)
         {
+            var match = history.Match(output);
+            if (match != OutputHistory.MatchKind.None && s.ChangedIntent(node, output) == null)
+            {
+                lines.Add(output.Path + (match == OutputHistory.MatchKind.Saved ? "\n已下载，将跳过" : "\n已在队列，将跳过"));
+                continue;
+            }
             var info = checkedOptions.GetValueOrDefault((node.Id, s.For(node)));
             if (info?.Bytes is >= 0 and var size)
                 known = Math.Min(long.MaxValue - size, known) + size;

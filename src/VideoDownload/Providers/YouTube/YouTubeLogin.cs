@@ -6,11 +6,12 @@ using VideoDownload.Infrastructure.Extraction;
 namespace VideoDownload.Providers.YouTube;
 
 /// <summary>专用浏览器、验证请求和本机密文存储由站点组装。常规解析器不持有会话。</summary>
-public sealed class YouTubeLogin(LocalData data, IExtractionChannel channel) : IDisposable
+public sealed class YouTubeLogin(LocalData data, IExtractionChannel channel, HttpMessageHandler? handler = null) : IDisposable
 {
     private readonly YouTubeBrowser browser = new(data);
     private readonly string file = data.Location("youtube.session");
-    private readonly HttpClient verifier = new(new HttpClientHandler
+    internal readonly YouTubeLoginDiagnostics Diagnostics = new(data);
+    private readonly HttpClient verifier = new(handler ?? new HttpClientHandler
     {
         AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.All
     }) { Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = 8 << 20 };
@@ -19,85 +20,141 @@ public sealed class YouTubeLogin(LocalData data, IExtractionChannel channel) : I
     public void Dispose() => verifier.Dispose();
 
     internal async Task<IYouTubeSession> Open(CancellationToken ct) =>
-        new Session(await browser.Open(ct), channel, Verify);
+        new Session(await browser.Open(ct), channel, this);
 
     internal IYouTubeSession? Restore()
     {
         if (!OperatingSystem.IsWindows()) return null;
+        try { browser.Recover(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         try
         {
-            browser.Recover();
-            if (!File.Exists(file)) return null;
             var raw = ProtectedData.Unprotect(File.ReadAllBytes(file), "Shiliu/YouTube/v1"u8.ToArray(),
                 DataProtectionScope.CurrentUser);
             try
             {
-                var jar = new CookieContainer(128, 128, 8192);
-                foreach (var row in JsonSerializer.Deserialize<Saved[]>(raw) ?? [])
-                    if (row.Until > DateTime.UtcNow && YouTubeBrowser.Allowed(row.Name))
-                        jar.Add(new Cookie(row.Name, row.Value, "/", YouTubeBrowser.Home.Host)
-                            { Expires = row.Until, Secure = true, HttpOnly = true });
-                if (jar.Count > 0) return new Session(jar, channel, Verify);
-                Clear();
+                var rows = JsonSerializer.Deserialize<Saved[]>(raw) ?? [];
+                var jar = YouTubeCookies.Create(rows
+                    .Where(row => row.Until > DateTime.UtcNow && YouTubeBrowser.Allowed(row.Name))
+                    .Select(row => YouTubeCookies.Make(row.Name, row.Value, row.Until)));
+                if (jar.Count > 0)
+                {
+                    Diagnostics.Record(LoginEvent.Restored, jar);
+                    return new Session(jar, channel, this) { SavedJar = jar };
+                }
+                Clear(LoginEvent.LocalExpired);
             }
             finally { CryptographicOperations.ZeroMemory(raw); }
         }
+        catch (FileNotFoundException) { Diagnostics.Record(LoginEvent.Missing); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException
-            or JsonException or CookieException) { }
+            or JsonException or CookieException) { Diagnostics.Record(LoginEvent.RestoreFailed); }
         return null;
     }
 
-    internal void Clear()
+    internal void Clear(LoginEvent reason)
     {
         File.Delete(file);
         File.Delete(file + ".new");
+        Diagnostics.Record(reason);
     }
 
     internal void Save(IYouTubeSession session)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        var rows = ((Session)session).Jar.GetCookies(YouTubeBrowser.Home).Cast<Cookie>()
+        var active = (Session)session;
+        if (active.SavedJar == active.Jar) return;
+        var rows = active.Jar.GetCookies(YouTubeBrowser.Home).Cast<Cookie>()
             .Where(c => !c.Expired && c.Expires != DateTime.MinValue)
             .Select(c => new Saved(c.Name, c.Value, c.Expires.ToUniversalTime())).ToArray();
-        if (rows.Length == 0) { Clear(); return; }
+        if (rows.Length == 0)
+        {
+            Clear(LoginEvent.NoPersistentCookies);
+            active.SavedJar = active.Jar;
+            return;
+        }
         var raw = JsonSerializer.SerializeToUtf8Bytes(rows);
         try
         {
             LocalData.Atomic(file, ProtectedData.Protect(raw, "Shiliu/YouTube/v1"u8.ToArray(),
                 DataProtectionScope.CurrentUser));
+            active.SavedJar = active.Jar;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            Diagnostics.Record(LoginEvent.SaveFailed);
+            throw;
         }
         finally { CryptographicOperations.ZeroMemory(raw); }
     }
 
-    private async Task<bool> Verify(CookieContainer jar, CancellationToken ct)
+    internal void LoggedIn(IYouTubeSession session) => Diagnostics.Record(LoginEvent.LoggedIn, ((Session)session).Jar);
+
+    internal bool CanReuse(IYouTubeSession session) => DateTime.UtcNow < ((Session)session).RefreshBy;
+    internal LoginEvent InvalidReason(IYouTubeSession session) =>
+        ((Session)session).Jar.GetCookies(YouTubeBrowser.Home).Count == 0 ? LoginEvent.LocalExpired : LoginEvent.SignedOut;
+
+    private async Task<CookieContainer?> Check(CookieContainer jar, CancellationToken ct)
     {
-        if (jar.GetCookies(YouTubeBrowser.Home).Count == 0) return false;
         using var request = new HttpRequestMessage(HttpMethod.Get, YouTubeBrowser.Home);
+        request.Headers.CacheControl = new() { NoCache = true };
         request.Headers.Add("Cookie", jar.GetCookieHeader(YouTubeBrowser.Home));
         using var response = await verifier.SendAsync(request, ct);
         response.EnsureSuccessStatusCode();
         var text = await response.Content.ReadAsStringAsync(ct);
         var flags = Regex.Matches(text, "\"LOGGED_IN\"\\s*:\\s*(true|false)", RegexOptions.NonBacktracking)
             .Select(m => m.Groups[1].Value).Distinct().ToArray();
-        return flags switch
-        {
-            ["true"] => true,
-            ["false"] => false,
-            _ => throw new InvalidDataException("官网未返回明确的登录状态，请稍后重试。")
-        };
+        if (flags is not ["true"] && (text.Contains("g-recaptcha", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("/sorry/index", StringComparison.OrdinalIgnoreCase)))
+            throw new ExtractionException(ExtractionError.Challenge);
+        if (flags is ["false"]) return null;
+        if (flags is not ["true"]) throw new InvalidDataException("官网未返回明确的登录状态，请稍后重试。");
+        var updated = YouTubeCookies.Update(jar, response, out var updates);
+        Diagnostics.Record(updated == jar ? LoginEvent.Verified : LoginEvent.Rotated, updated, updates);
+        return updated;
     }
 
     private sealed class Session(CookieContainer cookies, IExtractionChannel channel,
-        Func<CookieContainer,CancellationToken,Task<bool>> verify) : IYouTubeSession
+        YouTubeLogin owner) : IYouTubeSession
     {
-        internal CookieContainer Jar { get; } = cookies;
+        internal CookieContainer Jar { get; private set; } = cookies;
+        internal CookieContainer? SavedJar { get; set; }
+        internal DateTime RefreshBy { get; private set; }
         private readonly CancellationTokenSource lifetime = new();
         public void Dispose() => lifetime.Cancel();
 
         public async Task<bool> Verify(CancellationToken token)
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token,token);
-            return await verify(Jar,linked.Token);
+            var ct = linked.Token;
+            try
+            {
+                if (Jar.GetCookies(YouTubeBrowser.Home).Count == 0) return false;
+                var next = await owner.Check(Jar, ct);
+                if (next == null)
+                {
+                    owner.Diagnostics.Record(LoginEvent.Negative, Jar);
+                    await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                    next = await owner.Check(Jar, ct);
+                }
+                ct.ThrowIfCancellationRequested();
+                if (next == null) return false;
+                Jar = next;
+                var active = Jar.GetCookies(YouTubeBrowser.Home).Cast<Cookie>().ToArray();
+                RefreshBy = active.Where(c => c.Expires != DateTime.MinValue)
+                    .Select(c => c.Expires.ToUniversalTime()).DefaultIfEmpty(DateTime.MaxValue).Min();
+                return active.Length > 0;
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                owner.Diagnostics.Record(e switch
+                {
+                    ExtractionException { Error: ExtractionError.Challenge } => LoginEvent.Challenge,
+                    HttpRequestException or OperationCanceledException => LoginEvent.NetworkError,
+                    _ => LoginEvent.Uncertain
+                }, Jar);
+                throw;
+            }
         }
 
         private async Task<T> Run<T>(ExtractionScope scope, Uri page,
@@ -108,7 +165,7 @@ public sealed class YouTubeLogin(LocalData data, IExtractionChannel channel) : I
                 throw new ExtractionException(ExtractionError.Blocked);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token,token);
             var ct = linked.Token;
-            if (!await Verify(ct)) throw new LoginRequired("登录状态已过期。", YouTubeSite.SiteId);
+            ct.ThrowIfCancellationRequested();
             var reader = new MediaExtractor(channel,new SiteGrant(scope,page,Jar));
             return await action(reader,ct);
         }

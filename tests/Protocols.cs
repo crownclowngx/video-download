@@ -149,6 +149,82 @@ try
     Check(plain.Ready.Single().Output.Options == new Options() && plain.LoginSites.Count == 0,
         "仅注册无账号的文档站点即可预检固定 PDF");
 
+    foreach (var parallel in new[] { false, true })
+    {
+        int activeChecks = 0, peak = 0;
+        workspace.Data.InspectionParallel = 2;
+        var booklets = new Provider("docs") { SupportsParallelInspection = parallel };
+        booklets.Inspection = async (item, token) =>
+        {
+            peak = Math.Max(peak, Interlocked.Increment(ref activeChecks));
+            await Task.Delay(item.Key == "first" ? 45 : 10, token);
+            Interlocked.Decrement(ref activeChecks);
+            return item.Key == "second" ? new(Access.Denied, "未授权") : new();
+        };
+        var selected = Session(new Node("guides", "说明书") { Children = {
+            Item("one", pdf with { Key = "first" }), Item("two", pdf with { Key = "second" }),
+            Item("three", pdf with { Key = "third" }) } });
+        var steps = new List<int>();
+        var report = await Preflight.Check(selected, dir, new Sites([booklets], []), workspace, default,
+            (done, total, _) => steps.Add(total == 3 ? done : -1));
+        Check(peak == (parallel ? 2 : 1) && steps.SequenceEqual([0, 1, 2, 3])
+            && report.Ready.Select(x => x.Node.Id).SequenceEqual(["one", "three"])
+            && report.Problems.Single().Contains("未授权"), $"说明书按处理方声明核对，进度和权限保持原序 {parallel}");
+    }
+
+    workspace.Data.InspectionParallel = 4;
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var guides = new Provider("docs") { SupportsParallelInspection = true };
+        int guideStarts = 0;
+        guides.Inspection = async (item, token) =>
+        {
+            Interlocked.Increment(ref guideStarts);
+            if (item.Key == "doc-1") await Task.Delay(20, token);
+            else await release.Task.WaitAsync(token);
+            return new();
+        };
+        var rootNode = new Node("booklets", "说明书");
+        for (int i = 0; i < 69; i++) rootNode.Children.Add(Item($"doc-{i}", pdf with { Key = $"doc-{i}" }));
+        var selection = Session(rootNode);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var pendingCheck = Preflight.Check(selection, dir, new Sites([guides], []), workspace, limit.Token);
+        while (Volatile.Read(ref guideStarts) < 5) await Task.Delay(5, limit.Token);
+        Check(guideStarts == 5 && !pendingCheck.IsCompleted, "四个核对槽中一个完成即补位，不等待首项");
+        release.SetResult();
+        var report = await pendingCheck;
+        Check(guideStarts == 69 && report.Ready.Select(x => x.Node).SequenceEqual(rootNode.Children),
+            "69 份说明书并行核对后保持提交顺序");
+    }
+    {
+        var stable = new Provider("docs") { StableOutputs = true, SupportsParallelDownloads = true };
+        int calls = 0;
+        stable.Inspection = (_, _) => { calls++; return Task.FromResult(new Availability()); };
+        var registry = new Sites([stable], []);
+        var existing = plain.Ready.Single().Output with { Path = Path.Combine(dir, "stored.pdf") };
+        File.WriteAllText(existing.Path, "test");
+        var saved = new Entry(existing) { Length = 4, State = Status.Completed };
+        var second = new Entry(existing with { File = new("docs", "other") }) { State = Status.Paused };
+        var bundle = new Job { Directory = dir, Source = "guides", Title = "指南", Files = [saved, second] };
+        workspace.Data.Jobs.Add(bundle);
+        var selected = Session(new Node("guides", "说明书") { Children = {
+            Item("one", pdf with { DeferSample = true }), Item("two", pdf with { Key = "other" }) } });
+        Task<Preflight> CheckGuides() => Preflight.Check(selected, dir, registry, workspace, default);
+        var repeated = await CheckGuides();
+        Check(repeated is { Downloaded: 1, Queued: 1 } && repeated.Ready.Count == 0 && calls == 0,
+            "稳定文档跨目录跳过已有成品和已暂停文件，不重复请求");
+        workspace.Data.SkipDownloaded = false;
+        Check((await CheckGuides()).Ready.Count == 1, "关闭跳过后可再次下载");
+        workspace.Data.SkipDownloaded = true;
+        saved.PublishedWriteUtc = DateTime.UnixEpoch;
+        Check((await CheckGuides()).Ready.Count == 1, "时间戳变化不可沿用");
+        saved.PublishedWriteUtc = null;
+        File.AppendAllText(existing.Path, "!");
+        Check((await CheckGuides()).Ready.Count == 1, "历史长度不符不可沿用");
+        File.Delete(existing.Path);
+        Check((await CheckGuides()).Ready.Count == 1, "删除成品后可以重新下载");
+        workspace.Data.Jobs.Remove(bundle);
+    }
     // 第一页成功，第二页才发现独立授权方。换号后旧游标、旧页必须同时失效。
     var account = 1;
     var starts = 0;
@@ -1338,6 +1414,10 @@ sealed class DelayedCleanup(ITemporaryStorage inner) : ITemporaryStorage
 
 sealed class Provider(string id, ITransferBudget? budget = null) : ISite
 {
+    public bool SupportsParallelDownloads { get; init; }
+    public bool StableOutputs { get; init; }
+    public bool SupportsParallelInspection { get; init; }
+    public Func<Resource, CancellationToken, Task<Availability>>? Inspection { get; set; }
     public string Id => id;
     public string Name => id;
     public string? LoginTarget { get; set; }
@@ -1349,7 +1429,7 @@ sealed class Provider(string id, ITransferBudget? budget = null) : ISite
         ResolveError != null ? throw ResolveError :
         Task.FromResult(new Catalog(Id, Id, input, null, new("root", Id), null, [], [], []));
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct) =>
-        LoginTarget == null ? Task.FromResult(Result) : throw new LoginRequired("授权", LoginTarget);
+        Inspection?.Invoke(file, ct) ?? (LoginTarget == null ? Task.FromResult(Result) : throw new LoginRequired("授权", LoginTarget));
     public readonly TaskCompletionSource Requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public bool Acquired { get; private set; }
     public async Task Download(Output output, string work, bool restart, IProgress<Transfer> progress, CancellationToken ct)

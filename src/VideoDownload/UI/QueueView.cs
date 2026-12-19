@@ -277,7 +277,7 @@ public partial class MainWindow
     {
         if (selection != null || page != 0 || rate == null || wave == null)
             return;
-        var active = queue.Jobs.Select(j => j.Active).Where(e => e != null).ToList();
+        var active = queue.Jobs.SelectMany(j => j.Files).Where(e => e.State == Status.Running).ToList();
         rate.Text = (active.Sum(e => e!.Progress?.Speed ?? 0) / 1048576).ToString("0.0");
         wave.Opacity = active.Count == 0 ? .12 : .9;
         foreach (var action in progressViews.Values)
@@ -335,9 +335,11 @@ public partial class MainWindow
         row.MinHeight = compact ? 88 : 96;
         progressViews[job] = () =>
         {
-            var now = job.Active?.Progress;
+            var active = job.Files.Where(e => e.State == Status.Running).ToArray();
+            var now = active.FirstOrDefault()?.Progress;
+            var speed = active.Sum(e => e.Progress?.Speed ?? 0);
             var p = now ?? job.Files.FirstOrDefault(f => !f.Done)?.Progress;
-            var mode = p?.Recovery;
+            var mode = active.Any(e => e.Progress?.Recovery == Recovery.Restart) ? Recovery.Restart : p?.Recovery;
             var (name, button, icon) = state switch
             {
                 Status.Waiting => ("等待中", "优先", "arrow"),
@@ -350,7 +352,7 @@ public partial class MainWindow
                     "retry"
                 ),
                 _ => (
-                    now?.Speed > 0 ? Bytes(now.Speed) + "/s" : now?.Stage ?? "正在准备",
+                    speed > 0 ? Bytes(speed) + "/s" : now?.Stage ?? "正在准备",
                     mode == Recovery.Restart ? "停止" : "暂停",
                     "pause"
                 ),
@@ -367,7 +369,7 @@ public partial class MainWindow
             }
             action.IsEnabled =
                 state != Status.Running
-                || mode is Recovery.Bytes or Recovery.Segment or Recovery.Restart;
+                || active.All(e => e.Progress?.Recovery is Recovery.Bytes or Recovery.Segment or Recovery.Restart);
             caption.Text = name;
             var done = job.Files.Count(f => f.Done);
             // 剩余多个文件的大小未知时使用完成数。只有剩下一个且长度已知时，才按总字节数显示百分比。
@@ -378,7 +380,7 @@ public partial class MainWindow
                 : (double)done / job.Files.Count;
             progress.Value = Math.Clamp(ratio, 0, 1);
             count.Text = known ? $"{ratio:P0}" : $"{done}/{job.Files.Count}";
-            note.Text = Remaining(now) ?? (
+            note.Text = active.Length > 1 ? $"同时下载 {active.Length} 个文件" : Remaining(now) ?? (
                 state == Status.Waiting ? "等待空闲位置"
                 : p?.Received > 0 ? "已保存 " + Bytes(p.Received)
                 : "查看任务详情"
@@ -404,7 +406,7 @@ public partial class MainWindow
                 break;
             case Status.Running:
                 if (
-                    job.Active?.Progress?.Recovery == Recovery.Restart
+                    job.Files.Any(e => e.State == Status.Running && e.Progress?.Recovery == Recovery.Restart)
                     && !await Tell(
                         "停止下载？",
                         "当前文件无法续传，下次需要重下。其他已完成文件将保留。",

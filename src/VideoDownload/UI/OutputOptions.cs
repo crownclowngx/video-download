@@ -112,8 +112,8 @@ public partial class MainWindow
                 rows.Add(Col("*,Auto", Wrap($"支持 {supports} / {nodes.Length} · 待确认 {unverified}", "SecondaryText", 12),
                     B("逐项核对", () => _ = Run("正在核对所选规格…", async ct =>
                     {
-                        foreach (var n in nodes)
-                            await InspectNode(s, n, s.For(n), ct);
+                        await Inspection.Run(sites, file.Site, settings.InspectionParallel, nodes.Length,
+                            i => InspectNode(s, nodes[i], s.For(nodes[i]), ct), ct);
                         var value = s.For(sample);
                         if (selection == s && checkedOptions.TryGetValue((sample.Id, value), out var result))
                             samples[key] = (sample.Id, value, result);

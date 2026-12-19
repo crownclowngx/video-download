@@ -19,6 +19,8 @@ public sealed class Preflight
     public long RequiredBytes => AddBytes(KnownBytes, TemporaryBytes);
     private static long AddBytes(long total, long bytes) => total + Math.Clamp(bytes, 0, long.MaxValue - total);
 
+    public int Downloaded { get; private set; }
+    public int Queued { get; private set; }
     public int UnknownSizes { get; private set; }
     public bool Estimated { get; private set; }
 
@@ -44,7 +46,8 @@ public sealed class Preflight
         string directory,
         Sites sites,
         Workspace workspace,
-        CancellationToken token
+        CancellationToken token,
+        Action<int, int, string>? progress = null
     )
     {
         var result = new Preflight();
@@ -75,9 +78,42 @@ public sealed class Preflight
             .Where(e => !e.Done)
             .Select(e => Identity.For(e.Output))
             .ToHashSet();
-        foreach (var (node, output) in planned)
+        var history = new OutputHistory(workspace.Data, sites);
+        var skipped = new OutputHistory.MatchKind[planned.Count];
+        var results = new Availability?[planned.Count];
+        var finished = new bool[planned.Count];
+        // 仅同一处理方的连续清单共用核对槽。按实际完成数报告进度，按原序应用核对结果。
+        for (int start = 0; start < planned.Count;)
+        {
+            int first = start;
+            var site = planned[first].Output.File.Site;
+            do { start++; } while (start < planned.Count && planned[start].Output.File.Site == site);
+            int done = first, pending = first;
+            progress?.Invoke(done, planned.Count, planned[first].Node.Title);
+            await Inspection.Run(sites, site, workspace.Data.InspectionParallel, start - first, async offset =>
+            {
+                int i = first + offset;
+                var (node, output) = planned[i];
+                if (!stale.Contains(node)
+                    && node.File!.Profile?.Supports(output.Options) != false && selection.ChangedIntent(node, output) == null)
+                {
+                    skipped[i] = history.Match(output);
+                    if (skipped[i] == OutputHistory.MatchKind.None)
+                        results[i] = await sites.Inspect(node.File, output.Options, token);
+                }
+                lock (finished)
+                {
+                    finished[i] = true;
+                    while (pending < start && finished[pending]) pending++;
+                    done++;
+                    if (pending < start) progress?.Invoke(done, planned.Count, planned[pending].Node.Title);
+                }
+            }, token);
+        }
+        for (int i = 0; i < planned.Count; i++)
         {
             token.ThrowIfCancellationRequested();
+            var (node, output) = planned[i];
             if (stale.Contains(node))
                 continue;
             // 逐文件询问对应站点。同一父节点下的附件和正文可以有不同身份要求。
@@ -95,7 +131,13 @@ public sealed class Preflight
                 result.Problems.Add(name + " · 原输出规格已变化，请确认当前规格。");
                 continue;
             }
-            var availability = await sites.Inspect(file, output.Options, token);
+            if (skipped[i] != OutputHistory.MatchKind.None)
+            {
+                if (skipped[i] == OutputHistory.MatchKind.Saved) result.Downloaded++;
+                else result.Queued++;
+                continue;
+            }
+            var availability = results[i]!;
             if (availability.Access is Access.Required or Access.Denied or Access.Unknown)
             {
                 if (availability.Access == Access.Required)
@@ -143,6 +185,7 @@ public sealed class Preflight
             result.Ready.Add((node, target));
         }
         token.ThrowIfCancellationRequested();
+        progress?.Invoke(planned.Count, planned.Count, "");
         // 同卷移动不重复计费。策略声明可能与成品同时存在的输入和中间文件。
         if (result.Ready.Count > 0)
             Workspace.CheckDirectory(directory, result.RequiredBytes);

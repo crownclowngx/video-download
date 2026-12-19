@@ -8,10 +8,10 @@ public interface IExtractionChannel
 }
 
 /// <summary>每次启动独立进程。启动参数仅来自工具配置，用户输入仅经 stdin 传递。</summary>
-public sealed class ProcessChannel(Func<CancellationToken, Task<ProcessStartInfo>> prepare, TimeSpan timeout)
+public sealed class ProcessChannel(Func<CancellationToken, Task<ProcessStartInfo>> prepare, TimeSpan timeout, int parallel = 2)
     : IExtractionChannel, IDisposable
 {
-    private readonly SemaphoreSlim slots = new(2);
+    private readonly SemaphoreSlim slots = new(Math.Clamp(parallel, 1, 6));
 
     public async Task<byte[]> Exchange(byte[] request, CancellationToken ct)
     {

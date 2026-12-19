@@ -52,9 +52,18 @@ foreach (var code in new[] { "password", "embedding", "team", "challenge", "rest
     fake.Payload = JsonSerializer.Serialize(new { version = 1, op = "item", error = code });
     await Reject(() => service.Item(source,page,default), Enum.Parse<ExtractionError>(code,true));
 }
-fake.Payload = """{"version":1,"op":"page","data":{"items":[{"id":"n1","title":"讲义"}],"next":1,"future":true}}""";
+fake.Payload = """{"version":1,"op":"page","data":{"title":"课程","items":[{"id":"n1","title":"讲义"}],"next":1,"future":true}}""";
 var first = await service.Page(source, page, 0, 1, default);
-Check(first.Items.Single().Title == "讲义" && first.Next == 1, "模拟目录页、续页与额外字段");
+Check(first.Title == "课程" && first.Items.Single().Title == "讲义" && first.Next == 1, "目录原名、条目标题、续页与额外字段");
+fake.Payload = """{"version":1,"op":"page","data":{"items":[{"id":"n2","title":null},{"id":"n3"},{"id":"n4","title":" "}],"next":4}}""";
+var more = await service.Page(source, page, 1, 3, default);
+Check(more.Items.Select(i => i.Id).SequenceEqual(["n2","n3","n4"]) && more.Next == 4,
+    "续页的空标题和缺失标题不改变条目顺序与游标");
+fake.Payload = """{"version":1,"op":"page","data":{"items":[{"id":"","title":"讲义"}]}}""";
+await Reject(() => service.Page(source, page, 1, 1, default), ExtractionError.InvalidData);
+fake.Payload = JsonSerializer.Serialize(new { version = 1, op = "page",
+    data = new { items = new[] { new { id = "n2", title = new string('x', 4097) } } } });
+await Reject(() => service.Page(source, page, 1, 1, default), ExtractionError.InvalidData);
 fake.Payload = """{"version":1,"op":"page","data":{"items":[],"next":1}}""";
 await Reject(() => service.Page(source, page, 1, 1, default), ExtractionError.InvalidData);
 await Reject(() => service.Page(source, page, 1, 101, default), ExtractionError.Limit);

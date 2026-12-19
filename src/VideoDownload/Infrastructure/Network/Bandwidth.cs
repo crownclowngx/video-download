@@ -12,10 +12,10 @@ public sealed class Bandwidth : ITransferBudget
 {
     private readonly ConnectionBudget connections = new();
 
-    public void Configure(int parallel, int limit)
+    public void Configure(int parallel, int limit, int hostLimit = 2)
     {
         MiB = limit;
-        connections.Configure(parallel);
+        connections.Configure(parallel, hostLimit);
     }
 
     public Task<IDisposable> Acquire(string host, CancellationToken ct) => connections.Acquire(host, ct);

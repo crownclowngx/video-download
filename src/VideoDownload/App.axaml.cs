@@ -39,7 +39,7 @@ public partial class App : Application
                 .AddSingleton<MediaTools>()
                 .AddSingleton(p => ExtractionTools.Default(p.GetRequiredService<LocalData>()))
                 .AddSingleton<IExtractionChannel>(p => new ProcessChannel(
-                    p.GetRequiredService<ExtractionTools>().Prepare, TimeSpan.FromSeconds(60)))
+                    p.GetRequiredService<ExtractionTools>().Prepare, TimeSpan.FromSeconds(60), parallel: 6))
                 .AddSingleton<IMediaExtractor, MediaExtractor>()
                 .AddBilibili()
                 .AddSingleton<CourseHttp>()
@@ -50,7 +50,11 @@ public partial class App : Application
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<OpenAccount>())
                 .AddSingleton<ISite, StudySite>()
                 .AddSingleton<ISite, OpenSite>()
-                .AddSingleton(p => YouTubeTransfer.Create(p.GetRequiredService<ITransferBudget>()))
+                .AddSingleton(p =>
+                {
+                    var settings = p.GetRequiredService<Workspace>().Data;
+                    return YouTubeTransfer.Create(p.GetRequiredService<ITransferBudget>(), () => settings.RangesPerFile);
+                })
                 .AddSingleton<YouTubeLogin>()
                 .AddSingleton(p => new YouTubeAccount(p.GetRequiredService<YouTubeLogin>()))
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<YouTubeAccount>())

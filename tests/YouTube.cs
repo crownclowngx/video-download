@@ -38,7 +38,8 @@ try
     using var fixture = new Fixture();
     if (!live) await fixture.Generate(tools, root, ct);
     var budget = new Meter(bandwidth);
-    using var transfer = live ? YouTubeTransfer.Create(budget) : new YouTubeTransfer(budget, fixture);
+    int ranges = 2;
+    using var transfer = live ? YouTubeTransfer.Create(budget) : new YouTubeTransfer(budget, fixture, () => ranges);
     var site = new YouTubeSite(live ? new MediaExtractor(channel) : fixture, transfer, media);
     var sites = new Sites([site], [], new(WebInputs.Candidates, null, site.Id));
     var resolver = new InputResolver(sites);
@@ -72,7 +73,7 @@ try
         var selection = new Selection(catalog);
         var rootNode = catalog.Root;
         var nodes = rootNode.Children;
-        Check(nodes.Count == 50 && fixture.Items == 0 && rootNode.HasMore && !site.Matches(list),
+        Check(nodes.Count == 99 && fixture.Items == 0 && rootNode.HasMore && !site.Matches(list),
             "纯列表只取首页摘要，未启用时不接管列表");
         selection.Select(nodes[0].Id, nodes[1].Id, nodes[4].Id);
         selection.Override(nodes[4], new(Media: new(Container: "mp4", QualityLimit: 360)));
@@ -81,7 +82,8 @@ try
         var check = await Preflight.Check(selection, root, registry, workspace, ct);
         Check(check.Ready.Count == 3 && fixture.Items == 3 && planned.SequenceEqual(check.Ready)
             && check.Ready.Select(x => x.Output.Options.Media!.QualityLimit).SequenceEqual([0,0,360])
-            && check.Ready.Last().Output.Path.EndsWith(Path.Combine("播放列表 PLexample","005 第五项.mp4")),
+            && catalog.Title == "示例课程" && rootNode.Title == catalog.Title
+            && check.Ready.Last().Output.Path.EndsWith(Path.Combine("示例课程","005 第五项.mp4")),
             "100 项选 1、2、5，只查三条，单项覆盖和目录一致");
         selection.Folders.Clear();
         selection.Numbered = false;
@@ -103,12 +105,33 @@ try
         using var stop = new CancellationTokenSource();
         stop.Cancel();
         await Reject<OperationCanceledException>(() => selection.Expand(rootNode, stop.Token));
-        Check(nodes.Count == 50, "续页授权、错序和取消不污染已发布页");
+        Check(nodes.Count == 99, "续页授权、错序和取消不污染已发布页");
         await selection.Expand(rootNode, ct);
         Check(nodes.Count == 100 && nodes[0].Id != nodes[99].Id && nodes[0].File!.Reference == nodes[99].File!.Reference,
             "重复资源位置独立");
-        var late = await enabled.Resolve(source.Replace(id, Fixture.Id(55)) + "&list=PLexample&index=55", ct);
-        Check(new Selection(late).Plan(root).Single().Node.Number == "055", "当前项不在首屏时预定位");
+        fixture.Fault = "missing-title";
+        var whole = new Selection(await enabled.Resolve(list, ct));
+        Check(!whole.HasPendingResolution() && whole.Catalog.Root.Children.All(n => n.File!.DeferSample),
+            "69 条列表首页已就绪，不等待视频样本");
+        await whole.ResolveSelected(ct);
+        var all = whole.Plan(root);
+        Check(all.Count == 69 && !whole.Catalog.Root.HasMore
+            && all.Select(x => x.Node.Number).SequenceEqual(Enumerable.Range(1, 69).Select(n => n.ToString("D3")))
+            && all[^1].Output.Path.EndsWith(Path.Combine("示例课程","069 第69项.mp4")),
+            "整表单页完成，隐藏第 70 项并用原列表名建目录");
+        var beforeCheck = fixture.Items;
+        var fullCheck = await Preflight.Check(whole, root, registry, workspace, ct);
+        Check(fullCheck.Problems.Count == 0 && fullCheck.Ready.SequenceEqual(all) && fixture.Items == beforeCheck + 69,
+            "整表只预检有标题的 69 项");
+        fixture.Fault = "hidden-boundary";
+        var afterHidden = await enabled.Resolve(source.Replace(id, Fixture.Id(1)) + "&list=PLexample&index=100", ct);
+        Check(new Selection(afterHidden).Plan(root).Single().Node.Number == "100"
+            && afterHidden.Root.Children.Count == 99 && afterHidden.Title == "PLexample",
+            "隐藏第 99 项仍按上游位置定位，列表名缺失时使用列表 ID");
+        await Reject<InvalidDataException>(() => enabled.Resolve(source.Replace(id, Fixture.Id(99)) + "&list=PLexample&index=99", ct));
+        fixture.Fault = "";
+        var late = await enabled.Resolve(source.Replace(id, Fixture.Id(1)) + "&list=PLexample&index=100", ct);
+        Check(new Selection(late).Plan(root).Single().Node.Number == "100", "当前项不在首屏时预定位");
         await Reject<InvalidDataException>(() => enabled.Resolve(source + "&list=PLexample", ct));
         fixture.Fault = "restricted";
         var resource = nodes[1].File!;
@@ -172,6 +195,7 @@ try
         fixture.Fault = "";
         var batchLocal = new LocalData(local.Location("batch"));
         var batch = new Workspace(batchLocal);
+        batch.Data.FilesPerJob = 1;
         batch.Data.MediaToolDirectory = tools;
         var job = new Job { Title = catalog.Title, Source = catalog.Source, Site = catalog.Site, Directory = root,
             Files = check.Ready.Select(x => new Entry(x.Output)).ToList() };
@@ -245,6 +269,7 @@ try
             await Reject<InvalidDataException>(() => Run());
             Check(!File.Exists(output.Path) && budget.Active == 0, "不发布且配额释放 " + fault);
         }
+        ranges = 1;
         fixture.Fault = "pause";
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
         fixture.Pause = cancel;
@@ -257,7 +282,7 @@ try
         fixture.Starts.Clear();
         fixture.Fault = "expire";
         var before = fixture.Items;
-        using var fresh = new YouTubeTransfer(budget, new Forward(fixture));
+        using var fresh = new YouTubeTransfer(budget, new Forward(fixture), () => 1);
         await new YouTubeSite(fixture, fresh, media).Download(output, work, false, new Progress<Transfer>(), ct);
         Check(fixture.Items == before + 2 && fixture.Starts.Take(2).All(n => n == 524288)
             && File.Exists(output.Path), "重建处理方后只取缺块，403 释放后刷新，源变化要求确认");
@@ -296,6 +321,38 @@ try
             await Task.Delay(20, ct);
         }
         Check(fixture.Starts.First() == 524288 && File.Exists(entry.Output.Path), "重建工作区与队列后续传并发布");
+        ranges = 2;
+        var parallel = Directory.CreateDirectory(local.Location("parallel")).FullName;
+        var parallelOutput = output with { Path = Path.Combine(parallel, "result.mp4") };
+        fixture.Fault = "out-of-order";
+        using var early = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var run = site.Download(parallelOutput, parallel, false, new Progress<Transfer>(), early.Token);
+        var point = Path.Combine(parallel, "picture.mp4.json");
+        using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        bool LaterBlocksSaved()
+        {
+            if (!File.Exists(point)) return false;
+            using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(point));
+            var hashes = state.RootElement.GetProperty("Hashes").EnumerateArray().ToArray();
+            return hashes.Length == (fixture.PictureBytes + 524287) / 524288
+                && hashes[0].GetString() == null && hashes.Skip(1).All(x => x.GetString() != null);
+        }
+        while (!LaterBlocksSaved()) await Task.Delay(20, bound.Token);
+        early.Cancel();
+        await Reject<OperationCanceledException>(() => run);
+        Check(budget.Active == 0 && !File.Exists(parallelOutput.Path), "后块先完成，暂停释放所有响应");
+        fixture.Starts.Clear();
+        fixture.Fault = "";
+        await site.Download(parallelOutput, parallel, false, new Progress<Transfer>(), ct);
+        Check(fixture.Starts.SequenceEqual([0L]) && File.Exists(parallelOutput.Path),
+            "并发音视频乱序续传只补首块，完成后校验发布");
+        fixture.Fault = "tag-change";
+        var changed = Directory.CreateDirectory(local.Location("etag")).FullName;
+        await Reject<RestartRequired>(() => site.Download(output with { Path = Path.Combine(changed, "tag.mp4") },
+            changed, false, new Progress<Transfer>(), ct));
+        Check(!File.Exists(Path.Combine(changed, "tag.mp4")) && budget.Active == 0,
+            "并发分块收到不同强 ETag 时不发布");
+        fixture.Fault = "";
         var disguised = Directory.CreateDirectory(local.Location("disguised")).FullName;
         fixture.Disguised = await File.ReadAllBytesAsync(entry.Output.Path, ct);
         var invalid = output with { Path = Path.Combine(disguised, "result.mp4") };
@@ -370,6 +427,31 @@ try
             Click("选择下载内容");
             Until(() => Quality()?.ItemCount > 1, "重开资源库");
             Check(workspace.Data.Library.Single().Source == source, "历史规格与收藏重开");
+            if (!live)
+            {
+                Click("返回");
+                var group = new Job { Title = "并发测试", Source = source, Site = site.Id, Directory = root,
+                    Files = Enumerable.Range(1, 3).Select(i => new Entry(result with {
+                        File = new(site.Id, "v1:video:" + Fixture.Id(i)),
+                        Path = Path.Combine(root, $"parallel-{i}.mp4")
+                    })).ToList() };
+                bandwidth.Configure(4, 0, 4);
+                queue.Jobs.Add(group);
+                fixture.Fault = "wait";
+                queue.Pump();
+                queue.Pump();
+                Check(group.Files.Select(f => f.State).SequenceEqual([Status.Running, Status.Running, Status.Waiting]),
+                    "同一任务同时执行两个文件，重复调度不会重入");
+                Until(() => group.Files.Take(2).All(f => f.Progress?.Received > 0), "两个文件并行传输", 15);
+                queue.Pause(group);
+                Until(() => queue.Idle && group.Files.All(f => f.State == Status.Paused), "整组暂停", 15);
+                Check(budget.Active == 0, "整组暂停后释放配额");
+                fixture.Fault = "";
+                queue.Resume(group, Status.Paused);
+                Until(() => group.Finished != null && queue.Idle, "并行发布", 30);
+                Check(group.Files.All(f => f.State == Status.Completed && File.Exists(f.Output.Path))
+                    && workspace.Data.PendingCleanup.Count == 0, "整组恢复自动补位，三份独立发布并完成清理");
+            }
         }
         finally { window.Close(); Dispatcher.UIThread.RunJobs(); }
     }
@@ -397,10 +479,10 @@ sealed class Meter(ITransferBudget inner) : ITransferBudget
     public async Task<IDisposable> Acquire(string host, CancellationToken ct)
     {
         var lease = await inner.Acquire(host, ct);
-        Active++;
-        return new Release(() => { Active--; lease.Dispose(); });
+        Interlocked.Increment(ref Active);
+        return new Release(() => { Interlocked.Decrement(ref Active); lease.Dispose(); });
     }
-    public Task Wait(int bytes, CancellationToken ct) { Bytes += bytes; return inner.Wait(bytes, ct); }
+    public Task Wait(int bytes, CancellationToken ct) { Interlocked.Add(ref Bytes, bytes); return inner.Wait(bytes, ct); }
     sealed class Release(Action action) : IDisposable { public void Dispose() => action(); }
 }
 
@@ -411,6 +493,7 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
     private byte[] video = [], audio = [];
     public byte[]? Disguised;
     public long Size => video.Length + audio.Length;
+    public long PictureBytes => video.Length;
     public int Version = 1, Items;
     public string Fault = "";
     public CancellationTokenSource? Pause;
@@ -437,14 +520,17 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
     public Task<MediaPage> Page(ExtractionScope scope, Uri page, int offset, int count, CancellationToken ct)
     {
         if (offset > 0 && Fault == "second") throw new LoginRequired("授权");
-        var rows = Enumerable.Range(1, 100).Skip(offset).Take(count).Select(n => new MediaSummary(
-            Id(n == 100 ? 1 : n == 5 && Fault == "replace" || n == 50 && Fault == "drift" ? 101 : n),
+        var total = Fault == "missing-title" ? 70 : 100;
+        var rows = Enumerable.Range(1, total).Skip(offset).Take(count).Select(n => new MediaSummary(
+            Id(n == 100 ? 1 : n == 5 && Fault == "replace" || n == 99 && Fault == "drift" ? 101 : n),
+            n == 70 && Fault == "missing-title" ? null : n == 99 && Fault == "hidden-boundary" ? " " :
             n == 5 ? "第五项" : $"第{n}项")).ToArray();
-        return Task.FromResult(new MediaPage(rows, offset + count < 100 ? offset + count : null));
+        return Task.FromResult(new MediaPage(rows, offset + count < total ? offset + count : null,
+            Fault == "hidden-boundary" ? null : "示例课程"));
     }
     public Task<PlaybackItem> Item(ExtractionScope scope, Uri page, CancellationToken ct)
     {
-        Items++;
+        Interlocked.Increment(ref Items);
         if (Fault is "restricted" or "noaccess" || Fault == "one-denied" && page.Query.EndsWith(Id(2)))
             throw new ExtractionException(ExtractionError.Restricted);
         if (scope.Extractor != "Youtube" || page.Query.Contains("private-value")) throw new Exception("请求越界");
@@ -471,7 +557,9 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
         var range = request.Headers.Range!.Ranges.Single();
         var start = (int)range.From!.Value;
         var end = (int)range.To!.Value;
-        Starts.Add(start);
+        lock (Starts) Starts.Add(start);
+        if (Fault == "out-of-order" && start == 0 && request.RequestUri.Query.Contains("itag=1"))
+            return WaitUntilCancelled(ct);
         if (Fault == "wait" && start > 0)
         {
             Waiting.TrySetResult();
@@ -483,6 +571,8 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
         {
             Content = new ByteArrayContent(bytes, start, end - start + (Fault == "short" ? 0 : 1))
         };
+        if (Fault == "tag-change")
+            result.Headers.ETag = new EntityTagHeaderValue(start == 0 ? "\"first\"" : "\"second\"");
         result.Content.Headers.ContentLength = end - start + 1;
         result.Content.Headers.ContentRange = new ContentRangeHeaderValue(Fault == "wrong" ? start + 1 : start, end, bytes.Length);
         return Task.FromResult(result);

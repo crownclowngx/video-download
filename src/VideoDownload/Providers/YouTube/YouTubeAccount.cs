@@ -30,6 +30,8 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
     public string Method => "专用浏览器登录";
     public string? Account => current == null ? null : verified ? "已验证账号" : "等待官网复验";
     private readonly object gate = new();
+    private readonly SemaphoreSlim verification = new(1, 1);
+    private long verifiedAt;
     private volatile IYouTubeSession? current;
     private long generation;
 
@@ -55,7 +57,9 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
                 if (generation != attempt)
                     throw new InvalidOperationException("登录请求已失效。");
                 store?.Save(next);
+                store?.LoggedIn(next);
                 (current, next) = (next, current);
+                verifiedAt = Stopwatch.GetTimestamp();
                 verified = true;
                 generation++;
             }
@@ -67,27 +71,49 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
         finally { next?.Dispose(); }
     }
 
-    public async Task<bool> Validate(CancellationToken token)
+    public Task<bool> Validate(CancellationToken token) =>
+        current is { } session ? Validate(session, false, token) : Task.FromResult(false);
+
+    // 同一账号串行复验。普通解析短时复用成功结果，明确的权限拒绝始终重新核对。
+    private async Task<bool> Validate(IYouTubeSession session, bool allowRecent, CancellationToken token)
     {
-        var session = current;
-        if (session == null) return false;
-        var valid = await session.Verify(token);
-        lock (gate)
+        var started = Stopwatch.GetTimestamp();
+        await verification.WaitAsync(token);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            if (current != session) return current != null;
-            if (valid)
+            lock (gate)
             {
-                if (!verified) store?.Save(session);
-                return verified = true;
+                if (current != session) return false;
+                if (verified && (verifiedAt >= started || allowRecent &&
+                    Stopwatch.GetElapsedTime(verifiedAt) < TimeSpan.FromSeconds(20))
+                    && (store == null || store.CanReuse(session))) return true;
             }
-            store?.Clear();
-            verified = false;
-            current = null;
-            generation++;
+            var valid = await session.Verify(token);
+            lock (gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (current != session) return false;
+                if (valid)
+                {
+                    store?.Save(session);
+                    verifiedAt = Stopwatch.GetTimestamp();
+                    return verified = true;
+                }
+                store?.Clear(store.InvalidReason(session));
+                verified = false;
+                current = null;
+                generation++;
+            }
+            session.Dispose();
+            return false;
         }
-        session.Dispose();
-        return false;
+        catch
+        {
+            lock (gate)
+                if (current == session) verified = false;
+            throw;
+        }
+        finally { verification.Release(); }
     }
 
     public void Logout() => Release(true);
@@ -98,7 +124,7 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
         IYouTubeSession? old;
         lock (gate)
         {
-            if (logout) store?.Clear();
+            if (logout) store?.Clear(LoginEvent.Logout);
             generation++;
             verified = false;
             old = current;
@@ -111,6 +137,11 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
         CancellationToken ct)
     {
         var session = current;
+        if (session != null && !await Validate(session, true, ct))
+        {
+            if (current != null) throw new InvalidOperationException("账号已变化，请重新核对。");
+            session = null;
+        }
         try
         {
             var result = session == null ? await guest() : await signed(session);
@@ -119,12 +150,23 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
                 throw new InvalidOperationException("账号已更换，请重新核对所选内容。");
             return result;
         }
+        catch (ExtractionException e) when (e.Error is ExtractionError.Challenge or ExtractionError.Unverified)
+        {
+            if (session != null)
+                store?.Diagnostics.Record(e.Error == ExtractionError.Challenge ? LoginEvent.Challenge : LoginEvent.ToolUnverified);
+            throw;
+        }
         catch (Exception e) when (e is LoginRequired or ExtractionException { Error: ExtractionError.Restricted })
         {
             ct.ThrowIfCancellationRequested();
             if (current != session) throw new InvalidOperationException("账号已变化，请重新核对。");
             if (session == null) throw new LoginRequired("请登录有权访问此内容的 YouTube 账号。", Site);
-            if (await Validate(ct)) throw new YouTubeDenied();
+            if (await Validate(session, false, ct))
+            {
+                store?.Diagnostics.Record(LoginEvent.Denied);
+                throw new YouTubeDenied();
+            }
+            if (current != null) throw new InvalidOperationException("账号已变化，请重新核对。");
             // 过期后只在原站点重新确认访客可用性，公开内容不因账号过期而阻塞。
             try
             {

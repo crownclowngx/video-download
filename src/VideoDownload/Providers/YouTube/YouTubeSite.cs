@@ -12,6 +12,9 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
     public const string SiteId = "youtube";
     public string Id => SiteId;
     public string Name => "YouTube";
+    public bool SupportsParallelInspection => true;
+    public bool SupportsParallelDownloads => true;
+    public bool StableOutputs => true;
     internal static readonly ExtractionScope ItemScope = new("Youtube", [
         "https://www.youtube.com/watch", "https://www.youtube.com/youtubei/",
         "https://www.youtube.com/s/player/", "https://www.youtube.com/iframe_api",

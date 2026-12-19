@@ -10,8 +10,8 @@ public sealed record ExtractionScope(string Extractor, string[] MetadataPrefixes
 }
 
 public sealed record ToolVersions(string Resolver, string Scripts, string Python, string Node);
-public sealed record MediaSummary(string Id, string Title);
-public sealed record MediaPage(MediaSummary[] Items, int? Next);
+public sealed record MediaSummary(string Id, string? Title);
+public sealed record MediaPage(MediaSummary[] Items, int? Next, string? Title = null);
 public sealed record PlaybackItem(string Id, string Title, double? Duration, string State, PlaybackTrack[] Tracks);
 
 // 临时地址不得进入工作区、异常和诊断记录。只传送适配器可能需要的字段。
@@ -111,8 +111,8 @@ public sealed class MediaExtractor(IExtractionChannel channel) : IMediaExtractor
         if (offset is < 0 or > 10000 || count is < 1 or > 100)
             throw new ExtractionException(ExtractionError.Limit);
         var result = await Read<MediaPage>("page", scope, page, offset, count, ct);
-        if (result.Items == null || result.Items.Length > count
-            || result.Items.Any(i => i == null || !Valid(i.Id) || !Valid(i.Title))
+        if (result.Title is { Length: > 4096 } || result.Items == null || result.Items.Length > count
+            || result.Items.Any(i => i == null || !Valid(i.Id) || i.Title is { Length: > 4096 })
             || result.Next is { } next && (next != offset + result.Items.Length || next <= offset))
             throw new ExtractionException(ExtractionError.InvalidData);
         return result;

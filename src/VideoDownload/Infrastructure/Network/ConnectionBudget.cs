@@ -8,6 +8,7 @@ internal sealed class ConnectionBudget
     private readonly List<Waiter> waiting = [];
     private int active;
     private int capacity = 4;
+    private int perHost = 2;
 
     private sealed record Waiter(string Host, TaskCompletionSource<IDisposable> Ready);
     private sealed class Lease(ConnectionBudget owner, string host) : IDisposable
@@ -20,11 +21,12 @@ internal sealed class ConnectionBudget
         }
     }
 
-    public void Configure(int parallel)
+    public void Configure(int parallel, int hostLimit = 2)
     {
         lock (sync)
         {
             capacity = Math.Max(4, parallel);
+            perHost = Math.Clamp(hostLimit, 2, 4);
             Dispatch();
         }
     }
@@ -62,7 +64,7 @@ internal sealed class ConnectionBudget
     {
         while (active < capacity)
         {
-            var index = waiting.FindIndex(item => hosts.GetValueOrDefault(item.Host) < 2);
+            var index = waiting.FindIndex(item => hosts.GetValueOrDefault(item.Host) < perHost);
             if (index < 0)
                 return;
             var next = waiting[index];

@@ -1,6 +1,7 @@
 #:project ../src/VideoDownload/VideoDownload.csproj
 #:property PublishAot=false
 using Microsoft.Playwright;
+using System.Net;
 using System.Diagnostics;
 using System.Text;
 using System.Security.Cryptography;
@@ -37,6 +38,7 @@ if (args is ["--offline"])
             if (File.Exists(path) || second.Account != null) throw new Exception("退出清理失败");
         }
         Console.WriteLine("PASS 临时密文存储、白名单、过期、重开待验与退出清理");
+        await RotationChecks.Run(local);
     }
     finally { temp.Delete(true); }
     return;
@@ -160,4 +162,135 @@ sealed class Steps : IProgress<Transfer>, IProgress<LoginStep>
 {
     public void Report(Transfer p) { }
     public void Report(LoginStep p) => Console.WriteLine(p.Message);
+}
+
+// 只使用临时目录、合成密文与固定响应。任何意外请求均失败。
+sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
+{
+    private const string Yes = "{\"LOGGED_IN\":true}";
+    private const string No = "{\"LOGGED_IN\":false}";
+    private readonly Queue<Func<Task<HttpResponseMessage>>> replies = new();
+    private readonly List<string> sent = [];
+    private int grants;
+
+    private static HttpResponseMessage Reply(string html, params string[] cookies)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(html) };
+        foreach (var header in cookies) response.Headers.TryAddWithoutValidation("Set-Cookie", header);
+        return response;
+    }
+
+    private void Add(string html, params string[] cookies) => replies.Enqueue(() => Task.FromResult(Reply(html, cookies)));
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        if (request.RequestUri?.AbsoluteUri != "https://www.youtube.com/") throw new Exception("复验越界");
+        sent.Add(request.Headers.GetValues("Cookie").Single());
+        return replies.Dequeue()();
+    }
+
+    public Task<byte[]> Exchange(byte[] request, CancellationToken ct)
+    {
+        using var doc = JsonDocument.Parse(request);
+        var items = doc.RootElement.GetProperty("session").EnumerateArray()
+            .ToDictionary(x => x.GetProperty("name").GetString()!, x => x.GetProperty("value").GetString());
+        if (items.Count != 2 || items["SID"] != "fixture-new" || items["HSID"] != "fixture-memory")
+            throw new Exception("解析未使用新会话");
+        grants++;
+        return Task.FromResult("""{"version":1,"op":"item","error":"challenge"}"""u8.ToArray());
+    }
+
+    private static void Check(bool ok, string description)
+    {
+        if (!ok) throw new Exception(description);
+        Console.WriteLine("PASS " + description);
+    }
+
+    private static async Task Reject<T>(Func<Task> run) where T : Exception
+    {
+        try { await run(); }
+        catch (T) { return; }
+        throw new Exception("未拒绝异常响应");
+    }
+
+    public static async Task Run(LocalData data)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var path = data.Location("youtube.session");
+        var raw = JsonSerializer.SerializeToUtf8Bytes(new[] {
+            new { Name = "SID", Value = "fixture-old", Until = DateTime.UtcNow.AddDays(1) },
+            new { Name = "SSID", Value = "fixture-delete", Until = DateTime.UtcNow.AddDays(1) }
+        });
+        var seed = ProtectedData.Protect(raw, "Shiliu/YouTube/v1"u8.ToArray(), DataProtectionScope.CurrentUser);
+        File.WriteAllBytes(path, seed);
+        var server = new RotationChecks();
+        using var store = new YouTubeLogin(data, server, server);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = stop.Token;
+        using (var first = new YouTubeAccount(store))
+        {
+            server.Add(Yes, "SID=fixture-new; Path=/; Domain=.youtube.com; Secure; HttpOnly; Max-Age=7200; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+                "SSID=gone; Max-Age=0; Path=/", "HSID=fixture-memory; Secure",
+                "OTHER=fixture-denied; Max-Age=7200", "SID=fixture-denied; Domain=google.com",
+                "SID=fixture-denied; Path=/watch", "__Secure-1PSID=fixture-denied; Path=/",
+                "SID=fixture-denied; Max-Age=bad", "SID=fixture-denied; Partitioned; Secure");
+            Check(await first.Validate(ct) && !File.ReadAllBytes(path).SequenceEqual(seed)
+                && !Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("fixture"), "仅持久化合规轮换项并保留加密");
+            using var transfer = YouTubeTransfer.Create(new Bandwidth());
+            var site = new YouTubeSite(new MediaExtractor(server), transfer, new MediaTools(data, new Workspace(data)), first);
+            for (var i = 0; i < 2; i++)
+                await Reject<ExtractionException>(() => site.Resolve("https://www.youtube.com/watch?v=A_1-3456789", ct));
+            Check(server.grants == 2 && server.sent.Count == 1 && first.Account != null, "解析使用轮换结果，短时复用且人机验证不注销");
+        }
+        using var restored = new YouTubeAccount(store);
+        var rotated = File.ReadAllBytes(path);
+        server.Add(No, "SID=; Max-Age=0");
+        server.Add(Yes);
+        var concurrent = await Task.WhenAll(restored.Validate(ct), restored.Validate(ct));
+        Check(concurrent.All(x => x) && server.sent.Count == 3 && server.sent.Skip(1).All(x => x == "SID=fixture-new")
+            && File.ReadAllBytes(path).SequenceEqual(rotated), "重开不带会话项或已删除项，单次否定后恢复，并发复验合并且不重复写盘");
+        using (var cancel = new CancellationTokenSource())
+        {
+            server.Add(No, "SID=; Max-Age=0");
+            var validating = restored.Validate(cancel.Token);
+            cancel.Cancel();
+            await Reject<OperationCanceledException>(() => validating);
+            Check(restored.Account != null && File.ReadAllBytes(path).SequenceEqual(rotated),
+                "两次确认之间取消，保留原账号和持久会话");
+        }
+        server.Add(No);
+        server.replies.Enqueue(() => throw new HttpRequestException("fixture-private"));
+        await Reject<HttpRequestException>(() => restored.Validate(ct));
+        server.Add(Yes + No, "SID=fixture-denied");
+        await Reject<InvalidDataException>(() => restored.Validate(ct));
+        server.Add(No + "g-recaptcha");
+        await Reject<ExtractionException>(() => restored.Validate(ct));
+        Check(restored.Account == "等待官网复验" && File.ReadAllBytes(path).SequenceEqual(rotated),
+            "二次复验断网、状态矛盾和人机验证都不改写或删除身份");
+        server.Add(Yes, $"SID=fixture-again; Domain=youtube.com; Path=/; Expires={DateTimeOffset.UtcNow.AddDays(1):R}; Secure");
+        Check(await restored.Validate(ct) && !File.ReadAllBytes(path).SequenceEqual(rotated),
+            "运行中恢复网络后按官网 Expires 再次轮换");
+        server.Add(No);
+        server.Add(No);
+        Check(!await restored.Validate(ct) && restored.Account == null && !File.Exists(path)
+            && server.sent.TakeLast(2).All(x => x == "SID=fixture-again"),
+            "官网连续两次明确否定才注销");
+        File.WriteAllBytes(path, seed);
+        using var last = new YouTubeAccount(store);
+        var late = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.replies.Enqueue(() => late.Task);
+        var pending = last.Validate(ct);
+        last.Logout();
+        late.SetResult(Reply(Yes, "SID=fixture-late; Max-Age=7200"));
+        await Reject<OperationCanceledException>(() => pending);
+        Check(!File.Exists(path) && last.Account == null, "退出后迟到的轮换不能恢复账号");
+        File.WriteAllBytes(path, [1, 2, 3]);
+        using var damaged = new YouTubeAccount(store);
+        var log = File.ReadAllText(data.Location("youtube-login.jsonl"));
+        Check(damaged.Account == null && File.Exists(path) && !log.Contains("fixture") && !log.Contains("SID")
+            && !log.Contains("LOGGED_IN") && !log.Contains("youtube.com")
+            && new[] { "RestoreFailed", "LocalExpired", "Rotated", "Negative", "Verified", "SignedOut",
+                "NetworkError", "Challenge", "Uncertain", "Logout" }.All(x => log.Contains(x)),
+            "诊断区分读取失败、过期和复验结果，不含凭据、地址、页面或异常原文");
+    }
 }

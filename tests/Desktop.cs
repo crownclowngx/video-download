@@ -73,6 +73,18 @@ void Expect(string text)
 Expect("粘贴链接开始下载");
 var cleanupScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
 Click("设置");
+Expect("每个任务同时下载");
+Expect("每个文件并发分块");
+Expect("列表同时核对");
+if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-dark");
+SelectValue("3 个文件");
+SelectValue("4 块");
+SelectValue("6 项");
+if (workspace.Data.FilesPerJob != 3 || workspace.Data.RangesPerFile != 4 || workspace.Data.InspectionParallel != 6)
+    throw new Exception("并发选项未保存");
+SelectValue("2 个文件");
+SelectValue("2 块");
+SelectValue("4 项");
 SelectValue("3");
 SelectValue("2 MB/s");
 if (workspace.Data.Parallel != 3 || workspace.Data.Limit != 2 || bandwidth.MiB != 2)
@@ -118,6 +130,7 @@ workspace.Data.Directory = samplePath;
 Click("选择下载内容");
 Expect("1 节  ·  3 个文件");
 Click("设置");
+if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-compact");
 Expect("全部站点与账号");
 Expect("合作站点");
 var retired = new TemporaryOutput(Guid.NewGuid(), Path.Combine(dir, "completed.mp4"));
@@ -186,9 +199,28 @@ void ConfigureMixed(string? captureBatch = null)
 }
 void Capture(string folder, string name)
 {
+    if (name.StartsWith("parallel-"))
+        foreach (var label in Controls<TextBlock>().Where(b => b.Text?.Contains(dir) == true))
+            label.Text = label.Text!.Replace(dir, @"C:\示例");
     Spin(300);
     using var frame = window.CaptureRenderedFrame() ?? throw new Exception("未渲染");
     frame.Save(Path.Combine(folder, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+}
+void CheckPreflight(string? screenshot = null)
+{
+    var before = queue.Jobs.Count;
+    sampleSite.PauseAfter = 2;
+    Click("加入队列");
+    Expect("已核对 2 / 4 个文件");
+    if (screenshot != null)
+    {
+        Expect("已用时");
+        Capture(cleanupScreens!, screenshot);
+    }
+    Click("取消");
+    sampleSite.PauseAfter = null;
+    Expect("2 场  ·  4 个文件");
+    if (queue.Jobs.Count != before) throw new Exception("取消核对不应加入队列");
 }
 if (Environment.GetEnvironmentVariable("SHILIU_SCREENS") is { Length: > 0 } screens)
 {
@@ -196,14 +228,17 @@ if (Environment.GetEnvironmentVariable("SHILIU_SCREENS") is { Length: > 0 } scre
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "课程资料");
     ConfigureMixed(screens);
     Capture(screens, "outputs-compact");
+    CheckPreflight("preflight-compact");
     Click("切换主题");
     window.Width = 1280;
     window.Height = 850;
     Capture(screens, "outputs-dark");
+    CheckPreflight("preflight-dark");
     workspace.Data.Directory = dir;
     Click("取消");
 }
 ConfigureMixed();
+CheckPreflight();
 Click("恢复统一设置");
 Click("全部文件");
 Expect("第二场数据.json");
@@ -539,7 +574,37 @@ Expect("1 个目标尚未定位");
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     Capture(phaseScreens, "missing-scope");
 Click("返回修改");
+double TreeX(string name) => Controls<CheckBox>().Single(c => AutomationProperties.GetName(c) == name)
+    .TranslatePoint(default, window)!.Value.X;
+var firstX = TreeX("首份讲义");
 Click("加载更多");
+void CheckLoadedTree()
+{
+    Spin();
+    if (TreeX("课程") >= TreeX("首份讲义") || TreeX("首份讲义") != TreeX("后续讲义")
+        || Controls<Button>().Any(b => AutomationProperties.GetName(b) == "加载更多"))
+        throw new Exception("末页应保留父行和两页子项的同级缩进，只移除加载更多");
+}
+CheckLoadedTree();
+if (TreeX("首份讲义") != firstX) throw new Exception("翻页改变了原有子行缩进");
+Click("折叠");
+if (Controls<CheckBox>().Any(c => AutomationProperties.GetName(c) is "首份讲义" or "后续讲义"))
+    throw new Exception("末页加载后父行无法折叠");
+Click("展开");
+CheckLoadedTree();
+var originalSize = (window.Width, window.Height);
+var originalTheme = window.ActualThemeVariant;
+foreach (var (theme, width, height) in new[] {
+    (Avalonia.Styling.ThemeVariant.Dark, 1280, 850),
+    (Avalonia.Styling.ThemeVariant.Light, 900, 640) })
+{
+    if (window.ActualThemeVariant != theme) Click("切换主题");
+    (window.Width, window.Height) = (width, height);
+    CheckLoadedTree();
+}
+if (window.ActualThemeVariant != originalTheme) Click("切换主题");
+(window.Width, window.Height) = originalSize;
+Console.WriteLine("PASS 加载末页后保留父行、子项缩进及折叠展开操作");
 Click("全部文件");
 Expect("后续讲义.pdf");
 if (Controls<TextBlock>().Any(t => t.Text?.Contains("目标尚未定位") == true))
@@ -639,6 +704,23 @@ if (playback.EdgeLoads != 1)
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     Capture(phaseScreens, "phase-b-compact");
 Console.WriteLine("PASS 新入口使用同一选择器，互动分支按需显示");
+Click("返回");
+workspace.Data.Directory = dir;
+Click("下载队列");
+Controls<TextBox>().First().Text = "manuals";
+Click("解析链接");
+Expect("核对可用选项");
+if (sampleSite.ManualChecks != 0) throw new Exception("打开说明书目录不应等待样本解析");
+Click("加入队列");
+Spin(400);
+var manuals = queue.Jobs.Last();
+if (manuals.Files.Count(f => f.State == Status.Running) != 2 || sampleSite.ManualChecks != 3)
+    throw new Exception("三份说明书必须分别预检，两份同时启动");
+Expect("同时下载 2 个文件");
+queue.Pause(manuals);
+Spin(300);
+if (manuals.Files.Any(f => f.State != Status.Paused)) throw new Exception("未暂停全部说明书");
+Console.WriteLine("PASS 说明书延后样本，提交逐项核对，双文件同时传输并整组暂停");
 window.Close();
 Directory.Delete(dir, true);
 
@@ -673,6 +755,9 @@ sealed class FixtureAuth(string site = "test") : IAuthProvider
 
 sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : ISite
 {
+    public bool SupportsParallelDownloads => Id == "test";
+    public int ManualChecks { get; private set; }
+    public int? PauseAfter { get; set; }
     public string Id => site;
     public string Name => Id == "second" ? "第二站点" : "测试站点";
 
@@ -681,7 +766,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
     public MediaOptions? LastBook { get; private set; }
     public int AppendixLoads { get; private set; }
     public bool BookChapters { get; set; } = true;
-    public bool Matches(string input) => Id == "test" ? input is "range" or "export" or "self" or "child" or "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book" or "radio"
+    public bool Matches(string input) => Id == "test" ? input is "manuals" or "range" or "export" or "self" or "child" or "sample" or "mixed" or "cross" or "local-A" or "private" or "recordings" or "book" or "radio"
         : Id == "second" && input == "local-B";
 
     public IEnumerable<string> ExtractInputs(string text) =>
@@ -689,6 +774,19 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
 
     public Task<Catalog> Resolve(string input, CancellationToken ct)
     {
+        if (input == "manuals")
+        {
+            var guides = new Node("guides", "说明书");
+            for (int i = 0; i < 3; i++)
+                guides.Children.Add(new Node($"doc-{i}", $"文档 {i}")
+                {
+                    File = new(Id, $"manual-{i}", "说明书", "pdf", $"m{i}", "份", "manual")
+                    {
+                        DeferSample = true, Profile = new("manual", Formats: [new("pdf", "文档", "pdf")])
+                    }
+                });
+            return Task.FromResult(new Catalog(Id, "说明书", input, null, guides, null, [guides.Id], [], []));
+        }
         if (input is "self" or "child")
         {
             Resource main = new(Id, "main", "讲义", "pdf", "", "", "main");
@@ -875,6 +973,9 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
 
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken ct)
     {
+        if (file.TypeId == "manual") ManualChecks++;
+        if (PauseAfter == 0) return new TaskCompletionSource<Availability>().Task.WaitAsync(ct);
+        if (PauseAfter != null) PauseAfter--;
         if (file.Key == "radio")
             return Task.FromResult(new Availability(Media: new(Audio: ["AAC"])));
         if (file.Key == "book")
@@ -894,7 +995,12 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
         bool restart,
         IProgress<Transfer> progress,
         CancellationToken ct
-    ) => File.WriteAllTextAsync(output.Path, "test", ct);
+    )
+    {
+        if (!output.File.Key.StartsWith("manual-")) return File.WriteAllTextAsync(output.Path, "test", ct);
+        progress.Report(new("传输中", 10, 100, Recovery.Bytes, 10));
+        return Task.Delay(Timeout.Infinite, ct);
+    }
 }
 
 

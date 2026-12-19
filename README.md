@@ -1,6 +1,6 @@
 # 拾流 · 通用课程下载器
 
-「拾流」是暂用名。桌面应用使用 C#、.NET 10 和 Avalonia。支持哔哩哔哩、网易云课堂普通课程、网易公开课分集和 YouTube 公开单条点播，提供下载队列、历史记录和本地资源库。
+「拾流」是暂用名。桌面应用使用 C#、.NET 10 和 Avalonia。支持哔哩哔哩、网易云课堂普通课程、网易公开课分集和 YouTube 单条点播与播放列表，提供下载队列、历史记录和本地资源库。
 
 ## 运行桌面应用
 
@@ -42,7 +42,11 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 YouTube 单条支持观看页、短链和 Shorts。请仅保存有权下载的内容。在 Windows x64 安装 Python 3.13 和 Node 24 后，用 PowerShell 7 执行 `./tools/Extraction.ps1 Install` 和 `./tools/Extraction.ps1 Verify`。解析工具使用项目锁定的版本。粘贴链接后可选择实际可用的画质上限和 MP4，拾流下载独立 H.264 与 AAC 轨道并封装。缺少可验证的播放轨时停止。其他站点不需要这套解析工具。
 
-YouTube 和 Vimeo 的网页登录从设置打开各自独立的 Edge 窗口。使用 Google 授权时，请等浏览器返回目标网站后再关闭本次专用窗口，拾流随即复验身份。会话经 Windows 当前用户加密保存，退出会清除本机授权。见[登录与验证范围](docs/youtube/login.md)。可识别 PL、UU 播放列表。纯列表默认整表，观看页附带此类列表时默认只选当前项。按需展开，每页 50 条，最多 10000 条。Vimeo 媒体下载与通用访客兜底尚未开放。详见[站点与证据](docs/media-extraction/site-matrix.md)、[实施进度](docs/media-extraction/progress.md)和[详细设计](docs/media-extraction/design.md)。
+YouTube 和 Vimeo 的网页登录从设置打开各自独立的 Edge 窗口。使用 Google 授权时，请等浏览器返回目标网站后再关闭本次专用窗口，拾流随即复验身份。会话经 Windows 当前用户加密保存，退出会清除本机授权。见[登录与验证范围](docs/youtube/login.md)。可识别 PL、UU 播放列表。纯列表默认整表，观看页附带此类列表时默认只选当前项。按需展开，每页最多 99 条，最多 10000 条。Vimeo 媒体下载与通用访客兜底尚未开放。详见[站点与证据](docs/media-extraction/site-matrix.md)、[实施进度](docs/media-extraction/progress.md)和[详细设计](docs/media-extraction/design.md)。
+
+打开 YouTube 列表先显示标题和选项。默认采用最佳可用画质，点「核对可用选项」可以查看样本的画质上限。提交时仅核对需要新增的文件。同一任务默认并发下载 2 个视频，每个视频最多同时请求 2 块，列表预检同时核对 4 项。可在[设置](design/gallery.html#parallel)分别调整，仍受共享连接和网速限制。
+
+如果已有相同规格的任务，直接在队列点「继续」。默认跳过历史中仍能找到的同规格视频，即使保存目录或列表位置不同。需要再存一份时，在设置中取消「跳过已下载的同规格视频」。删除任务或历史记录后不再据此判重。
 
 以下 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 

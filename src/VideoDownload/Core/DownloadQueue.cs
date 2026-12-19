@@ -4,7 +4,7 @@ namespace VideoDownload.Core;
 
 /// <summary>
 /// 队列拥有调度与文件状态，站点拥有实际下载步骤。所有状态迁移在调用方的 UI 上下文串行完成。
-/// 不同任务可并发，同一任务每次只执行一个文件，避免同一断点被多个执行实例同时写入。
+/// 按文件登记运行实例。仅在处理方允许时并发执行同一任务的多个文件。
 /// </summary>
 public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporaryStorage temporary)
 {
@@ -39,14 +39,29 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
     /// </summary>
     public void Pump()
     {
-        var candidates = Jobs.Where(j => j.Finished == null && !running.ContainsKey(j.Id));
-        foreach (var job in rotation.Order(candidates).ToList())
+        var jobs = Jobs.Where(j => j.Finished == null).ToList();
+        var occupied = jobs.Count(j => j.Active != null);
+        var maxJobs = Math.Clamp(workspace.Data.Parallel, 1, 5);
+        var maxFiles = Math.Clamp(workspace.Data.FilesPerJob, 1, 4);
+        // 先给每个任务一次机会，再给已有任务补位。调低上限不会中断在途文件。
+        for (int round = 0; round < maxFiles; round++)
         {
-            if (closing || StorageError != null || running.Count >= workspace.Data.Parallel)
-                break;
-            var file = job.Files.FirstOrDefault(f => f.State == Status.Waiting);
-            if (file != null)
+            foreach (var job in rotation.Order(jobs).ToArray())
+            {
+                if (closing || StorageError != null)
+                    return;
+                var active = job.Files.Where(e => e.State == Status.Running).ToArray();
+                if (active.Length != round || round == 0 && occupied >= maxJobs)
+                    continue;
+                var file = job.Files.FirstOrDefault(e => e.State == Status.Waiting);
+                if (file == null || running.ContainsKey(file.Id))
+                    continue;
+                if (round > 0 && (active.Any(e => e.Output.File.Site != file.Output.File.Site)
+                    || sites.All.GetValueOrDefault(file.Output.File.Site)?.SupportsParallelDownloads != true))
+                    continue;
+                if (round == 0) occupied++;
                 _ = Run(job, file);
+            }
         }
     }
 
@@ -55,15 +70,14 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
     /// </summary>
     public void Pause(Job job, bool batch = false)
     {
-        if (job.Active?.Progress?.Recovery is Recovery.Restart or Recovery.Step && batch)
+        if (batch && job.Files.Any(e => e.State == Status.Running
+            && e.Progress?.Recovery is Recovery.Restart or Recovery.Step))
             return;
         job.BatchPaused = batch;
         foreach (var entry in job.Files.Where(t => t.State == Status.Waiting))
             entry.State = Status.Paused;
-        if (running.TryGetValue(job.Id, out var cts))
-        {
-            cts.Cancel();
-        }
+        foreach (var entry in job.Files)
+            running.GetValueOrDefault(entry.Id)?.Cancel();
         Save();
     }
 
@@ -100,7 +114,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
     public void Shutdown()
     {
         closing = true;
-        foreach (var pair in running)
+        foreach (var pair in running.ToArray())
             pair.Value.Cancel();
         Save();
     }
@@ -116,7 +130,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
 
     public async Task Remove(Job job)
     {
-        if (running.ContainsKey(job.Id))
+        if (job.Files.Any(e => running.ContainsKey(e.Id)))
             return;
         Jobs.Remove(job);
         rotation.Forget(job);
@@ -188,7 +202,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
     {
         using var cancel = new CancellationTokenSource();
         rotation.Started(job);
-        running.Add(job.Id, cancel);
+        running.Add(entry.Id, cancel);
         var ct = cancel.Token;
         entry.State = Status.Running;
         entry.LoginSite = null;
@@ -197,7 +211,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
         var progress = new Progress<Transfer>(p =>
         {
             // 进度消息异步投递。旧执行轮次结束后，其迟到的进度不能覆盖重试任务。
-            if (running.GetValueOrDefault(job.Id) == cancel && !cancel.IsCancellationRequested)
+            if (running.GetValueOrDefault(entry.Id) == cancel && !cancel.IsCancellationRequested)
                 entry.Progress = p;
         });
         Save();
@@ -243,7 +257,9 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
                 },
                 ct
             );
-            entry.Length = new FileInfo(output.Path).Length;
+            var published = new FileInfo(output.Path);
+            entry.Length = published.Length;
+            entry.PublishedWriteUtc = published.LastWriteTimeUtc;
             entry.State = Status.Completed;
         }
         // 只将本次取消令牌引发的取消视为暂停。网络超时仍按失败处理，避免误报为用户暂停。
@@ -272,7 +288,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
         }
         finally
         {
-            running.Remove(job.Id);
+            running.Remove(entry.Id);
             Finish(job);
             if (entry.State == Status.Completed)
                 await Retire([entry]);

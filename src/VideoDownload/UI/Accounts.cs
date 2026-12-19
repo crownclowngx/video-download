@@ -27,26 +27,34 @@ public partial class MainWindow
         }
     }
 
+    private void ApplyBudget() => bandwidth.Configure(settings.Parallel, settings.Limit, settings.RangesPerFile);
+
     /// <summary>按已注册的站点能力显示账号与登录操作。</summary>
     private void Preferences()
     {
+        Control Limit(string label, int current, int max, Action<int> set, string unit = "")
+        {
+            var values = Enumerable.Range(1, max).Select(v => v + unit).ToArray();
+            return Col("*,Auto", T(label), ChooseIndex(values, Math.Clamp(current, 1, max) - 1, i =>
+            {
+                set(i + 1);
+                ApplyBudget();
+                queue.Save();
+            }));
+        }
         var data = V(
-            14,
+            12,
             T("下载", 16, "Text", true),
-            Col(
-                "*,Auto",
-                T("同时下载的任务数"),
-                Choose(
-                    ["1", "2", "3", "4", "5"],
-                    settings.Parallel.ToString(),
-                    v =>
-                    {
-                        settings.Parallel = int.Parse(v);
-                        bandwidth.Configure(settings.Parallel, settings.Limit);
-                        queue.Save();
-                    }
-                )
-            ),
+            Limit("同时下载的任务数", settings.Parallel, 5, n => settings.Parallel = n),
+            Limit("每个任务同时下载", settings.FilesPerJob, 4, n => settings.FilesPerJob = n, " 个文件"),
+            Limit("每个文件并发分块", settings.RangesPerFile, 4, n => settings.RangesPerFile = n, " 块"),
+            Limit("列表同时核对", settings.InspectionParallel, 6, n => settings.InspectionParallel = n, " 项"),
+            Wrap("并发仅对支持的来源生效。遇到站点限流时，可调低分块数和核对数。", "SecondaryText", 12),
+            Check("跳过已下载的同规格视频（含其他目录）", settings.SkipDownloaded, value =>
+            {
+                settings.SkipDownloaded = value;
+                queue.Save();
+            }),
             Col(
                 "*,Auto",
                 T("下载限速"),
@@ -56,7 +64,7 @@ public partial class MainWindow
                     v =>
                     {
                         settings.Limit = v == "不限速" ? 0 : int.Parse(v.Split(' ')[0]);
-                        bandwidth.Configure(settings.Parallel, settings.Limit);
+                        ApplyBudget();
                         queue.Save();
                         Footer.Content = Bottom();
                     }
@@ -76,6 +84,7 @@ public partial class MainWindow
             B("管理暂存文件", () => _ = ManageTemporary(), "folder", "outline"),
             Line(Pad(T("全部站点与账号", 16, "Text", true), 0, 12), true)
         );
+        data.Margin = new Thickness(0, 0, 12, 0);
         foreach (var site in sites.All.Keys.Union(sites.Accounts.Keys))
         {
             var auth = sites.Accounts.GetValueOrDefault(site);
