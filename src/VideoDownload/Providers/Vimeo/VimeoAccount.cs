@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 
 namespace VideoDownload.Providers.Vimeo;
 
-// 登录独立于媒体能力。只在拾流的临时网页完成官网交互，复验不跟随重定向。
+// 登录独立于媒体能力。官网及第三方登录交给独立 Edge 窗口，复验不跟随重定向。
 public sealed class VimeoAccount : IAuthProvider, IDisposable
 {
     private static readonly Uri Home = new("https://vimeo.com/");
@@ -22,11 +22,21 @@ public sealed class VimeoAccount : IAuthProvider, IDisposable
     private Session? current;
     public string Name => "Vimeo";
     public string Site => VimeoSite.SiteId;
-    public string Method => "网页登录";
+    public string Method => "专用浏览器登录";
     public string? Account { get; private set; }
 
-    public VimeoAccount(LocalData data)
+    private readonly Func<CancellationToken, Task<CookieContainer>> open;
+
+    public VimeoAccount(LocalData data, Func<CancellationToken, Task<CookieContainer>>? authorize = null)
     {
+        var browser = new IsolatedEdge(data, "vimeo-login", new(Home,"log_in"), Home,
+            (domain, name) => (domain is ".vimeo.com" or "vimeo.com") && name == "vimeo");
+        open = authorize ?? browser.Open;
+        if (OperatingSystem.IsWindows())
+        {
+            try { browser.Recover(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
         file = data.Location("vimeo.session");
         if (!OperatingSystem.IsWindows() || !File.Exists(file)) return;
         try
@@ -74,53 +84,36 @@ public sealed class VimeoAccount : IAuthProvider, IDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
         var ct = timeout.Token;
-        var page = new WebLoginPage(new(Home,"log_in"), ["vimeo.com","www.vimeo.com"], Home);
-        const string waiting = "请在 Vimeo 官网登录。验证后仅在本机加密保存本站持久会话。";
-        steps.Report(new(waiting, Web: page));
+        steps.Report(new("请在专用 Edge 窗口登录 Vimeo，可选择 Google。返回 Vimeo 后关闭本次专用窗口，拾流将复验并在本机加密保存 Vimeo 持久会话。请勿开启同步或保存密码。"));
         try
         {
-            var browser = await page.Opened(ct);
-            while (true)
+            var jar = await open(ct);
+            ct.ThrowIfCancellationRequested();
+            if (jar.GetCookies(Home)["vimeo"] is not { Expired: false, Value.Length: > 0 } cookie)
+                throw new InvalidOperationException("未确认 Vimeo 登录。请完成授权并返回 Vimeo 官网后再关闭专用窗口。");
+            var next = new Session(cookie.Value, cookie.Expires == DateTime.MinValue
+                ? DateTime.MinValue : cookie.Expires.ToUniversalTime());
+            steps.Report(new("正在复验 Vimeo 身份…"));
+            if (!await Verify(next,ct))
+                throw new InvalidOperationException("官网未确认当前 Vimeo 身份，请重新登录。");
+            lock (gate)
             {
-                var message = waiting;
-                var jar = await browser.Session([Home],ct);
-                if (jar.GetCookies(Home)["vimeo"] is { Expired: false, Value.Length: > 0 } cookie)
+                ct.ThrowIfCancellationRequested();
+                if (generation != attempt) throw new InvalidOperationException("登录请求已失效。");
+                if (next.Until == DateTime.MinValue) Clear();
+                else
                 {
-                    var next = new Session(cookie.Value, cookie.Expires == DateTime.MinValue
-                        ? DateTime.MinValue : cookie.Expires.ToUniversalTime());
-                    bool valid = false;
-                    try { valid = await Verify(next,ct); }
-                    catch (Exception e) when (!ct.IsCancellationRequested && e is HttpRequestException
-                        or JsonException or InvalidDataException or OperationCanceledException)
+                    var raw = JsonSerializer.SerializeToUtf8Bytes(next);
+                    try
                     {
-                        message = "尚未获得官网确认，将自动复验。请勿重复提交登录信息。";
+                        LocalData.Atomic(file, ProtectedData.Protect(raw, "Shiliu/Vimeo/v1"u8.ToArray(),
+                            DataProtectionScope.CurrentUser));
                     }
-                    if (valid)
-                    {
-                        lock (gate)
-                        {
-                            ct.ThrowIfCancellationRequested();
-                            if (generation != attempt) throw new InvalidOperationException("登录请求已失效。");
-                            if (next.Until == DateTime.MinValue) Clear();
-                            else
-                            {
-                                var raw = JsonSerializer.SerializeToUtf8Bytes(next);
-                                try
-                                {
-                                    LocalData.Atomic(file, ProtectedData.Protect(raw, "Shiliu/Vimeo/v1"u8.ToArray(),
-                                        DataProtectionScope.CurrentUser));
-                                }
-                                finally { CryptographicOperations.ZeroMemory(raw); }
-                            }
-                            current = next;
-                            Account = "已验证账号";
-                            generation++;
-                        }
-                        return;
-                    }
+                    finally { CryptographicOperations.ZeroMemory(raw); }
                 }
-                steps.Report(new(message, Web: page));
-                await browser.WaitForCheck(ct);
+                current = next;
+                Account = "已验证账号";
+                generation++;
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)

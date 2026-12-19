@@ -18,18 +18,25 @@ try
     var data = new LocalData(dir.FullName);
     if (OperatingSystem.IsWindows())
     {
-        using var account = new VimeoAccount(data);
+        var delayed = new TaskCompletionSource<CookieContainer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var account = new VimeoAccount(data, _ => delayed.Task);
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var started = new TaskCompletionSource<LoginStep>(TaskCreationOptions.RunContinuationsAsynchronously);
         var login = account.Login(new Progress<LoginStep>(step => started.TrySetResult(step)),cancel.Token);
-        var page = (await started.Task.WaitAsync(ct)).Web!;
-        Check(page.Start.AbsoluteUri == "https://vimeo.com/log_in" && page.Allows(page.Start)
-            && !page.Allows(new("https://vimeo.com.example/")) && !page.Allows(new("http://vimeo.com/"))
-            && !page.Allows(new("https://www.youtube.com/")), "Vimeo 登录仅允许本站 HTTPS 导航");
+        var step = await started.Task.WaitAsync(ct);
+        Check(step.Web == null && step.Message.Contains("Edge") && step.Message.Contains("Google"),
+            "Vimeo 第三方登录交给独立浏览器，避免嵌入页拦截弹窗");
         cancel.Cancel();
+        delayed.SetResult(new CookieContainer());
         await Reject<OperationCanceledException>(() => login);
         Check(account.Account == null && !await account.Validate(ct) && !File.Exists(data.Location("vimeo.session")),
             "取消账号登录不产生已验证状态或会话文件");
+        var foreign = new CookieContainer();
+        foreign.Add(new Cookie("vimeo","fixture","/","accounts.google.com"));
+        using var isolated = new VimeoAccount(data, _ => Task.FromResult(foreign));
+        await Reject<InvalidOperationException>(() => isolated.Login(new Progress<LoginStep>(),ct));
+        Check(isolated.Account == null && !File.Exists(data.Location("vimeo.session")),
+            "第三方页面的同名模拟数据不能代替 Vimeo 身份");
     }
     var workspace = new Workspace(data);
     var tools = workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")

@@ -65,9 +65,9 @@
 
 ## 2026-12-18 Vimeo 官网登录
 
-在 App 仅注册 VimeoAccount 授权方。设置里的 Vimeo 登录复用已有 WebLoginPage 和临时 WebView2 页面，仅允许 Vimeo 本站 HTTPS 顶层导航。使用邮箱在官网完成登录，第三方跳转暂不支持。官网身份复验只向本站 viewer 接口发起请求，不跟随重定向。持久会话以 Windows 当前用户 DPAPI 保护，保存在拾流数据目录的 vimeo.session，非持久状态仅保留在内存。退出时清除本机记录。
+在 App 仅注册 VimeoAccount 授权方。初版内嵌页面拦截了 Google 登录弹窗。已改为与 YouTube 共用独立 Edge 窗口的启动和清理逻辑。Vimeo 登录使用独立临时目录，只交接 Vimeo 域允许的会话。官网身份复验只向本站 viewer 接口发起请求，不跟随重定向。持久会话以 Windows 当前用户 DPAPI 保护，保存在拾流数据目录的 vimeo.session，非持久状态仅保留在内存。退出时清除本机记录。
 
-已在拾流桌面打开登录窗口。Vimeo 33 项和 WebLogin 4 项回归通过，包括导航范围和取消清理。真实身份复验及带身份的媒体访问待确认，VimeoSite 暂未注册。打开登录窗口不能证明有权保存视频。
+已从拾流设置打开 Vimeo 专用 Edge 窗口。回归覆盖外部等待、取消与第三方同名会话隔离。真实身份复验及带身份的媒体访问待确认，VimeoSite 暂未注册。打开登录窗口不能证明有权保存视频。
 
 ## 隔离复核
 
