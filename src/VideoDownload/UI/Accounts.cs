@@ -80,7 +80,8 @@ public partial class MainWindow
                 "folder",
                 "outline"
             ),
-            MediaToolSettings(),
+            extraction == null ? MediaToolSettings() :
+                B(updateAvailable ? "外部工具 · 有可用更新" : "外部工具", () => ShowTools(extraction), "settings", "outline"),
             B("管理暂存文件", () => _ = ManageTemporary(), "folder", "outline"),
             Line(Pad(T("全部站点与账号", 16, "Text", true), 0, 12), true)
         );
@@ -141,6 +142,22 @@ public partial class MainWindow
     private Control MediaToolSettings()
     {
         var path = Wrap("", size: 13);
+        var version = T("", 13, "SecondaryText");
+        async Task ReadVersion(string directory)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                var (ffmpeg, ffprobe) = await mediaTools.Versions(directory, timeout.Token);
+                var text = $"FFmpeg {ffmpeg}     FFprobe {ffprobe}";
+                if (directory == mediaTools.CurrentDirectory) version.Text = text;
+            }
+            catch (Exception)
+            {
+                if (directory == mediaTools.CurrentDirectory) version.Text = "无法读取版本，请检查工具目录。";
+            }
+        }
         var warning = Wrap("", "Error", 13);
         var open = B("打开目录", () => Open(mediaTools.CurrentDirectory), "folder", "muted");
         var reset = B("恢复自动查找", () => Save(null), "", "muted");
@@ -182,6 +199,9 @@ public partial class MainWindow
             warning.IsVisible = directory != "" && !MediaTools.HasPair(directory);
             warning.Text = custom ? "目录中缺少 ffmpeg 或 ffprobe。" : "首次下载音视频时自动安装。";
             warning.Foreground = C(custom ? "Error" : "SecondaryText");
+            version.IsVisible = !warning.IsVisible;
+            version.Text = "正在读取版本…";
+            if (version.IsVisible) _ = ReadVersion(directory);
         }
 
         void Save(string? directory)
@@ -194,7 +214,7 @@ public partial class MainWindow
         }
 
         Refresh();
-        return V(6, T("FFmpeg 工具目录", 14, "Text", true), path, warning, H(6, choose, open, reset));
+        return V(6, T("FFmpeg 工具目录", 14, "Text", true), path, version, warning, H(6, choose, open, reset));
     }
 
     // 首版每站点维护一个活动身份。相同站点并发请求共享本次验证，避免重复发起授权。

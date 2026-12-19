@@ -62,9 +62,17 @@ dotnet run --project src/VideoDownload
 
 也可以用 IDE 打开 [VideoDownload.slnx](VideoDownload.slnx)。
 
-**媒体工具**　拾流优先使用「设置 → FFmpeg 工具目录」指定的目录，其中需同时包含 `ffmpeg.exe` 和 `ffprobe.exe`。自动模式先查找程序旁的 `tool` 目录，再查找 `%LOCALAPPDATA%\Shiliu\tools\8.1.2`。两处都缺失时，首次处理媒体会从 GitHub 下载固定版本并校验压缩包摘要。其他系统可从 PATH 查找工具。
+### Windows 便携版与外部工具
 
-### 使用 YouTube 前安装解析工具
+在仓库根目录运行 `pwsh -NoProfile -File tools/Publish.ps1`，生成 `output/releases/Shiliu-win-x64`。重复发布请用 `-Destination` 指定新目录。将整个目录复制到 Windows x64 电脑，运行 `VideoDownload.exe`。便携版包含 FFmpeg、FFprobe、Python、Node.js、yt-dlp 和 EJS。账号和任务按 Windows 用户独立保存。
+
+打开「设置 → 外部工具」查看版本、目录和上次检查时间。FFmpeg 与解析工具分别选择目录，也可恢复自动查找。启动时和运行期间每天检查一次 PyPI，发现更新会在设置图标上显示圆点。点「安装更新」并确认后，拾流验证新版本，保留上一版供回滚。详见[工具目录、升级和回滚](docs/media-extraction/tools.md)。
+
+**媒体工具**　指定目录需同时包含 `ffmpeg.exe` 和 `ffprobe.exe`。自动模式依次检查程序旁的 `tools/ffmpeg`、旧版 `tool` 和 `%LOCALAPPDATA%\Shiliu\tools\8.1.2`。均缺失时，首次处理媒体会从 GitHub 下载固定版本并校验压缩包摘要。其他系统可从 PATH 查找工具。
+
+### 从源码运行时安装解析工具
+
+可直接选择便携版的 `tools/extraction` 目录。没有便携版时可沿用以下开发环境。
 
 安装 Python 3.13、Node.js 24 和 PowerShell 7。当前实现按默认安装路径查找 `%LOCALAPPDATA%\Programs\Python\Python313\python.exe` 和 `%ProgramFiles%\nodejs\node.exe`。在仓库根目录执行以下命令，安装并验证[项目锁定的 yt-dlp 与 EJS 版本](src/VideoDownload/Infrastructure/Extraction/requirements.txt)。
 

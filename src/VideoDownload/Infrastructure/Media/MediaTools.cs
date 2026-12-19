@@ -69,6 +69,20 @@ public sealed class MediaTools(LocalData data, Workspace workspace, int parallel
 
     public string CurrentDirectory => workspace.Data.MediaToolDirectory ?? AutomaticDirectory();
 
+    // 设置页仅读取本机已有工具，打开页面不会触发下载。
+    public async Task<(string Ffmpeg, string Ffprobe)> Versions(string directory, CancellationToken ct)
+    {
+        var session = new MediaSession(directory, processing);
+        async Task<string> Probe(string name)
+        {
+            var output = await session.Run(name, ["-version"], ct);
+            if (!output.StartsWith(name + " version ", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException();
+            return output.Split(' ')[2].Split('-')[0];
+        }
+        return (await Probe("ffmpeg"), await Probe("ffprobe"));
+    }
+
     /// <summary>
     /// 多个下载任务可能同时首次用到工具。进入互斥区后再检查两个程序是否齐备，避免重复安装。
     /// </summary>

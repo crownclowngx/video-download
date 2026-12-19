@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using static VideoDownload.Ui;
@@ -22,6 +23,7 @@ public partial class MainWindow : Window
     private readonly DownloadQueue queue;
     private readonly Settings settings;
     private readonly MediaTools mediaTools;
+    private readonly IExtractionManagement? extraction;
     private readonly Bandwidth bandwidth;
     private readonly ITemporaryStorage temporary;
     private readonly ShellView view = new();
@@ -50,13 +52,14 @@ public partial class MainWindow : Window
     private readonly string[] icons = ["queue", "history", "lib"];
 
     public MainWindow(Sites sites, DownloadQueue queue, Workspace workspace, MediaTools mediaTools,
-        InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary)
+        InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary, IExtractionManagement? extraction = null)
     {
         this.sites = sites;
         this.inputs = inputs;
         this.queue = queue;
         settings = workspace.Data;
         this.mediaTools = mediaTools;
+        this.extraction = extraction;
         this.bandwidth = bandwidth;
         this.temporary = temporary;
         ApplyBudget();
@@ -76,6 +79,7 @@ public partial class MainWindow : Window
             ready = true;
             Draw();
             timer.Start();
+            if (extraction != null) _ = MonitorUpdates(extraction, lifetime.Token);
             queue.Pump();
             foreach (var auth in sites.Accounts.Values.Where(a => a.Account != null))
                 _ = Validate(auth);
@@ -245,6 +249,12 @@ public partial class MainWindow : Window
         void Maximize() =>
             WindowState =
                 WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        updateIndicator = new Border
+        {
+            Width = 7, Height = 7, CornerRadius = new CornerRadius(4),
+            Background = C("Accent"), IsVisible = updateAvailable, IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top
+        };
         var actions = H(
             5,
             B(
@@ -260,7 +270,14 @@ public partial class MainWindow : Window
                 "muted",
                 "切换主题"
             ),
-            B("", () => Preferences(), "settings", "muted", "设置"),
+            new Grid
+            {
+                Children =
+                {
+                    B("", () => Preferences(), "settings", "muted", "设置"),
+                    updateIndicator
+                }
+            },
             new Border
             {
                 Height = 20,

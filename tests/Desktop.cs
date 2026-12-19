@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using VideoDownload;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Storage;
@@ -36,7 +37,8 @@ var partner = new FixtureAuth("partner");
 var sampleSite = new FixtureSite(partner: partner);
 var sites = new Sites([sampleSite, new FixtureSite("second"), new FixtureSite("storage", partner), bili], [auth, partner]);
 var queue = new DownloadQueue(sites, workspace, temporary);
-var window = new MainWindow(sites, queue, workspace, mediaTools, new InputResolver(sites), bandwidth, temporary);
+var toolFixture = new ToolFixture();
+var window = new MainWindow(sites, queue, workspace, mediaTools, new InputResolver(sites), bandwidth, temporary, toolFixture);
 window.Show();
 void Spin(int ms = 100)
 {
@@ -73,6 +75,18 @@ void Expect(string text)
 Expect("粘贴链接开始下载");
 var cleanupScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
 Click("设置");
+Click("外部工具");
+Expect("Python 3.13.5");
+Click("检查更新");
+Expect("可更新至");
+if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "tools-dark");
+Click("安装更新");
+Click("取消");
+Expect("可更新至");
+Click("安装更新");
+Click("确认安装更新");
+Expect("上一版本");
+Click("返回设置");
 Expect("每个任务同时下载");
 Expect("每个文件并发分块");
 Expect("列表同时核对");
@@ -130,6 +144,16 @@ workspace.Data.Directory = samplePath;
 Click("选择下载内容");
 Expect("1 节  ·  3 个文件");
 Click("设置");
+Click("外部工具");
+Expect("上一版本");
+if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "tools-compact");
+Click("清理旧版");
+Click("确认清理旧版");
+Expect("可清理 0");
+Click("回滚");
+Click("确认回滚");
+Expect("可更新至");
+Click("返回设置");
 if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-compact");
 Expect("全部站点与账号");
 Expect("合作站点");
@@ -199,7 +223,7 @@ void ConfigureMixed(string? captureBatch = null)
 }
 void Capture(string folder, string name)
 {
-    if (name.StartsWith("parallel-"))
+    if (name.StartsWith("parallel-") || name.StartsWith("tools-"))
         foreach (var label in Controls<TextBlock>().Where(b => b.Text?.Contains(dir) == true))
             label.Text = label.Text!.Replace(dir, @"C:\示例");
     Spin(300);
@@ -1072,4 +1096,24 @@ sealed class PlaybackResponses : HttpMessageHandler
         EdgeLoads++;
         return Phase["edge"]!.ToJsonString();
     }
+}
+
+sealed class ToolFixture : IExtractionManagement
+{
+    private bool installed, checkedFeed;
+    private int old = 1;
+    public bool HasUpdate => checkedFeed && !installed;
+    private static readonly ToolUpdate Next = new("2026.12.12", "0.9.0", new DateTimeOffset(2026,12,19,12,0,0,TimeSpan.Zero));
+    public Task<ToolUpdate> Check(bool force, CancellationToken ct)
+    {
+        if (force) checkedFeed = true;
+        return Task.FromResult(Next);
+    }
+    public Task<ExtractionStatus> Inspect(CancellationToken ct) => Task.FromResult(new ExtractionStatus(
+        @"D:\拾流\tools\extraction", false, new(installed ? Next.Resolver : "2026.11.1", "0.9.0", "3.13.5", "v24.8.0"),
+        installed ? "2026.11.1 · EJS 0.9.0" : null, installed ? old : 0, checkedFeed ? Next : null, @"D:\示例"));
+    public Task Select(string? directory, CancellationToken ct) => Task.CompletedTask;
+    public Task Install(ToolUpdate expected, CancellationToken ct) { installed = true; return Task.CompletedTask; }
+    public Task Rollback(CancellationToken ct) { installed = false; return Task.CompletedTask; }
+    public int Clean() { old = 0; return 1; }
 }
