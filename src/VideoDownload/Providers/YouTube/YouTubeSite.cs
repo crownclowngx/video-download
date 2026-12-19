@@ -20,6 +20,18 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
         "https://www.youtube.com/s/player/", "https://www.youtube.com/iframe_api",
         "https://www.youtube.com/tv", "https://manifest.googlevideo.com/api/manifest/"
     ]) { UseLocalSystemProxy = true, AllowScriptRuntime = true };
+    // 仅使用候选解析器和公开样本，不传入账号或队列上下文。
+    public static async Task CheckRelease(IMediaExtractor candidate, CancellationToken ct)
+    {
+        var item = await candidate.Item(ItemScope, new("https://www.youtube.com/watch?v=DTi8wZ1a1TA"), ct);
+        if (item.Id != "DTi8wZ1a1TA" || item.State != "not_live"
+            || !item.Tracks.Any(t => !t.Protected && t.Protocol == "https"
+                && t.Video.StartsWith("avc1.") && t.Audio == "none")
+            || !item.Tracks.Any(t => !t.Protected && t.Protocol == "https"
+                && t.Audio == "mp4a.40.2" && t.Video == "none"))
+            throw new InvalidDataException("公开元数据回归未通过。");
+    }
+
     private static readonly OutputProfile Profile = new("avc-aac", Media: new([
         new(MediaMode.VideoAndAudio, Containers: [new("mp4", "MP4", "mp4")])
     ]));

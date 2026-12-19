@@ -1,6 +1,7 @@
 #:project ../src/VideoDownload/VideoDownload.csproj
 #:property PublishAot=false
 using VideoDownload.Core;
+using VideoDownload.Providers.YouTube;
 using VideoDownload.Infrastructure.Extraction;
 
 // 只允许投放当前应用内嵌清单所锁的包。候选目录不直接加入进程搜索路径。
@@ -13,21 +14,7 @@ try
 {
     if (args is ["activate", var directory])
     {
-        await release.Activate(Path.GetFullPath(directory), async (candidate, ct) =>
-        {
-            var scope = new ExtractionScope("Youtube", [
-                "https://www.youtube.com/watch", "https://www.youtube.com/youtubei/",
-                "https://www.youtube.com/s/player/", "https://www.youtube.com/iframe_api",
-                "https://www.youtube.com/tv", "https://manifest.googlevideo.com/api/manifest/"
-            ]) { UseLocalSystemProxy = true, AllowScriptRuntime = true };
-            var item = await candidate.Item(scope, new("https://www.youtube.com/watch?v=DTi8wZ1a1TA"), ct);
-            if (item.Id != "DTi8wZ1a1TA" || item.State != "not_live"
-                || !item.Tracks.Any(t => !t.Protected && t.Protocol == "https"
-                    && t.Video.StartsWith("avc1.") && t.Audio == "none")
-                || !item.Tracks.Any(t => !t.Protected && t.Protocol == "https"
-                    && t.Audio == "mp4a.40.2" && t.Video == "none"))
-                throw new InvalidDataException("公开元数据回归未通过。");
-        },token);
+        await release.Activate(Path.GetFullPath(directory), YouTubeSite.CheckRelease, token);
     }
     else if (args is ["rollback"])
         await release.Rollback(token);

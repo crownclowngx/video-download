@@ -38,9 +38,9 @@ public partial class App : Application
                 .AddSingleton<ITransferBudget>(provider => provider.GetRequiredService<Bandwidth>())
                 .AddSingleton<ITemporaryStorage, TemporaryCleanup>()
                 .AddSingleton<MediaTools>()
-                .AddSingleton(p => ExtractionTools.Default(p.GetRequiredService<LocalData>()))
-                .AddSingleton<IExtractionChannel>(p => new ProcessChannel(
-                    p.GetRequiredService<ExtractionTools>().Prepare, TimeSpan.FromSeconds(60), parallel: 6))
+                .AddSingleton(p => new ExtractionManager(p.GetRequiredService<LocalData>(), YouTubeSite.CheckRelease))
+                .AddSingleton<IExtractionChannel>(p => p.GetRequiredService<ExtractionManager>())
+                .AddSingleton<IExtractionManagement>(p => p.GetRequiredService<ExtractionManager>())
                 .AddSingleton<IMediaExtractor, MediaExtractor>()
                 .AddBilibili()
                 .AddSingleton<BimsaClient>()

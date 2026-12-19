@@ -33,7 +33,7 @@ try {
     Invoke-ExtractionCheck '元数据隔离' 'python' @('-I','-B','-S','tests/youtube/metadata_fixture.py') -RequirePass
     Invoke-SiteFixture 'Extraction' '--probe'
     foreach ($test in 'InputRouting','Extraction','Protocols','Regression','NetEase','Bimsa','PhaseC','Desktop',
-             'ExternalLogin','WebLogin','YouTube','Vimeo','GenericMedia','ExtractionRelease') {
+             'ExternalLogin','WebLogin','YouTube','Vimeo','GenericMedia','ExtractionRelease','ToolUpdates') {
         Invoke-SiteFixture $test
     }
     Invoke-SiteFixture 'YouTubePhase0' 'offline'
