@@ -3,6 +3,7 @@ import contextlib
 import itertools
 import ipaddress
 import json
+import os
 import subprocess
 import sys
 from http.cookiejar import Cookie
@@ -160,8 +161,22 @@ def run(request):
     runtime = subprocess.check_output([node, "--version"], timeout=5, text=True).strip()
     if sys.version_info[:2] != (3, 13) or not runtime.startswith("v24."):
         raise Rejected("version")
+    resolver = ".".join(str(int(v)) for v in __version__.split("."))
+    if [os.path.basename(p) for p in wheels] != [
+            f"yt_dlp-{resolver}-py3-none-any.whl", f"yt_dlp_ejs-{version}-py3-none-any.whl"]:
+        raise Rejected("version")
     if request["op"] == "probe":
-        return {"resolver": __version__, "scripts": version, "node": runtime, "python": sys.version.split()[0]}
+        # Exercise the extractor registry and conversion without network or credentials.
+        with YoutubeDL({"quiet": True, "cachedir": False}, auto_init=False) as ydl:
+            for key in ("Youtube", "Vimeo"):
+                if not ydl.get_info_extractor(key):
+                    raise Rejected("version")
+            ydl.extract_info = lambda *a, **k: {"id": "sample", "title": "Sample", "formats": [
+                {"url": "https://example.org/v", "vcodec": "avc1", "acodec": "none"}]}
+            sample = extract(ydl, {"op": "item", "scope": {"extractor": "Youtube"}, "page": "https://example.org/"})
+            if sample["tracks"][0]["video"] != "avc1":
+                raise Rejected("version")
+        return {"resolver": resolver, "scripts": version, "node": runtime, "python": sys.version.split()[0]}
 
     prefixes = tuple(request["scope"]["metadataPrefixes"])
     origin = urlsplit(request["page"]).hostname

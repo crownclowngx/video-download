@@ -81,7 +81,7 @@ public sealed class MediaExtractor(IExtractionChannel channel) : IMediaExtractor
     public async Task<ToolVersions> Probe(CancellationToken ct)
     {
         var tools = await Read<ToolVersions>("probe", null, null, 0, 0, ct);
-        if (tools.Resolver != ExtractionTools.Resolver || tools.Scripts != ExtractionTools.Scripts
+        if (!WheelSet.ValidVersions(tools.Resolver, tools.Scripts)
             || tools.Python?.StartsWith("3.13.", StringComparison.Ordinal) != true
             || tools.Node?.StartsWith("v24.", StringComparison.Ordinal) != true)
             throw new ExtractionException(ExtractionError.Version);

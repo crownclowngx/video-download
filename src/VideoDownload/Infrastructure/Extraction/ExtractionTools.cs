@@ -44,21 +44,22 @@ public sealed class ExtractionTools(string directory, string python, string node
         start.Environment["PATH"] = Path.GetDirectoryName(node);
         start.Environment["YTDLP_NO_PLUGINS"] = "1";
 
-        using var pins = new StreamReader(assembly.GetManifestResourceStream("extraction.pins")!);
-        while (await pins.ReadLineAsync(ct) is { } line)
+        foreach (var package in Packages.Files())
         {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var parts = line.Split(["==", " --hash=sha256:"], StringSplitOptions.None);
-            var name = $"{parts[0].Replace('-', '_')}-{parts[1]}-py3-none-any.whl";
-            var path = Path.Combine(home, name);
-            if (!File.Exists(path))
-                throw new ExtractionException(ExtractionError.Missing);
-            await using var file = File.OpenRead(path);
-            var hash = await SHA256.HashDataAsync(file, ct);
-            if (Convert.ToHexStringLower(hash) != parts[2])
-                throw new ExtractionException(ExtractionError.Integrity);
+            var path = Path.Combine(home, package.Name);
+            await Verify(path, package.Hash, ct);
             start.ArgumentList.Add(path);
         }
         return start;
+    }
+
+    internal WheelSet Packages { get; init; } = WheelSet.Baseline;
+
+    internal static async Task Verify(string path, string digest, CancellationToken ct)
+    {
+        if (!File.Exists(path)) throw new ExtractionException(ExtractionError.Missing);
+        await using var file = File.OpenRead(path);
+        if (Convert.ToHexStringLower(await SHA256.HashDataAsync(file, ct)) != digest)
+            throw new ExtractionException(ExtractionError.Integrity);
     }
 }

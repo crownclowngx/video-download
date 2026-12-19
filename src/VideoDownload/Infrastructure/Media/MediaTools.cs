@@ -58,6 +58,9 @@ public sealed class MediaTools(LocalData data, Workspace workspace, int parallel
 
     private string AutomaticDirectory()
     {
+        var portable = Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg");
+        if (HasPair(portable))
+            return portable;
         var bundled = Path.Combine(AppContext.BaseDirectory, "tool");
         if (HasPair(bundled))
             return bundled;

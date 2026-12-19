@@ -72,7 +72,16 @@ public sealed class ExtractionRelease(LocalData data)
         // 摘要校验先于打开压缩包和启动任何候选代码。
         var tools = Tools(folder);
         await tools.Prepare(ct);
-        foreach (var file in Packages())
+        await VerifyMetadata(folder, WheelSet.Baseline, ct);
+        using var channel = new ProcessChannel(tools.Prepare,TimeSpan.FromSeconds(60));
+        var extractor = new MediaExtractor(channel);
+        await extractor.Probe(ct);
+        await regression(extractor,ct);
+    }
+
+    internal static async Task VerifyMetadata(string folder, WheelSet packages, CancellationToken ct)
+    {
+        foreach (var (file, _) in packages.Files())
         {
             using var zip = ZipFile.OpenRead(Path.Combine(folder,file));
             var scripts = file.StartsWith("yt_dlp_ejs-", StringComparison.Ordinal);
@@ -84,17 +93,13 @@ public sealed class ExtractionRelease(LocalData data)
             var headers = new HashSet<string>(StringComparer.Ordinal);
             while (await reader.ReadLineAsync(ct) is { Length: > 0 } line) headers.Add(line);
             if (!headers.Contains(scripts ? "Name: yt-dlp-ejs" : "Name: yt-dlp")
-                || !headers.Contains("Version: " + (scripts ? ExtractionTools.Scripts : ExtractionTools.Resolver))
+                || !headers.Contains("Version: " + (scripts ? packages.Scripts : packages.Resolver))
                 || !headers.Contains(scripts ? "Project-URL: Source, https://github.com/yt-dlp/ejs"
                     : "Project-URL: Repository, https://github.com/yt-dlp/yt-dlp")
                 || !headers.Contains(scripts ? "License-Expression: Unlicense AND MIT AND ISC"
                     : "License-Expression: Unlicense"))
                 throw new ExtractionException(ExtractionError.Integrity);
         }
-        using var channel = new ProcessChannel(tools.Prepare,TimeSpan.FromSeconds(60));
-        var extractor = new MediaExtractor(channel);
-        await extractor.Probe(ct);
-        await regression(extractor,ct);
     }
 
     public async Task Rollback(CancellationToken ct)
