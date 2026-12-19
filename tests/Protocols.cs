@@ -37,6 +37,70 @@ try
         new("csv", "表格", "csv"), new("json", "结构化数据", "json")]);
     var data = new Resource("docs", "d1", "资料", "csv", "1", "场", TypeId: "data") { Profile = tables };
     var pdf = new Resource("docs", "pdf", "资料", "pdf", "1", "场", TypeId: "handout");
+    {
+        var left = new Node("left", "第一章") { Children = { Item("x", pdf) } };
+        var right = new Node("right", "第二章") { Children = { Item("x", pdf with { Key = "other" }) } };
+        var chapters = new Node("chapters", "课程") { Children = { left, right } };
+        try { Session(chapters); throw new Exception("允许了跨分支重复位置"); }
+        catch (InvalidDataException e) { Check(e.Message.Contains("重复节点"), "初始静态树拒绝跨分支重复位置"); }
+        right.Children.Clear();
+        bool collision = true;
+        right.LoadPage = _ => Task.FromResult(new ChildPage([new("section", "节")
+        {
+            Children = { Item(collision ? "x" : "y", pdf) }
+        }]));
+        var collisionSession = Session(chapters);
+        try { await collisionSession.Expand(right, default); throw new Exception("发布了冲突页"); }
+        catch (InvalidDataException) { }
+        Check(right.State == LoadState.Failed && right.Children.Count == 0
+            && collisionSession.Plan(dir).Single().Node.Id == "x", "动态页后代冲突时不发布部分目录");
+        collision = false;
+        await collisionSession.Expand(right, default);
+        collisionSession.Select("right");
+        Check(collisionSession.Plan(dir).Single().Node.Id == "y", "冲突后可重试，同资源在独立位置可单选");
+        right.Children.Add(Item("x", pdf));
+        try { await Preflight.Check(collisionSession, dir, new Sites([], []), workspace, default);
+            throw new Exception("手工修改后仍可错交"); }
+        catch (InvalidDataException e) { Check(e.Message.Contains("重复节点"), "绕过加载器改树也不能静默错交"); }
+    }
+    {
+        var id = "lesson";
+        var branch = new Node("series", "系列")
+        {
+            RefreshOnIdentityChange = true,
+            LoadPage = _ => Task.FromResult(new ChildPage([Item(id, pdf)]))
+        };
+        var series = Session(new("catalog", "目录") { Children = { Item("static", pdf), branch } });
+        await series.Expand(branch, default);
+        var old = branch.Children.Single();
+        id = "static";
+        try { await series.RefreshIdentity("library", default); throw new Exception("允许换号覆盖静态项"); }
+        catch (InvalidDataException) { }
+        Check(branch.Children.Single() == old && series.Plan(dir).Single().Node.Id == "static",
+            "换号冲突不发布新页，旧页仅保留供恢复");
+        id = "lesson";
+        await series.Expand(branch, default);
+        Check(branch.Children.Single() != old && series.Plan(dir).Count == 2, "刷新原位置允许复用被替换子树 ID");
+    }
+    {
+        var repeat = false;
+        var directory = new Node("paged-docs", "目录")
+        {
+            RefreshOnIdentityChange = true,
+            LoadPage = _ => Task.FromResult(new ChildPage([Item("first", pdf)],
+                _ => Task.FromResult(new ChildPage([Item(repeat ? "first" : "second", pdf)]))))
+        };
+        var session = Session(directory);
+        await session.ResolveSelected(default);
+        repeat = true;
+        try { await session.RefreshIdentity("library", default); throw new Exception("允许了跨页重复位置"); }
+        catch (InvalidDataException) { }
+        Check(directory.State == LoadState.Failed && directory.Children.Count == 2 && session.Plan(dir).Count == 0,
+            "重放时跨页重复不能发布半份目录");
+        repeat = false;
+        await session.Expand(directory, default);
+        Check(session.Plan(dir).Count == 2, "跨页冲突重试仍从首页重新发布");
+    }
     var audio = new Resource("tapes", "record", "录音", "m4a", "1", "场", TypeId: "sound")
     {
         Profile = new("recording", Media: new([new(MediaMode.Audio,
@@ -1282,6 +1346,57 @@ try
     using var nextLease = await waitingSlot.WaitAsync(TimeSpan.FromSeconds(1));
     Check(pool.MiB == 0, "取消、升档和降档均能释放配额，重复释放安全");
 
+    {
+        const string marker = "AUDIT_MARKER";
+        const string detail = "https://example.invalid/?test=" + marker;
+        var oldEntry = System.Text.Json.JsonSerializer.Deserialize<Entry>("""
+            {"Output":{"File":{"Site":"docs","Key":"pdf"},"Path":"book.pdf","Options":{}},
+             "State":3,"Error":"AUDIT_MARKER","Progress":{"Stage":"AUDIT_MARKER","Received":7,"Total":12}}
+            """)!;
+        Check(oldEntry.State == Status.Failed && oldEntry.Error.Contains("下载失败")
+            && oldEntry.Progress is { Stage: "", Received: 7, Total: 12 }
+            && !System.Text.Json.JsonSerializer.Serialize(oldEntry).Contains(marker),
+            "旧快照丢弃原始错误与阶段文案，保留失败状态和数值进度");
+        foreach (var (error, state, hint) in new (Exception, Status, string)[]
+        {
+            (new InvalidOperationException(detail), Status.Failed, "下载失败"),
+            (new LoginRequired(detail, "campus"), Status.Login, "登录"),
+            (new RestartRequired(detail), Status.Restart, "从头下载"),
+            (new HttpRequestException(detail), Status.Failed, "网络"),
+            (new IOException(detail, OperatingSystem.IsWindows() ? 112 : 28), Status.Failed, "磁盘空间")
+        })
+        {
+            var scratch = new LocalData(Path.Combine(dir, Guid.NewGuid().ToString("N")));
+            var stateFile = scratch.Location("workspace.json");
+            var ws = new Workspace(scratch);
+            var site = new Provider("docs") { DownloadError = error };
+            var failureQueue = new DownloadQueue(new Sites([site], []), ws, new TemporaryCleanup(ws));
+            var entry = new Entry(new(pdf.Reference, scratch.Location("test.pdf"), new()));
+            var job = new Job { Title = "样本", Source = "book", Directory = dir, Files = [entry] };
+            failureQueue.Jobs.Add(job);
+            var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            failureQueue.Changed += () => { if (entry.State == state && failureQueue.Idle) stopped.TrySetResult(); };
+            failureQueue.Pump();
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(!File.ReadAllText(stateFile).Contains(marker), "队列失败落盘不含异常原文 " + error.GetType().Name);
+            entry.Progress = new(detail, 8, 24, Recovery.Bytes);
+            ws.Save();
+            var restored = new Workspace(scratch).Data.Jobs.Single().Files.Single();
+            Check(!File.ReadAllText(stateFile).Contains(marker) && restored.State == state
+                && restored.Error.Contains(hint) && restored.Progress is { Received: 8, Total: 24, Recovery: Recovery.Bytes }
+                && (state != Status.Login || restored.RequiredSite == "campus"), "重启保留进度、授权和安全提示 " + hint);
+            site.DownloadError = null;
+            var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            failureQueue.Changed += () => { if (entry.State == Status.Completed && failureQueue.Idle) complete.TrySetResult(); };
+            if (state == Status.Login) failureQueue.Authenticated("campus");
+            else failureQueue.Resume(job, state);
+            failureQueue.Pump();
+            await complete.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var archived = new Workspace(scratch).Data.Jobs.Single();
+            Check(archived.Finished != null && archived.Files.Single().Error == "" && !File.ReadAllText(stateFile).Contains(marker),
+                "重试归档清除失败类别且不写原文 " + hint);
+        }
+    }
     var cleanupData = new LocalData(Path.Combine(dir, "cleanup"));
     var savedQueue = new Workspace(cleanupData);
     var chapter = new Entry(new(pdf.Reference, Path.Combine(dir, "chapter.pdf"), new())) { State = Status.Paused };
@@ -1423,6 +1538,7 @@ sealed class Provider(string id, ITransferBudget? budget = null) : ISite
     public string? LoginTarget { get; set; }
     public Availability Result { get; set; } = new();
     public Exception? ResolveError { get; set; }
+    public Exception? DownloadError { get; set; }
     public bool Matches(string input) => input == "12345";
     public IEnumerable<string> ExtractInputs(string text) => text.Contains(Id) ? ["12345"] : [];
     public Task<Catalog> Resolve(string input, CancellationToken ct) =>
@@ -1434,6 +1550,7 @@ sealed class Provider(string id, ITransferBudget? budget = null) : ISite
     public bool Acquired { get; private set; }
     public async Task Download(Output output, string work, bool restart, IProgress<Transfer> progress, CancellationToken ct)
     {
+        if (DownloadError != null) throw DownloadError;
         if (budget != null)
         {
             var slot = budget.Acquire("docs.example", ct);

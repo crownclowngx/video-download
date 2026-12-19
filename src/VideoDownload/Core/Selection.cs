@@ -11,6 +11,8 @@ public sealed class Selection
 
     public Selection(Catalog catalog, Settings? settings = null)
     {
+        // 直接构造的目录也须满足全树位置唯一，不能只依赖地址解析入口。
+        NodeIds.Bind(catalog.Root);
         Catalog = catalog;
         Expanded = [catalog.Root.Id];
         Folders = catalog.Folders.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();

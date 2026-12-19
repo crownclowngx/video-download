@@ -12,6 +12,8 @@
 
 ### 沿一次下载阅读代码
 
+入口解析后核对原入口归属。[NodeIds](../src/VideoDownload/Core/NodeIds.cs) 在解析和创建选择会话时检查全树位置唯一，动态页发布前只更新受影响的子树。队列快照只保存本地失败分类、数值进度和恢复能力，异常原文和进度阶段说明仅供本次界面使用。具体规则见[公共契约](protocol-evolution.md)。[队列与工作区职责调整方案](queue-workspace-refactoring.md)仍在评审，未改变当前提交和工作区分工。
+
 1. [公共契约](../src/VideoDownload/Core/Contracts.cs)中的 `Sites` 汇集所有 `ISite` 和可选的 `IAuthProvider`。[InputResolver](../src/VideoDownload/Core/InputResolver.cs) 由启动入口注入，保留提取方和历史规格。URL、资源库新增、历史重开和单条重试都经该入口。首次解析和单条重试共用同一请求，最新结果决定是否登录和登录到哪里。站点将入口位置、默认勾选、快捷范围和目录规则放进 `Catalog`。
 2. [选择器](../src/VideoDownload/UI/Picker.cs)对 URL 和资源库使用同一入口。[Selection](../src/VideoDownload/Core/Selection.cs) 按树上的继承与例外计算勾选，按文件生成保存预览。附件和正文可分别重试。
 3. [提交](../src/VideoDownload/UI/Submission.cs)先补全所选分支，再交给 [Preflight](../src/VideoDownload/Core/Preflight.cs) 核对可用性、重名、重复任务与可用空间。[账号交互](../src/VideoDownload/UI/Accounts.cs)保留选择会话，登录完成后更新可用选项。
@@ -120,7 +122,7 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 | [OutputIntent](../src/VideoDownload/Core/OutputIntent.cs) | 比较明确规格、配置组和后缀。历史与单文件覆盖共用判断 |
 | [OutputPlanner](../src/VideoDownload/Core/OutputPlanner.cs) | 管理偏好、覆盖、历史和已确认后缀。预览与预检共用路径生成规则 |
 
-`Resource` 保留类型、计数、候选和预览能力。`Output.File` 只保留 `ResourceRef(Site, Key)`。预检从当前节点读取能力，队列和历史使用稳定引用、路径和有效规格。格式、容器标识与正画质上限为组内选项，共用 `Output.OptionScope`。全局偏好不传播组内值。历史与单文件覆盖遇到跨组或作用域缺失时，即使标识相同也要确认。固定文件、指定格式和指定容器还要按成品后缀比较，忽略文件名、目录和后缀大小写。登录或重开后，单文件意图与当前规格存在差异时，预检隔离该文件并展示差异。接受变化只更新选择会话，下一次提交重新核对。
+`Resource` 保留类型、计数、候选和预览能力。`Output.File` 只保留 `ResourceRef(Site, Key)`。预检从当前节点读取能力，队列和历史使用稳定引用、路径和有效规格。格式、容器标识与正画质上限为组内选项，共用 `Output.OptionScope`。全局偏好不传播组内值。历史与单文件覆盖遇到跨组或作用域缺失时，即使标识相同也要确认。普通固定文件、指定格式和指定容器还要按成品后缀比较，忽略文件名、目录和后缀大小写。固定媒体仅有原后缀变化时沿用现状，后续评审按[已接受的例外](protocol-evolution.md#固定媒体后缀例外)忽略。登录或重开后，单文件意图与当前规格存在差异时，预检隔离该文件并展示差异。接受变化只更新选择会话，下一次提交重新核对。
 
 ## 模块边界与后续讨论
 

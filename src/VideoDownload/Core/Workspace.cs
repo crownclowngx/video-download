@@ -20,6 +20,9 @@ public enum Status
     Skipped,
 }
 
+// 仅保存本地定义的失败类别，未知类别和旧快照按任务状态给出提示。
+internal enum FailureKind { Unknown = 0, Network = 1, DiskFull = 2, AccessDenied = 3, InvalidData = 4 }
+
 /// <summary>
 /// 队列的最小执行和补下单位，Id 同时用于定位私有暂存目录。
 /// Restart 是本次重下授权，不能持久化到下一次启动。
@@ -29,7 +32,29 @@ public sealed class Entry(Output output)
     public Output Output { get; set; } = output;
     public Guid Id { get; init; } = Guid.NewGuid();
     public Status State { get; set; }
-    public string Error { get; set; } = "";
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal FailureKind Failure { get; set; }
+
+    // 站点的详细说明只在当前会话显示，旧快照中的原始 Error 也不再读回。
+    [JsonIgnore]
+    public string Error
+    {
+        get => field ?? State switch
+        {
+            Status.Login => "请登录后继续。",
+            Status.Restart => "当前文件需从头下载。",
+            Status.Failed => Failure switch
+            {
+                FailureKind.Network => "网络请求失败，请检查网络并重试。",
+                FailureKind.DiskFull => "磁盘空间不足，请释放空间后重试。",
+                FailureKind.AccessDenied => "无法访问保存位置，请更换目录。",
+                FailureKind.InvalidData => "数据格式异常，请重试。",
+                _ => "下载失败，请重试。",
+            },
+            _ => "",
+        };
+        set;
+    }
     public string? LoginSite { get; set; }
 
     [JsonIgnore]
@@ -37,7 +62,16 @@ public sealed class Entry(Output output)
 
     public long Length { get; set; }
     public DateTime? PublishedWriteUtc { get; set; }
+    [JsonIgnore]
     public Transfer? Progress { get; set; }
+
+    // 数值和恢复能力需要跨进程保留，站点提供的阶段文案不进入快照。
+    [JsonInclude, JsonPropertyName("Progress")]
+    internal Transfer? SavedProgress
+    {
+        get => Progress == null ? null : Progress with { Stage = "" };
+        set => Progress = value == null ? null : value with { Stage = "" };
+    }
 
     [JsonIgnore]
     public bool Restart { get; set; }

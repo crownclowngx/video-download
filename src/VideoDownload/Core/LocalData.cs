@@ -34,9 +34,20 @@ public sealed class LocalData(string root)
         File.Move(temp, path, true);
     }
 
-    /// <summary>
-    /// 将常见网络和授权异常转换为可操作的说明，避免展示含签名参数的完整请求地址。
-    /// </summary>
+    internal static FailureKind Classify(Exception error) => error switch
+    {
+        HttpRequestException or OperationCanceledException or TimeoutException => FailureKind.Network,
+        IOException io when DiskFull(io) => FailureKind.DiskFull,
+        UnauthorizedAccessException => FailureKind.AccessDenied,
+        InvalidDataException or JsonException => FailureKind.InvalidData,
+        _ => FailureKind.Unknown,
+    };
+
+    private static bool DiskFull(IOException io) => OperatingSystem.IsWindows()
+        ? (io.HResult & 0xffff) is 39 or 112
+        : (io.HResult & 0xffff) == 28;
+
+    /// <summary>仅用于当前界面，异常说明不得直接写入工作区。</summary>
     public static string Reason(Exception e) =>
         e switch
         {
@@ -45,9 +56,7 @@ public sealed class LocalData(string root)
                 : $"网络请求失败（{(int)h.StatusCode}）。",
             OperationCanceledException => "操作已取消或超时。",
             JsonException => "数据格式异常，请重试。",
-            IOException io when (OperatingSystem.IsWindows()
-                ? (io.HResult & 0xffff) is 39 or 112
-                : (io.HResult & 0xffff) == 28) =>
+            IOException io when DiskFull(io) =>
                 "磁盘空间不足。请释放空间后重试，已验证的文件和片段可以保留。",
             UnauthorizedAccessException => "无法访问保存位置，请更换目录。",
             _ => e.Message,

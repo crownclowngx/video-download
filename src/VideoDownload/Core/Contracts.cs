@@ -115,6 +115,7 @@ public sealed class Node(string id, string title)
         (RefreshOnIdentityChange && LoaderIdentity(entrySite) == site)
         || IdentitySites.Contains(site) || pages?.Requires(site, entrySite) == true;
     private NodePages? pages;
+    internal NodeIds? TreeIds { get; set; }
     internal int LoadedPages => pages?.Count ?? 0;
     public bool HasMore => pages?.HasMore == true;
     public LoadState State => pages?.State ?? LoadState.Complete;

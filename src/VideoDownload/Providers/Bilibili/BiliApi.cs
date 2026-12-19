@@ -189,7 +189,7 @@ public sealed partial class BiliApi : IDisposable
             throw new InvalidOperationException("当前访问权限不足，站点未返回可用资源。");
         }
         if (code != 0)
-            throw new InvalidOperationException($"站点返回 {code} · {message}");
+            throw new InvalidOperationException($"站点请求失败（错误码 {code}），请稍后重试。");
         return root["data"] as JsonObject
             ?? root["result"] as JsonObject
             ?? throw new JsonException();

@@ -55,8 +55,8 @@ internal sealed class NodePages(Node owner)
             // 换号可能改变分页边界。至少恢复原页数，再查到所有指定节点或末页。
             // 先在本地收齐，任意一页失败都不替换已展示的文件。
             var previous = refresh ? fetched.ToHashSet() : null;
-            var retained = previous == null ? owner.Children : owner.Children.Where(n => !previous.Contains(n));
-            var ids = retained.Select(n => n.Id).ToHashSet();
+            // 重放多页时先拒绝重复页，避免尚未找齐目标时反复追同一游标。
+            HashSet<string>? replayed = refresh ? [] : null;
             var moreTargets = false;
             var incoming = new List<Node>();
             var count = 0;
@@ -69,8 +69,8 @@ internal sealed class NodePages(Node owner)
                 // 换号之前发出的请求即使正常完成，也不能发布旧目录或覆盖新游标。
                 if (version != identityVersion)
                     return;
-                if (page.Items.Any(n => !ids.Add(n.Id)))
-                    throw new InvalidDataException("目录中存在重复节点，请重新解析。");
+                if (replayed != null && page.Items.Any(n => !replayed.Add(n.Id)))
+                    throw NodeIds.Duplicate();
                 if (restore != null)
                 {
                     moreTargets = await restore(page.Items, token);
@@ -82,6 +82,8 @@ internal sealed class NodePages(Node owner)
                 next = page.Next;
                 count++;
             } while (refresh && next != null && (count < pages || moreTargets));
+            // 站点预加载首页时可能还没有 Catalog，挂入外层目录后会重新绑定。
+            (owner.TreeIds ?? NodeIds.Bind(owner)).Replace(previous ?? [], incoming);
             if (previous != null)
             {
                 owner.Children.RemoveAll(previous.Contains);

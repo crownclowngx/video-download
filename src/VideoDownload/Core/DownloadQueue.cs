@@ -206,6 +206,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
         var ct = cancel.Token;
         entry.State = Status.Running;
         entry.LoginSite = null;
+        entry.Failure = FailureKind.Unknown;
         entry.Error = "";
         entry.Progress = new("正在准备");
         var progress = new Progress<Transfer>(p =>
@@ -284,6 +285,7 @@ public sealed class DownloadQueue(Sites sites, Workspace workspace, ITemporarySt
         catch (Exception e)
         {
             entry.State = Status.Failed;
+            entry.Failure = LocalData.Classify(e);
             entry.Error = LocalData.Reason(e);
         }
         finally

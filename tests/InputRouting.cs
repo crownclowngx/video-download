@@ -79,6 +79,28 @@ foreach (var order in new ISite[][] { [campus, partner, last], [last, partner, c
         && last.Calls == before + 2, "R4 原处理方缺失不转交");
 }
 var numbers = new Documents("numbers", s => s.StartsWith('#'));
+{
+    var library = new Documents("library", _ => true);
+    var resolver = new InputResolver(new Sites([library, last], [], new(WebInputs.Candidates, last.Id)));
+    var request = resolver.Prepare(lesson, library.Id, [new(new("docs", "book"), "book.pdf", new())]).Single();
+    int calls = last.Calls;
+    foreach (var wrongSite in new[] { last.Id, "unregistered" })
+    {
+        library.Catalog = new(wrongSite, "图书馆", "canonical", null, new("root", "资料"), null, [], [], []);
+        Check(await resolver.Resolve(request, default) is InputFailure failure
+            && failure.Request == request && failure.LoginSite == null && last.Calls == calls,
+            "拒绝返回不同入口，保留原请求和规格且不转交 " + wrongSite);
+    }
+    library.Catalog = new(library.Id, "图书馆", "canonical", null, new("book", "书")
+    {
+        LoaderSite = "campus", File = new("docs", "book", "讲义", "pdf", "", "", "doc")
+    }, null, [], [], []);
+    Check(await resolver.Resolve(request, default) is ResolvedInput { Catalog.Source: "canonical",
+        Catalog.Root.LoaderSite: "campus", Catalog.Root.File.Site: "docs" }, "允许规范地址、独立文件处理方及授权方");
+    library.Catalog.Root.Children.Add(new("book", "重复位置"));
+    Check(await resolver.Resolve(request, default) is InputFailure duplicate && duplicate.Reason.Contains("重复节点"),
+        "初始树冲突不能作为解析成功结果进入收藏");
+}
 var books = new Sites([numbers, campus], [], new(
     text => text.Split(' ').Where(x => x.StartsWith('#')).Select(x => (text.IndexOf(x, StringComparison.Ordinal), x)),
     numbers.Id));
@@ -101,6 +123,7 @@ sealed class Documents(string id, Func<string, bool> match, Func<string, string[
     public int Calls { get; private set; }
     public string? Last { get; private set; }
     public Exception? Error { get; set; }
+    public Catalog? Catalog { get; set; }
     public bool Matches(string input) => match(input);
     public IEnumerable<string> ExtractInputs(string text) => extract?.Invoke(text) ?? [];
     public Task<Catalog> Resolve(string input, CancellationToken token)
@@ -108,7 +131,7 @@ sealed class Documents(string id, Func<string, bool> match, Func<string, string[
         Calls++;
         Last = input;
         if (Error != null) throw Error;
-        return Task.FromResult(new Catalog(Id, Id, input, null, new("root", Id), null, [], [], []));
+        return Task.FromResult(Catalog ?? new Catalog(Id, Id, input, null, new("root", Id), null, [], [], []));
     }
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken token) => throw new NotSupportedException();
     public Task Download(Output output, string work, bool restart, IProgress<Transfer> progress, CancellationToken token)

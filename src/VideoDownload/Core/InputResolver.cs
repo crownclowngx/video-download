@@ -32,6 +32,10 @@ public sealed class InputResolver(Sites sites)
             var handler = sites.Require(source.Site);
             var catalog = await handler.Resolve(source.Input, token);
             token.ThrowIfCancellationRequested();
+            // 允许规范化来源地址及委托其他文件处理方，但收藏与历史必须沿用认领入口。
+            if (catalog.Site != source.Site)
+                return new InputFailure(request, "解析结果与原入口不一致，请检查来源适配器。");
+            NodeIds.Bind(catalog.Root);
             return new ResolvedInput(request, catalog);
         }
         catch (LoginRequired e) when (!token.IsCancellationRequested)

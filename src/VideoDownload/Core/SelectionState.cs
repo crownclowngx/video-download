@@ -109,7 +109,9 @@ internal sealed class SelectionState(Catalog catalog)
                 if (selected)
                     activeBranches.Add(node.Id);
             }
-            flags[node.Id] = selected;
+            // Children 是可变列表。即使调用方绕过加载器，也不能静默覆盖另一分支的勾选。
+            if (!flags.TryAdd(node.Id, selected))
+                throw NodeIds.Duplicate();
             foreach (var child in node.Children)
                 Visit(child, selected);
             path.RemoveAt(path.Count - 1);
