@@ -127,7 +127,9 @@ Expect("3 节  ·  7 个文件");
 Click("整门课");
 Expect("8 节  ·  17 个文件");
 Click("当前节");
+var oldTheme = workspace.Data.Dark;
 Click("切换主题");
+if (new Workspace(local).Data.Dark == oldTheme) throw new Exception("切换主题未保存");
 window.Width = 900;
 window.Height = 640;
 Expect("1 节  ·  3 个文件");
@@ -267,6 +269,16 @@ Click("恢复统一设置");
 Click("全部文件");
 Expect("第二场数据.json");
 Click("关闭");
+var existingPreferences = workspace.Data.ProfilePreferences.ToArray();
+var blockedSnapshot = Directory.CreateDirectory(local.Location("workspace.json.new"));
+Click("加入队列");
+Expect("保存失败");
+if (queue.Jobs.Any(j => j.Source == "mixed") || !existingPreferences.SequenceEqual(workspace.Data.ProfilePreferences)
+    || queue.StorageError == null)
+    throw new Exception("提交失败后仍保留任务或修改了偏好");
+blockedSnapshot.Delete();
+Click("关闭");
+Expect("加入队列");
 Click("加入队列");
 Spin(600);
 var batch = queue.Jobs.Single(j => j.Source == "mixed");
