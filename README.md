@@ -42,7 +42,7 @@ Windows x64 自动查找 `VideoDownload.exe` 同级的 `tool\ffmpeg.exe` 和 `to
 
 YouTube 单条支持观看页、短链和 Shorts。请仅保存有权下载的内容。在 Windows x64 安装 Python 3.13 和 Node 24 后，用 PowerShell 7 执行 `./tools/Extraction.ps1 Install` 和 `./tools/Extraction.ps1 Verify`。解析工具使用项目锁定的版本。粘贴链接后可选择实际可用的画质上限和 MP4，拾流下载独立 H.264 与 AAC 轨道并封装。缺少可验证的播放轨时停止。其他站点不需要这套解析工具。
 
-YouTube 可在设置中用专用 Edge 窗口完成官网登录，关闭窗口后复验身份。会话经 Windows 当前用户加密保存，退出会清除本机授权。见[登录与验证范围](docs/youtube/login.md)。可识别 PL、UU 播放列表。纯列表默认整表，观看页附带此类列表时默认只选当前项。按需展开，每页 50 条，最多 10000 条。Vimeo 和通用访客兜底尚未开放。详见[站点与证据](docs/media-extraction/site-matrix.md)、[实施进度](docs/media-extraction/progress.md)和[详细设计](docs/media-extraction/design.md)。
+YouTube 可在设置中用专用 Edge 窗口完成官网登录，关闭窗口后复验身份。会话经 Windows 当前用户加密保存，退出会清除本机授权。见[登录与验证范围](docs/youtube/login.md)。可识别 PL、UU 播放列表。纯列表默认整表，观看页附带此类列表时默认只选当前项。按需展开，每页 50 条，最多 10000 条。Vimeo 可在设置中打开官网登录页面，媒体下载与通用访客兜底尚未开放。详见[站点与证据](docs/media-extraction/site-matrix.md)、[实施进度](docs/media-extraction/progress.md)和[详细设计](docs/media-extraction/design.md)。
 
 以下 .NET 10 单文件程序引用同一个应用工程。测试使用独立临时目录、固定站点响应和无窗口的 Avalonia 桌面环境，无需登录。首次还原 NuGet 依赖需要联网。
 

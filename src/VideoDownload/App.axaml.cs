@@ -11,6 +11,7 @@ using VideoDownload.Providers.NetEase;
 using VideoDownload.Providers.Open163;
 using VideoDownload.Providers.Study163;
 using VideoDownload.Providers.YouTube;
+using VideoDownload.Providers.Vimeo;
 
 namespace VideoDownload;
 
@@ -53,6 +54,7 @@ public partial class App : Application
                 .AddSingleton<YouTubeLogin>()
                 .AddSingleton(p => new YouTubeAccount(p.GetRequiredService<YouTubeLogin>()))
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<YouTubeAccount>())
+                .AddSingleton<IAuthProvider, VimeoAccount>()
                 .AddSingleton<ISite>(p => new YouTubeSite(p.GetRequiredService<IMediaExtractor>(),
                     p.GetRequiredService<YouTubeTransfer>(), p.GetRequiredService<MediaTools>(),
                     p.GetRequiredService<YouTubeAccount>(), playlists: true))

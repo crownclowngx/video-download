@@ -63,6 +63,12 @@
 | [Big Buck Bunny](https://vimeo.com/1084537)、[Sintel re-rendered](https://vimeo.com/19934655)、[Elephants Dream](https://vimeo.com/1132937) · `dotnet run --file tests/VimeoPublic.cs -c Release -- --sample` | 3 个访客请求在解析阶段停止。锁定提取器的 Web 客户端提示需要登录，未获得可提交轨道 | 仅测试中让元数据请求使用已配置的本机代理。未借用 YouTube 身份，未开放桌面入口。此结果不能推断影片本身私有 |
 | [Mux HLS](https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8)、[Akamai DASH](https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd) | 独立网络对照，读取公开清单，对首个 TS 片段和 DASH 首个音视频片段分别请求 0–1023 字节，均返回 206，核对 TS 同步字节及 styp 头 | 仅固定公开测试流的直接连接，未经过网页提取器或应用队列，不计为新增站点 |
 
+## 2026-12-18 Vimeo 官网登录
+
+在 App 仅注册 VimeoAccount 授权方。设置里的 Vimeo 登录复用已有 WebLoginPage 和临时 WebView2 页面，仅允许 Vimeo 本站 HTTPS 顶层导航。使用邮箱在官网完成登录，第三方跳转暂不支持。官网身份复验只向本站 viewer 接口发起请求，不跟随重定向。持久会话以 Windows 当前用户 DPAPI 保护，保存在拾流数据目录的 vimeo.session，非持久状态仅保留在内存。退出时清除本机记录。
+
+已在拾流桌面打开登录窗口。Vimeo 33 项和 WebLogin 4 项回归通过，包括导航范围和取消清理。真实身份复验及带身份的媒体访问待确认，VimeoSite 暂未注册。打开登录窗口不能证明有权保存视频。
+
 ## 隔离复核
 
 最终 Release 边界构建零警告零错误。相对 0b4a8e2 的 Core、UI、B 站、网易各站目录均无差异。没有新增 Core 文件。批量验证包括 YouTube 51、ExternalLogin 2、Vimeo 31、GenericMedia 10、ExtractionRelease 6、Extraction 26、WebLogin 4、元数据 4 及本机登录离线验证。原站点与通用回归同上。Git 检查没有新增媒体、工具二进制、真实身份或解析响应。首批 f9a8ebf，登录 8f5e6db，列表 6b5cc31，点播与权限分类 a321f48，出站与回滚 0dd9812。均为本地提交。

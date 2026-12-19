@@ -16,6 +16,21 @@ var ct = stop.Token;
 try
 {
     var data = new LocalData(dir.FullName);
+    if (OperatingSystem.IsWindows())
+    {
+        using var account = new VimeoAccount(data);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var started = new TaskCompletionSource<LoginStep>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var login = account.Login(new Progress<LoginStep>(step => started.TrySetResult(step)),cancel.Token);
+        var page = (await started.Task.WaitAsync(ct)).Web!;
+        Check(page.Start.AbsoluteUri == "https://vimeo.com/log_in" && page.Allows(page.Start)
+            && !page.Allows(new("https://vimeo.com.example/")) && !page.Allows(new("http://vimeo.com/"))
+            && !page.Allows(new("https://www.youtube.com/")), "Vimeo 登录仅允许本站 HTTPS 导航");
+        cancel.Cancel();
+        await Reject<OperationCanceledException>(() => login);
+        Check(account.Account == null && !await account.Validate(ct) && !File.Exists(data.Location("vimeo.session")),
+            "取消账号登录不产生已验证状态或会话文件");
+    }
     var workspace = new Workspace(data);
     var tools = workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
         ?? LocalData.Default().Location("tools/8.1.2");
