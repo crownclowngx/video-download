@@ -69,13 +69,13 @@ public partial class MainWindow
             if (result is not ResolvedInput ready || closing)
                 return;
             var catalog = ready.Catalog;
-            if (settings.Library.Any(b => b.Matches(catalog.Key, sites)))
+            if (workspaceRef.Library.Contains(catalog.Key, sites))
             {
                 await Tell("资源库中已有此链接", catalog.Title);
                 return;
             }
-            settings.Library.Add(new(catalog.Title, catalog.Source, catalog.Cover, catalog.Site));
-            queue.Save();
+            if (!workspaceRef.Library.Set(catalog, sites, true))
+                await Tell("保存失败", workspaceRef.StorageError!);
             Draw();
             return;
         }
@@ -147,7 +147,7 @@ public partial class MainWindow
         else
         {
             foreach (
-                var b in settings.Library.Where(b =>
+                var b in workspaceRef.Library.Items.Where(b =>
                     (b.Title + b.Source).Contains(searchText, StringComparison.OrdinalIgnoreCase)
                 )
             )
@@ -176,8 +176,8 @@ public partial class MainWindow
                                                 )
                                             )
                                             {
-                                                settings.Library.Remove(b);
-                                                queue.Save();
+                                                if (!workspaceRef.Library.Remove(b))
+                                                    await Tell("保存失败", workspaceRef.StorageError!);
                                                 UpdateList();
                                             }
                                         },

@@ -99,6 +99,12 @@ public partial class MainWindow : Window
         };
         timer.Tick += (_, _) => RefreshProgress();
         // 状态变化后安排下一次调度，不在事件栈内递归启动新文件。定时器只刷新可见的进度。
+        workspace.StorageChanged += () => Dispatcher.UIThread.Post(() =>
+        {
+            if (closing) return;
+            if (selection == null) UpdateList();
+            if (workspace.StorageError == null) queue.Pump();
+        });
         queue.Changed += () =>
         {
             if (closing)
@@ -263,7 +269,7 @@ public partial class MainWindow : Window
                 {
                     settings.Dark = !settings.Dark;
                     SetColors(settings.Dark);
-                    queue.Save();
+                    workspaceRef.SavePreferences();
                     Draw();
                 },
                 settings.Dark ? "sun" : "moon",
@@ -370,7 +376,7 @@ public partial class MainWindow : Window
             if (global)
             {
                 settings.Directory = path;
-                queue.Save();
+                workspaceRef.SavePreferences();
             }
             else
                 saveTo = path;

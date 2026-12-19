@@ -58,6 +58,22 @@ try
 
     var sites = new Sites([new Documents()], []);
     var commits = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace));
+    int notifications = 0, storageChanges = 0;
+    commits.Changed += () => notifications++;
+    workspace.StorageChanged += () => storageChanges++;
+    var bookmark = new Catalog("docs", "资料", "bookmark", null, new("root", "资料"), null, [], [], []);
+    workspace.Data.Dark = false;
+    Check(workspace.SavePreferences() && workspace.Library.Set(bookmark, sites, true)
+        && workspace.Library.Set(bookmark, sites, true) && workspace.Library.Items.Count == 1
+        && !new Workspace(local).Data.Dark && storageChanges == 0 && notifications == 0,
+        "设置、收藏及重复收藏不触发队列变更");
+    blocked = Directory.CreateDirectory(path + ".new");
+    Check(!workspace.Library.Remove(workspace.Library.Items.Single()) && workspace.Library.Items.Count == 1
+        && storageChanges == 1 && workspace.StorageError != null, "删除收藏保存失败回滚并报告存储故障");
+    blocked.Delete();
+    Check(workspace.Library.Set(bookmark, sites, false) && new Workspace(local).Library.Items.Count == 0
+        && storageChanges == 2 && workspace.StorageError == null && notifications == 0,
+        "存储恢复单独通知，收藏不借用队列事件");
     var doc = new Resource("docs", "book", "讲义", "pdf", "", "", "doc")
         { Profile = new("export", Formats: [new("pdf", "文档", "pdf")]) };
     var node = new Node("book", "book") { File = doc };

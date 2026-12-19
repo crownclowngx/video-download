@@ -37,9 +37,11 @@ public partial class MainWindow
             var values = Enumerable.Range(1, max).Select(v => v + unit).ToArray();
             return Col("*,Auto", T(label), ChooseIndex(values, Math.Clamp(current, 1, max) - 1, i =>
             {
+                var previous = (settings.Parallel, settings.FilesPerJob);
                 set(i + 1);
                 ApplyBudget();
-                queue.Save();
+                if (workspaceRef.SavePreferences() && previous != (settings.Parallel, settings.FilesPerJob))
+                    Dispatcher.UIThread.Post(queue.Pump);
             }));
         }
         var data = V(
@@ -53,7 +55,7 @@ public partial class MainWindow
             Check("跳过已下载的同规格视频（含其他目录）", settings.SkipDownloaded, value =>
             {
                 settings.SkipDownloaded = value;
-                queue.Save();
+                workspaceRef.SavePreferences();
             }),
             Col(
                 "*,Auto",
@@ -65,7 +67,7 @@ public partial class MainWindow
                     {
                         settings.Limit = v == "不限速" ? 0 : int.Parse(v.Split(' ')[0]);
                         ApplyBudget();
-                        queue.Save();
+                        workspaceRef.SavePreferences();
                         Footer.Content = Bottom();
                     }
                 )
@@ -207,7 +209,7 @@ public partial class MainWindow
         void Save(string? directory)
         {
             settings.MediaToolDirectory = directory;
-            queue.Save();
+            workspaceRef.SavePreferences();
             Refresh();
             if (queue.StorageError != null)
                 Error(queue.StorageError);

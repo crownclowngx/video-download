@@ -217,16 +217,13 @@ public partial class MainWindow
             T("/", 14, "SecondaryText"),
             T("选择下载内容", 14, "Text", true)
         );
-        var saved = settings.Library.Any(b => b.Matches(catalog.Key, sites));
+        var saved = workspaceRef.Library.Contains(catalog.Key, sites);
         var store = B(
             saved ? "已在资源库" : "存入资源库",
             () =>
             {
-                if (!saved)
-                    settings.Library.Add(new(catalog.Title, catalog.Source, catalog.Cover, catalog.Site));
-                else
-                    settings.Library.RemoveAll(b => b.Matches(catalog.Key, sites));
-                queue.Save();
+                if (!workspaceRef.Library.Set(catalog, sites, !saved))
+                    message = workspaceRef.StorageError!;
                 Draw();
             },
             saved ? "ok" : "plus",

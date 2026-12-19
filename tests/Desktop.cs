@@ -127,6 +127,8 @@ Expect("3 节  ·  7 个文件");
 Click("整门课");
 Expect("8 节  ·  17 个文件");
 Click("当前节");
+int queueNotifications = 0;
+queue.Changed += () => queueNotifications++;
 var oldTheme = workspace.Data.Dark;
 Click("切换主题");
 if (new Workspace(local).Data.Dark == oldTheme) throw new Exception("切换主题未保存");
@@ -134,6 +136,9 @@ window.Width = 900;
 window.Height = 640;
 Expect("1 节  ·  3 个文件");
 Click("存入资源库");
+if (queueNotifications != 0 || new Workspace(local).Data.Library.Count != 1)
+    throw new Exception("切换主题或收藏错误触发了队列变更，或收藏未保存");
+Console.WriteLine("PASS 主题与收藏独立保存，不通知队列调度");
 Click("加入队列");
 Spin(500);
 if (queue.Jobs.Single().Finished == null)

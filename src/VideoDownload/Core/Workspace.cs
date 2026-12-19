@@ -150,6 +150,17 @@ public sealed class Workspace
 {
     private readonly string state;
     public Settings Data { get; }
+    public BookmarkLibrary Library { get; }
+    public event Action? StorageChanged;
+
+    // 设置与收藏不会改变调度状态。仅存储进入故障或恢复时通知窗口。
+    public bool SavePreferences()
+    {
+        var previous = StorageError;
+        var saved = TrySave();
+        if (previous != StorageError) StorageChanged?.Invoke();
+        return saved;
+    }
 
     public Workspace(LocalData local)
     {
@@ -166,6 +177,7 @@ public sealed class Workspace
             File.Move(state, state + "." + DateTime.UtcNow.Ticks + ".bak");
             Data = new();
         }
+        Library = new BookmarkLibrary(Data.Library, SavePreferences);
         // 进程退出后原运行实例已经消失。等待用户继续，恢复时由站点重新核对断点。
         foreach (var f in Data.Jobs.SelectMany(j => j.Files).Where(e => e.State == Status.Running))
             f.State = Status.Paused;
