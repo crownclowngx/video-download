@@ -16,13 +16,8 @@ internal sealed record BimsaItem(string Id, string Extension)
     private const string Number = @"([1-9][0-9]{0,18})";
     private const string Note = Number + @"\.(pdf|pptx)";
 
-    internal static BimsaItem? Parse(string input)
+    internal static BimsaItem? Parse(Uri uri)
     {
-        if (input.Length > 4096 || input.Contains('\\') || input.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))
-            || !Uri.TryCreate(input, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")
-            || !uri.IsDefaultPort || uri.UserInfo != "" || uri.IdnHost is not ("bimsa.net" or "www.bimsa.net"))
-            return null;
-
         if (uri.AbsolutePath is "/bimsavideo.html" or "/class/postVideo.php")
         {
             var video = Regex.Match(uri.Query, @"^\?id=" + Number + @"(?:\.mp4)?$");
@@ -33,6 +28,15 @@ internal sealed record BimsaItem(string Id, string Extension)
         return note.Success && Regex.IsMatch(uri.Query, @"^(?:\?id=[0-9]+(?:\.[0-9]+)?)?$")
             ? new(note.Groups[1].Value, note.Groups[2].Value) : null;
     }
+
+    internal static BimsaItem? FromFile(string name, bool video)
+    {
+        var match = Regex.Match(name, video ? @"\A" + Number + @"\.mp4\z" : @"\A" + Note + @"\z");
+        return match.Success ? new(match.Groups[1].Value, video ? "mp4" : match.Groups[2].Value) : null;
+    }
+
+    internal Resource Resource(string site) =>
+        new(site, Key, Video ? "视频" : "课件", Extension, Id, "讲", Video ? "video" : "note");
 
     internal static BimsaItem Restore(string key)
     {
@@ -50,19 +54,28 @@ public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite
     public string Name => "BIMSA";
     public bool StableOutputs => true;
 
-    public bool Matches(string input) => BimsaItem.Parse(input) != null;
+    private static Uri? Address(string input) =>
+        input.Length <= 4096 && !input.Contains('\\') && !input.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))
+        && Uri.TryCreate(input, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
+        && uri.IsDefaultPort && uri.UserInfo == "" && uri.IdnHost is "bimsa.net" or "www.bimsa.net" ? uri : null;
+
+    public bool Matches(string input) => Address(input) is { } uri
+        && (BimsaActivity.Folder(uri) != null || BimsaItem.Parse(uri) != null);
     public IEnumerable<string> ExtractInputs(string text) =>
         WebInputs.Candidates(text).Select(c => c.Input).Where(Matches);
 
     public async Task<Catalog> Resolve(string input, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var item = BimsaItem.Parse(input) ?? throw new InvalidDataException("请使用 BIMSA 单视频或公开课件链接。");
+        var uri = Address(input) ?? throw new InvalidDataException("请使用 BIMSA 官网链接。");
+        if (BimsaActivity.Folder(uri) is { } folder)
+            return (await client.Activity(folder, token)).Catalog(Id);
+        var item = BimsaItem.Parse(uri) ?? throw new InvalidDataException("请使用 BIMSA 活动、单视频或公开课件链接。");
         var title = item.Video ? await client.Title(item, token) : item.Id;
         var type = item.Video ? "视频" : "课件";
         var root = new Node(item.Key, title)
         {
-            File = new(Id, item.Key, type, item.Extension, item.Id, "讲", item.Video ? "video" : "note")
+            File = item.Resource(Id)
         };
         return new(Id, title, item.Source, null, root, root.Id, [root.Id], [new("当前" + type, root.Id)], []);
     }
@@ -78,15 +91,42 @@ public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite
 
     public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
     {
+        if (file.Key.StartsWith(BimsaActivity.Prefix, StringComparison.Ordinal))
+        {
+            var overview = await Overview(file.Reference, options, file.Extension, token);
+            return new(Bytes: System.Text.Encoding.UTF8.GetByteCount(overview), Extension: "md");
+        }
         var item = Restore(file.Reference, options, file.Extension);
         var bytes = await client.Fetch(item, null, null, token);
         return new(Bytes: bytes, Extension: item.Extension);
     }
 
+    private async Task<string> Overview(ResourceRef file, Options options, string extension, CancellationToken token)
+    {
+        if (file.Site != Id || options != new Options() || !extension.Equals("md", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("BIMSA 综合资料仅支持 Markdown。");
+        var page = await client.Activity(BimsaActivity.RestoreFolder(file.Key), token);
+        if (page.Key != file.Key)
+            throw new InvalidDataException("BIMSA 活动内容已更新，请重新解析后确认综合资料。");
+        return page.Markdown;
+    }
+
+    public async Task<FilePreview?> Preview(Resource file, Options options, CancellationToken token) =>
+        file.Key.StartsWith(BimsaActivity.Prefix, StringComparison.Ordinal)
+            ? new(Text: await Overview(file.Reference, options, file.Extension, token)) : null;
+
     public async Task Download(Output output, string work, bool allowRestart,
         IProgress<Transfer> progress, CancellationToken token)
     {
-        var item = Restore(output.File, output.Options, Path.GetExtension(output.Path).TrimStart('.'));
+        var extension = Path.GetExtension(output.Path).TrimStart('.');
+        if (output.File.Key.StartsWith(BimsaActivity.Prefix, StringComparison.Ordinal))
+        {
+            progress.Report(new("生成综合资料"));
+            var overview = await Overview(output.File, output.Options, extension, token);
+            await File.WriteAllTextAsync(output.Path, overview, token);
+            return;
+        }
+        var item = Restore(output.File, output.Options, extension);
         if (!allowRestart && File.Exists(output.Path) && new FileInfo(output.Path).Length > 0)
             throw new RestartRequired("BIMSA 暂不支持断点续传，需要从头下载当前文件。");
 

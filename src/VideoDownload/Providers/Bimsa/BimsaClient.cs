@@ -51,8 +51,14 @@ public sealed class BimsaClient(ITransferBudget budget, HttpMessageHandler? hand
         return count;
     }
 
-    internal Task<string> Title(BimsaItem item, CancellationToken ct) =>
-        Read(item.Source, false, async (_, stream) =>
+    internal async Task<string> Title(BimsaItem item, CancellationToken ct) =>
+        ParsePage(await Page(item.Source, ct), item.Id);
+
+    internal async Task<BimsaActivity> Activity(string folder, CancellationToken ct) =>
+        BimsaActivity.Parse(folder, await Page(BimsaActivity.Source(folder), ct));
+
+    private Task<string> Page(string url, CancellationToken ct) =>
+        Read(url, false, async (_, stream) =>
         {
             using var page = new MemoryStream();
             var buffer = new byte[16384];
@@ -60,10 +66,10 @@ public sealed class BimsaClient(ITransferBudget budget, HttpMessageHandler? hand
             while ((count = await Receive(stream, buffer, ct)) > 0)
             {
                 if (page.Length + count > 4 * 1024 * 1024)
-                    throw new InvalidDataException("BIMSA 播放页过大。");
+                    throw new InvalidDataException("BIMSA 页面过大。");
                 page.Write(buffer, 0, count);
             }
-            return ParsePage(Encoding.UTF8.GetString(page.GetBuffer(), 0, (int)page.Length), item.Id);
+            return Encoding.UTF8.GetString(page.GetBuffer(), 0, (int)page.Length);
         }, ct);
 
     private static string ParsePage(string html, string id)

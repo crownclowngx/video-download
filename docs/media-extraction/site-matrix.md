@@ -7,7 +7,7 @@
 | 哔哩哔哩投稿、课程、合集、回放 | 自研 BiliSite | 访客、独立账号 | 原入口与各文件键 | 原站分轨、明文点播等 | 是 | 是 | 是 | 仅限实测范围，会员权益另验 | [阶段 C](../bilibili/phase-c-verification.md)，2026-12-17，5aeb01d 基线 |
 | 网易云课堂普通课程 | 自研 StudySite | 访客、独立账号 | 课程及课时 | MP4、合轨 TS 点播 | 是 | 是 | 是 | 已购入口、课件另验 | [双站验收](../study163-open163/verification.md)，2026-12-18，6bea499 |
 | 网易公开课分集 | 自研 OpenSite | 访客、独立账号 | 课程及分集 | MP4、合轨 TS 点播 | 是 | 是 | 是 | 真实账号权限另验 | [双站验收](../study163-open163/verification.md)，2026-12-18，6bea499 |
-| BIMSA 单视频、课件 | 自研 BimsaSite | 访客 | 视频编号、课件文件标识分别保存 | 官网公开 MP4、PDF、PPTX | 是 | 是 | 是 | 暂不支持续传或活动目录 | [单文件验收](../bimsa/download-investigation.md)，2026-12-19 |
+| BIMSA 活动、单视频、课件 | 自研 BimsaSite | 访客 | 活动概览版本、视频编号、课件文件标识分别保存 | Markdown、官网公开 MP4、PDF、PPTX | 是 | 是 | 是 | 已实测综合资料与单文件，整课仅预检。无续传 | [活动与单文件验收](../bimsa/download-investigation.md)，2026-12-19 |
 | YouTube 观看页、短链、Shorts | 专属 YouTubeSite | 访客、独立账号 | 规范观看页、v1:video:视频标识 | 独立 HTTPS H.264 + AAC → MP4 | 是 | 是 | 是 | 访客与登录均实测同一公开短片，受限对照待验，Shorts 仅测识别。要求可核验的表示、版本及长度 | [M1](progress.md)，2026-12-18，yt-dlp 2026.12.12 + EJS 0.9.0 |
 | YouTube PL、UU 列表 | 专属 YouTubeSite | 访客、独立账号 | 列表、视频与出现位置分开 | 同上 | 是 | 离线 | 否 | 公开 UU 列表双身份跨页，登录第 55 项预检后读取 16 KiB 视频。PL 与批量成品为夹具 | [M3](progress.md)，2026-12-18，yt-dlp 2026.12.12 |
 | Vimeo 普通页、播放器页 | VimeoAccount 已注册，VimeoSite 未注册 | 访客实测，官网登录待验 | 公开视频 ID 与角色 | 明文 HLS、静态 DASH 时间轴与序号 | 离线 | 离线 | 否 | 三条公开样本的提取器均要求登录，未取得播放流。密码、团队和受限嵌入未开放 | [M4–M5](progress.md)，2026-12-18，FFmpeg 8.1.2 |

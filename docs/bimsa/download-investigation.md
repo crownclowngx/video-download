@@ -1,6 +1,48 @@
-# BIMSA 单视频与课件下载
+# BIMSA 活动、单视频与课件下载
 
-桌面已注册 [BimsaSite](../../src/VideoDownload/Providers/Bimsa/BimsaSite.cs)。每条链接对应一个原格式文件，使用访客访问。多条地址可分行粘贴。软件不会按视频编号猜测讲义，也不会从讲义反查或下载视频。未接入活动目录、课程清单、启动同步或账号。
+桌面已注册 [BimsaSite](../../src/VideoDownload/Providers/Bimsa/BimsaSite.cs)。支持官网活动页、单视频与课件。多条地址可分行粘贴。访客访问，不需要登录、浏览器或本地课程清单。
+
+## 活动页使用方法
+
+从 [活动索引](https://bimsa.net/web/activities.html) 复制一个活动标题的地址，例如 [Moduli spaces of vector bundles: curve case](https://bimsa.net/activity/Modspaofvecbuncurcas/)。索引中的公开标记只能用于初筛，实际条目取决于活动页内容。软件不爬取整个索引。
+
+默认选中全部可用文件。可以单独选择综合、视频、课件，展开分组逐项选择，或关闭目录选项。默认保存结构如下。
+
+```text
+Moduli spaces of vector bundles_ curve case/
+├── 综合.md
+├── 视频/
+│   └── 10-13 88807.mp4
+└── 课件/
+    └── 10-13 88807.pdf
+```
+
+- [活动解析](../../src/VideoDownload/Providers/Bimsa/BimsaActivity.cs) 直接读取 HTML 内嵌的 JSON 值，不执行 JavaScript。先核对活动目录、编号和标题。未知模板或清单结构缺失时停止解析。
+- **课程** 的 `detailJSON` 为对象。独立读取 Vue 数据中的 `videos`、`notes`，保留原始次序。空 ID 加日期只展示排期，保留在综合资料中，选择器中禁用。已声明链接但网络请求失败的文件由预检单独报告。
+- **研讨班、讲座** 的 `detailJSON` 为数组，`talkJSON` 为报告列表。**会议、工作坊、学校** 常用 `details`、`talks`。按时间整理报告，分别核对视频和课件。会议模板要求逐场明确公开，研讨班未声明单场标记时按活动公开标记处理。只识别已支持的官方文件名。同一文件在当前活动中重复引用时只下载一次。
+- [综合资料](../../src/VideoDownload/Providers/Bimsa/BimsaMarkdown.cs) 可在选择页预览。收录课程基本信息、讲师、时间地点、先修要求、简介、大纲、参考资料、报告日程、官网资源链接和无文件的排期。跳过网页控件、会议密码、隐藏字段和脚本。以活动目录、编号、正文摘要重建综合资料。预检或执行时发现内容改变会要求重新解析，避免静默混合两个版本。
+- 文件键与单条入口一致。课件不依赖视频能否播放，不按日期或数组下标推断文件名。只有排期时仍可保存综合资料。站点清单交换、Git 启动同步和登录均未接入。
+
+### 联网抽查
+
+| 活动目录 | 视频 | 课件 | 实际情况 |
+| --- | ---: | ---: | --- |
+| Modspaofvecbuncurcas | 20 | 20 | 另有 4 个视频排期。综合资料经队列发布。完整预检通过 20 个视频、18 份 PDF，88821.pdf 和 88823.pdf 返回 404 |
+| AI-MatRes | 11 | 11 | 另有 1 个视频排期，全部文件预检通过，综合资料已发布 |
+| DeeLea | 24 | 24 | 课件全部为 PPTX |
+| AMinonRes | 4 | 4 | 研讨班逐场解析，全部预检通过 |
+| AdvHomTheVIII | 7 | 0 | 逐场核对后剔除未明确公开的链接 |
+| Colloquium | 19 | 15 | 同一活动兼有 PDF 和 PPTX |
+| MulAnaforStoDyn | 0 | 6 | 仅有讲义 |
+| QuaInfMatPri | 0 | 0 | 保留 16 个排期，只有综合资料可下载 |
+
+活动测试默认检查目录与综合资料，`--all` 额外预检全部文件，`--download` 对活动只实际下载综合 Markdown。未对整课进行批量下载。
+
+```powershell
+dotnet run --file tests/BimsaPublic.cs -c Release -- 'https://bimsa.net/activity/AI-MatRes/' --all --download
+```
+
+## 单文件入口
 
 | 输入 | 规范入口 | 稳定文件键 |
 | --- | --- | --- |
@@ -40,7 +82,7 @@ dotnet run --file tests/BimsaPublic.cs -c Release -- --download 'https://bimsa.n
 
 初次调研时仅读取 MP4 头部和部分区间，用本地 ffprobe 读取 moov 元数据，确认同一文件含 H.264 视频（3840×2160）和 AAC 双声道音频，时长约 1 小时 51 分 18 秒。播放器未提供 HLS、DASH 或独立轨道。未做完整解码或跨日有效性验证。播放器声明仅供学术学习交流，禁止在其他平台转载或商用，且隐藏下载按钮。访客可读取只说明技术可达，使用需遵守站方要求。
 
-## 3. 活动和讲次的关系（调研，未接入目录）
+## 3. 活动和讲次的关系
 
 1. 活动页加载 [activities.json](https://bimsa.net/json/activities.json)。外层对象的 `data` 是 JSON 字符串，需再次解析。以活动 ID 定位，按当前 `Folder` 进入 `/activity/{Folder}/`。列表的公开字段可能是字符串，显式判断值为 1。公开标记只能筛选候选，仍须检查文件是否存在。
 2. 课程页从内嵌数据读取 `detailJSON`、`videos`、`notes`。只解析数据，不执行网页脚本。主样例的 12 个视频位置中有 1 个 ID 为空，实际有 11 个视频和 11 份讲义。空 ID 跳过，不拼地址。研讨班如 [A Minicourse on Resurgence Theory](https://bimsa.net/activity/AMinonRes/) 使用 `talkJSON`，可复用下游取址规则。

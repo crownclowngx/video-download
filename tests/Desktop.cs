@@ -710,6 +710,21 @@ Click("下载队列");
 Controls<TextBox>().First().Text = "manuals";
 Click("解析链接");
 Expect("核对可用选项");
+void CheckUnpublished()
+{
+    Expect("尚未发布");
+    var pending = Controls<CheckBox>().Single(x => AutomationProperties.GetName(x) == "下期文档");
+    if (pending.IsEffectivelyEnabled || pending.IsChecked != false)
+        throw new Exception("只有排期的条目不可勾选");
+    Click("下期文档");
+    Expect("3 个文件");
+}
+CheckUnpublished();
+Click("切换主题");
+window.Width = 1280;
+window.Height = 850;
+CheckUnpublished();
+Console.WriteLine("PASS 深浅色与紧凑窗口的未发布条目禁用且不计入文件数");
 if (sampleSite.ManualChecks != 0) throw new Exception("打开说明书目录不应等待样本解析");
 Click("加入队列");
 Spin(400);
@@ -777,6 +792,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
         if (input == "manuals")
         {
             var guides = new Node("guides", "说明书");
+            guides.Children.Add(new("upcoming", "下期文档") { Note = "尚未发布" });
             for (int i = 0; i < 3; i++)
                 guides.Children.Add(new Node($"doc-{i}", $"文档 {i}")
                 {

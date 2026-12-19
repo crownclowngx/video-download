@@ -40,7 +40,7 @@ try
     Check(resolver.Prepare($"讲座 {page}，{direct}。").Select(r => r.Source.Site).SequenceEqual(["bimsa","bimsa"])
         && !site.Matches(page.Replace(".net", ".net.evil.org")) && !site.Matches(page.Replace("://", "://x@"))
         && !site.Matches(page + "&id=1") && !site.Matches(page.Replace(".mp4", ".pdf"))
-        && !site.Matches("https://bimsa.net/activity/AI-MatRes/"), "只认领官网单讲，支持分享文案");
+        && !site.Matches("https://bimsa.net/web/activities.html"), "单讲和分享文案不误认全站索引");
     var catalog = await site.Resolve(page, default);
     Check((await site.Resolve(direct, default)).Key == catalog.Key && catalog.Source == page
         && (await site.Resolve(page[..^4], default)).Key == catalog.Key
@@ -52,6 +52,77 @@ try
     Check(output.File == new ResourceRef("bimsa", "v1:video:52716") && output.Options == new Options()
         && result.RequiredBytes == handler.Video.Length && output.Path.EndsWith(".mp4")
         && budget.Bytes == handler.Sent && !budget.Busy, "单文件预检与共享预算");
+
+    const string activity = "https://bimsa.net/activity/AI-MatRes/";
+    Check(site.Matches(activity) && site.Matches(activity.TrimEnd('/')) && !site.Matches(activity + "other/")
+        && !site.Matches(activity.Replace("AI-MatRes", "AI%2FB")) && !site.Matches(activity + "?token=hidden")
+        && resolver.Prepare("课程 " + activity).Single().Source.Site == site.Id, "活动目录仅匹配单层官网路径");
+    var course = await site.Resolve(activity.TrimEnd('/'), default);
+    var selected = new Selection(course);
+    var entries = selected.Plan(folder.FullName);
+    var upcoming = course.Root.Walk().Single(n => n.Note == "仅排期，暂无视频");
+    var videoGroup = course.Root.Children.Single(x => x.Id == "videos");
+    Check(course.Source == activity && course.Title == "示例课程" && entries.Count == 3
+        && entries[0].Output.Path == Path.Combine(folder.FullName, "示例课程", "综合.md")
+        && entries[1].Output.Path.EndsWith(Path.Combine("视频", "01-01 52716.mp4"))
+        && entries[1].Output.File == output.File && entries[2].Output.Path.EndsWith(Path.Combine("课件", "01-01 52716.pdf"))
+        && entries[2].Output.File.Key == "v1:note:52716.pdf", "综合与两个子目录复用原有单文件键");
+    Check(videoGroup.Children.Count == 2 && videoGroup.Children.First() == upcoming && upcoming.File == null
+        && !upcoming.HasMore && !selected.Picked(upcoming, selected.Effective()), "保留排期和顺序，默认全选也不下载空日期");
+    selected.Select("videos");
+    selected.Toggle(upcoming, true, true);
+    Check(selected.Plan(folder.FullName).Single().Output.File == output.File, "视频范围和手动切换均排除排期");
+    selected.Select(upcoming.Id);
+    Check(selected.Plan(folder.FullName).Count == 0, "排期自身不产生文件");
+    selected.Select("notes");
+    Check(selected.Plan(folder.FullName).Single().Output.File == entries[2].Output.File, "课件范围只包含课件");
+    selected.Select(course.Root.Id);
+    var all = await Preflight.Check(selected, folder.FullName, sites, workspace, default);
+    Check(all.Ready.Count == 3 && all.Problems.Count == 0 && budget.Bytes == handler.Sent, "全选按有效文件预检并遵守共享预算");
+    handler.MissingPdf = true;
+    var partialCourse = await Preflight.Check(selected, folder.FullName, sites, workspace, default);
+    Check(partialCourse.Ready.Count == 2 && partialCourse.Problems.Single().Contains("404")
+        && partialCourse.Ready.All(x => x.Node.File!.TypeId != "note"), "官网失效课件单独报错，保留视频和综合资料");
+    handler.MissingPdf = false;
+    var overview = entries[0].Output;
+    var markdown = (await site.Preview(entries[0].Node.File!, new(), default))!.Text!;
+    Check(markdown.Contains("第一周\n\n第二周") && markdown.Contains("讲者甲") && markdown.Contains("Tue")
+        && markdown.Contains("仅排期") && markdown.Contains(page) && markdown.Contains("/doc/notes/52716.pdf")
+        && !markdown.Contains("private") && !markdown.Contains("<script"), "综合资料含日程、讲师和资源索引，排除脚本及会议凭据");
+    var work = Directory.CreateDirectory(Path.GetDirectoryName(overview.Path)!).FullName;
+    await site.Download(overview, work, false, new Meter(), default);
+    Check(File.ReadAllText(overview.Path) == markdown, "综合文件与预览一致");
+    handler.Activity = Responses.Course.Replace("第一周", "新内容");
+    await Fails<InvalidDataException>(() => site.Download(overview, work, false, new Meter(), default), "官网更新后不混用旧版清单");
+    handler.Activity = Responses.Course.Replace("videos:", "removed:");
+    await Fails<InvalidDataException>(() => site.Resolve(activity, default), "缺少预期数组时不静默缺项");
+    handler.Activity = Responses.Course.Replace("AI-MatRes", "different");
+    await Fails<InvalidDataException>(() => site.Resolve(activity, default), "拒绝活动目录错配");
+    handler.Activity = Responses.Course.Replace("\"52716.mp4\"", "null").Replace("\"52716.pdf\"", "null");
+    var onlyDates = await site.Resolve(activity, default);
+    Check(new Selection(onlyDates).Plan(work).Single().Node.Id == "overview"
+        && onlyDates.Root.Walk().Count(n => n.Note != null) == 4 && onlyDates.Scopes.Length == 2,
+        "仅有排期时仍能浏览日期，下载范围仅含综合资料");
+    handler.Activity = """
+        let detailJSON = [{"ID":"9","Folder":"AI-MatRes","Title":"研讨班","Notes Public":1,"Video Public":"1"}];
+        let talkJSON = [
+          {"ID":"1","Title":"晚场","Speaker":"乙","Date":"2025-01-02","Notes":"52716.pptx","Video":null},
+          {"ID":"2","Title":"早场","Date":"2025-01-01","Video":"52716.mp4","Notes":null}];
+        """;
+    var seminar = await site.Resolve(activity, default);
+    Check(new Selection(seminar).Plan(work).Count == 3
+        && seminar.Root.Children[1].Children.First().Title.Contains("早场")
+        && seminar.Root.Children[1].Children.Last().File == null, "研讨班按报告时间排序，课件无需对应视频");
+    handler.Activity = """
+        let details = [{"ID":"9","Folder":"AI-MatRes","Title":"工作坊","Notes Public":"1","Video Public":"1"}];
+        let talks = [{"ID":"1","Video":"1.mp4","Notes":"1.pdf","Video Public":0,"Notes Public":"1"},
+                     {"ID":"2","Video":"2.mp4","Notes":"2.pdf","Video Public":"1","Notes Public":null},
+                     {"ID":"3","Video":"3.mp4","Notes":"3.pdf","Notes Public":"0"}];
+        """;
+    var workshop = await site.Resolve(activity, default);
+    Check(new Selection(workshop).Plan(work).Skip(1).Select(x => x.Output.File.Key)
+        .SequenceEqual(["v1:video:2", "v1:note:1.pdf"]), "会议按每场报告分别核对公开标志");
+    handler.Activity = Responses.Course;
 
     const string note = "https://bimsa.net/doc/notes/52716.pdf";
     var pdf = await site.Resolve(note + "?id=0.8247698998705896", default);
@@ -174,6 +245,14 @@ sealed class Budget : ITransferBudget, IDisposable
 
 sealed class Responses : HttpMessageHandler
 {
+    public const string Course = """
+        detailJSON = {"ID":"1857","Folder":"AI-MatRes","Category":"Course","Title":"示例课程","Syllabus":"第一周<br>第二周",
+        "Reference":"文献 ] } ; <script>private</script>","Organizer":"[{\"Name\":\"讲者甲\"}]",
+        "Schedule":"[{\"Weekday\":\"Tue\",\"Online PW\":\"private\"}]","Video Public":"1","Notes Public":"1"};
+        data: {notes: [{"ID":"52716.pdf","Date":"01-01"}]}
+        data: {videos: [{"ID":null,"Date":"12-31"},{"ID":"52716.mp4","Date":"01-01"},{"ID":"52716.mp4","Date":"01-01"}]}
+        """;
+    public string Activity = Course;
     public const string Html = """
         source.src = "/class/postVideo.php?id="+ido;//"/video/"+ido;
         cid = 52716;
@@ -200,6 +279,7 @@ sealed class Responses : HttpMessageHandler
     }
     public int Extra;
     public bool WrongRange;
+    public bool MissingPdf;
     public long Sent;
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
@@ -208,10 +288,14 @@ sealed class Responses : HttpMessageHandler
         var response = new HttpResponseMessage(Status);
         switch (request.RequestUri!.AbsoluteUri)
         {
+            case "https://bimsa.net/activity/AI-MatRes/":
+                response.Content = new StringContent(Activity);
+                break;
             case "https://bimsa.net/bimsavideo.html?id=52716.mp4":
                 response.Content = new StringContent(Page);
                 break;
             case "https://bimsa.net/doc/notes/52716.pdf":
+                if (MissingPdf) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
                 FileResponse(Pdf, "application/pdf");
                 break;
             case "https://bimsa.net/doc/notes/52716.pptx":

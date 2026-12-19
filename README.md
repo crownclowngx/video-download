@@ -19,7 +19,7 @@
 | [哔哩哔哩](docs/bilibili/phase-b-verification.md) | 独立自研 | 选择投稿分 P、合集、系列、剧集、课程、互动视频路径、音频、歌单和已结束的直播回放 | 画质、音轨、附件和回放时段取决于站点返回结果与账号权限 |
 | [网易云课堂](docs/study163-open163/verification.md) | 独立自研 | 展开普通课程，按课时选择视频，保存为 MP4 | 暂未接入已购课程列表、课件和字幕 |
 | [网易公开课](docs/study163-open163/verification.md) | 独立自研 | 从单集链接定位课程，选择需要的分集，保存为 MP4 | 目前只支持分集视频，真实账号下的访问权限仍待验证 |
-| [BIMSA](docs/bimsa/download-investigation.md) | 独立自研 | 粘贴[单讲播放页](https://bimsa.net/bimsavideo.html?id=52716.mp4)或[课件链接](https://bimsa.net/doc/notes/52716.pdf)，免登录保存公开 MP4、PDF、PPTX | 每条链接对应一个文件，不展开活动目录。中断后需确认从头下载 |
+| [BIMSA](docs/bimsa/download-investigation.md) | 独立自研 | 粘贴[活动页](https://bimsa.net/activity/Modspaofvecbuncurcas/)选择综合 Markdown、视频和课件，也可粘贴[单讲](https://bimsa.net/bimsavideo.html?id=52716.mp4)或[课件](https://bimsa.net/doc/notes/52716.pdf)链接 | 访客访问公开 MP4、PDF、PPTX。仅排期的条目不可选，传输中断需确认重下 |
 | [YouTube](docs/media-extraction/progress.md) | yt-dlp 深度适配 | 识别观看页、短链、Shorts 和 PL、UU 播放列表，按画质上限选择视频并保存为 MP4 | 需要可校验的 H.264 视频轨和 AAC 音轨。单条已有成品实测，整表批量下载仍待完整在线验证 |
 | [Vimeo](src/VideoDownload/Providers/Vimeo/) | yt-dlp 专属适配验证中 | 设置中已提供独立网页登录，HLS、DASH 下载已做离线测试 | **尚未开放下载**，待真实授权样本验证 |
 | 其他网页 | yt-dlp 通用解析 | **暂无已开放站点** | 计划仅处理没有专属适配器认领的公开网页，默认使用访客身份 |
@@ -42,7 +42,7 @@
 | 更多国内慕课平台 | 以学堂在线等平台为候选，评估课程目录、课时视频、字幕和配套课件能否按章整理 | 候选调研 |
 | 钉钉 | 从培训或课堂回放链接定位场次，核对组织、账号和回放的保存权限 | 候选调研 |
 | 腾讯系平台 | 先评估腾讯会议云录制的分享链接、访问范围和下载权限，再评估其他教学视频来源 | 候选调研 |
-| BIMSA 学术讲座 | 通过课程清单将同一讲次的 PDF、PPTX 与视频关联 | 已接入单视频和独立课件，清单协议待定 |
+| BIMSA 学术讲座 | 探索可复用的离线课程清单 | 已支持直接解析官网活动页，清单协议待定 |
 | 已支持的平台 | 补充网易课程附件和已购课程入口，继续验证 YouTube 大列表、账号切换与中断恢复 | 见[网易双站计划](docs/study163-open163/implementation-plan.md)和[解析进度](docs/media-extraction/progress.md) |
 
 通用解析开放前，还需完善解析进程的网络隔离、嵌入页面深度和请求总量限制，再用不同来源验证成功下载与失败提示。需要独立登录、课程目录或特殊输出规则的平台，将继续采用专属适配。详见[多站点解析设计](docs/media-extraction/design.md)和[分阶段计划](docs/media-extraction/plan.md)。
