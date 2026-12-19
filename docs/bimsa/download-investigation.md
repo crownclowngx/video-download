@@ -1,10 +1,34 @@
-# BIMSA 公开视频与课件下载方案（调研稿）
+# BIMSA 单视频与课件下载
 
-范围限于官网公开资源的定位、取址、传输和校验。清单文件结构、界面、登录和非公开资源留待另议。本次未修改应用或公共契约。
+桌面已注册 [BimsaSite](../../src/VideoDownload/Providers/Bimsa/BimsaSite.cs)。每条链接对应一个原格式文件，使用访客访问。多条地址可分行粘贴。软件不会按视频编号猜测讲义，也不会从讲义反查或下载视频。未接入活动目录、课程清单、启动同步或账号。
 
-**结论**　实测访客可以读取视频字节和完整 PDF、PPTX。课件可以沿用固定文件能力。两个课程的播放器都指向单个 MP4，主样例已证实为渐进式音视频整片。[现行媒体接入约定](../media-extraction/design.md)排除此类来源。建议单独评审是否允许 BIMSA 直接保存官网唯一公开播放文件，决定前仅报告视频来源类型，保持视频不可提交。分段请求不会改变媒体类型。
+| 输入 | 规范入口 | 稳定文件键 |
+| --- | --- | --- |
+| [单讲播放页](https://bimsa.net/bimsavideo.html?id=52716.mp4)或同编号的 `/class/postVideo.php?id=52716.mp4` | `https://bimsa.net/bimsavideo.html?id=52716.mp4` | `v1:video:52716` |
+| [带随机参数的 PDF](https://bimsa.net/doc/notes/52716.pdf?id=0.8247698998705896) | `https://bimsa.net/doc/notes/52716.pdf` | `v1:note:52716.pdf` |
+| [PPTX](https://bimsa.net/doc/notes/29250.pptx) | `https://bimsa.net/doc/notes/29250.pptx` | `v1:note:29250.pptx` |
 
-## 1. 可复测样例
+**视频。** 本站特例仅允许播放器明确声明的公开合轨 MP4。与[多站点解析设计](../media-extraction/design.md)中的通用提取器隔离。解析、预检和执行分别核对官网播放页的播放路径、当前讲次和唯一的文件标识。标题含日期，原画质保存，不转码。没有匹配项、受限或播放方式改变时停止，不查找原文件、备份或其他平台。
+
+**课件。** 只接受 `/doc/notes/{数字}.pdf` 和 `/doc/notes/{数字}.pptx`，去掉网页附带的随机 `?id=...`。单独以编号命名，保留原后缀。无须访问播放页或准备媒体工具。
+
+**传输。** [BimsaClient](../../src/VideoDownload/Providers/Bimsa/BimsaClient.cs) 使用固定官网 HTTPS 路径，不跟随跳转。预检用前 12 字节核对文件头、类型、响应区间和总长度。执行时单连接完整 GET，经共享预算写入暂存，长度须匹配本次响应。视频由 MediaTools 检查 MP4 容器、分辨率和一条视频加一条音频，官网未提供可信预期时长。PDF 检查文件头尾，PPTX 检查 ZIP 目录和必要文档项。校验成功后由队列发布。两类文件中断后均需确认从头下载，不拼接旧数据。
+
+## 1. 实测与复现
+
+- `52716` 播放页与接口可定位 2025-06-20 的 Geometric approach to random matrices and asymptotic representation theory。访客预检 281,622,554 字节。PDF 带与不带随机参数的区间响应 ETag、总长和头部相同，带参数入口完整下载并发布 1,345,996 字节。
+- `88850.mp4` 经真实队列完整下载 282,253,780 字节，FFprobe 校验和队列发布通过。`29250.pptx` 经真实队列下载、校验和发布 286,216 字节。
+- [离线回归](../../tests/Bimsa.cs) 覆盖分享文案、入口规范化、独立课件、错误讲次、权限拒绝、类型不符、传输中断、重下确认和本地媒体校验。需要本地 FFmpeg 与 FFprobe，可通过 `SHILIU_FFMPEG_DIR` 指定。
+- [访客回归](../../tests/BimsaPublic.cs) 默认仅做预检。加 `--download` 使用临时工作区跑完整队列，退出时清理样例。
+
+```powershell
+dotnet run --file tests/Bimsa.cs -c Release
+dotnet run --file tests/BimsaPublic.cs -c Release -- 'https://bimsa.net/bimsavideo.html?id=52716.mp4'
+dotnet run --file tests/BimsaPublic.cs -c Release -- --download 'https://bimsa.net/doc/notes/52716.pdf?id=0.8247698998705896'
+dotnet run --file tests/BimsaPublic.cs -c Release -- --download 'https://bimsa.net/bimsavideo.html?id=88850.mp4'
+```
+
+## 2. 官网样例与调研记录
 
 从 [BIMSA Activities](https://bimsa.net/web/activities.html) 进入 [AI-Assisted Mathematical Research](https://bimsa.net/activity/AI-MatRes/)，活动 ID 为 `1884`。选取 2026-09-29 的 [Ce Shen 讲次](https://bimsa.net/bimsavideo.html?id=88850.mp4)，讲次 ID 为 `88850`。以下请求均未携带账号、Cookie 或 Referer。
 
@@ -14,9 +38,9 @@
 | [讲次 PDF](https://bimsa.net/doc/notes/88850.pdf) | `GET /doc/notes/88850.pdf` | 全量读取 3,504,642 字节，文件头为 `%PDF-1.7`，尾部有 `%%EOF`。有强 ETag 和 Last-Modified |
 | [Deep Learning](https://bimsa.net/activity/DeeLea/) 的 [PPTX](https://bimsa.net/doc/notes/29250.pptx) | `GET /doc/notes/29250.pptx` | 全量读取 286,216 字节，ZIP 校验通过，含演示文稿主文件和 10 张幻灯片。[对应播放器](https://bimsa.net/bimsavideo.html?id=29250.mp4) 使用相同视频接口，开头请求返回 206 |
 
-主样例仅读取 MP4 头部和部分区间，用本地 ffprobe 读取 moov 元数据，确认同一文件含 H.264 视频（3840×2160）和 AAC 双声道音频，时长约 1 小时 51 分 18 秒。播放器未提供 HLS、DASH 或独立轨道。未做全片传输、完整解码或跨日有效性验证。播放器声明仅供学术学习交流，禁止在其他平台转载或商用，且隐藏下载按钮。访客可读取只说明技术可达，使用需遵守站方要求。
+初次调研时仅读取 MP4 头部和部分区间，用本地 ffprobe 读取 moov 元数据，确认同一文件含 H.264 视频（3840×2160）和 AAC 双声道音频，时长约 1 小时 51 分 18 秒。播放器未提供 HLS、DASH 或独立轨道。未做完整解码或跨日有效性验证。播放器声明仅供学术学习交流，禁止在其他平台转载或商用，且隐藏下载按钮。访客可读取只说明技术可达，使用需遵守站方要求。
 
-## 2. 从活动定位到实际请求
+## 3. 活动和讲次的关系（调研，未接入目录）
 
 1. 活动页加载 [activities.json](https://bimsa.net/json/activities.json)。外层对象的 `data` 是 JSON 字符串，需再次解析。以活动 ID 定位，按当前 `Folder` 进入 `/activity/{Folder}/`。列表的公开字段可能是字符串，显式判断值为 1。公开标记只能筛选候选，仍须检查文件是否存在。
 2. 课程页从内嵌数据读取 `detailJSON`、`videos`、`notes`。只解析数据，不执行网页脚本。主样例的 12 个视频位置中有 1 个 ID 为空，实际有 11 个视频和 11 份讲义。空 ID 跳过，不拼地址。研讨班如 [A Minicourse on Resurgence Theory](https://bimsa.net/activity/AMinonRes/) 使用 `talkJSON`，可复用下游取址规则。
@@ -24,7 +48,7 @@
 4. 当前播放器将 `Video` 作为查询参数交给 `/class/postVideo.php`，使用 GET。播放计数请求不参与取址。只识别已验证的播放器规则，不猜扩展名，不尝试替代原文件路径。
 5. 公开课件使用页面明确给出的 `Notes` 或附件 ID 及原后缀，按路径段编码后请求 `/doc/notes/{Notes}`。样例无需页面附加的随机查询参数。不得从视频文件名推导课件。非公开、特殊授权及无法判断公开性的分支不套用此规则。
 
-## 3. 固化什么，变化后怎么办
+## 4. 后续课程清单调研（待讨论）
 
 建议固化活动 ID、讲次 ID、资源类型和官网给出的文件标识，保留活动页或播放页作为复查入口。独立课件缺少讲次关联时用活动 ID 和附件标识定位。标题和日期只作辅助核对。实际传输 URL 由 BIMSA 适配器在预检和执行时重新生成，不把临时地址、凭据和解析原文写入任务、历史或日志。
 
@@ -35,10 +59,4 @@
 | 播放器改成 HLS、DASH、第三方嵌入或其他协议 | 根据页面声明和真实响应重新识别。仅使用已实现且通过验证的策略，不沿用 MP4 断点，不自动改绑处理方 |
 | 404、410 或返回 HTML | 重新解析原入口一次，仍缺失则报告失效。登录页、401、403 或明确受限直接报告访问条件，不换源。429 和暂时性网络错误按有限退避重试 |
 
-## 4. 传输和验收
-
-- **课件**　首版支持公开 PDF、PPTX。默认单连接完整 GET 到暂存。校验响应长度、实际格式和原后缀，拒绝 HTML、空文件和截断文件。PDF 检查文件头、尾及可读性，PPTX 核对 ZIP 和演示文稿结构。课件可独立下载和重试。
-- **续传**　有强 ETag 时可用 Range 和 If-Range。样例 PDF 在 ETag 匹配时返回 206 且与完整文件对应区间一致，故意传入不匹配值时返回 200。仅在 206 的起止偏移、总长和版本均吻合时追加，200 从头写，416 重新核对。无可靠版本标识时从头重下。
-- **视频（待决策）**　如果明确允许该站的公开整片，首版只支持播放器直接声明的单一公开 MP4。单连接顺序 GET，不并发拼块。样例缺少版本验证器，中断后从头重下。以实际 MP4 结构、总长度、本地音视频轨道和时长校验成品。保留原始画质，不提供未经验证的清晰度选项。若维持现行约定，视频返回无合适播放流，课件仍可提交。
-- **工程接入**　建议仅在 `Providers/Bimsa` 内完成识别、取址、协议判断和断点处理。静态注册，复用现有预检、C# 共享传输预算、暂存、MediaTools 本地媒体校验和队列发布。已认领的失败不转交通用入口。当前样例无需 yt-dlp 或登录适配器。
-- **落地前回归**　覆盖空 ID、只有附件、相同日期多个讲次、PDF 与 PPTX、原地址返回登录页、同名换版、Range 被忽略、协议改变和视频不可提交时课件独立成功。若允许视频整片，另验真实全片长度、轨道、时长、中断重下及发布。
+课件后续可考虑用强 ETag 搭配 Range、If-Range。样例 PDF 在 ETag 匹配时返回 206 且与完整文件对应区间一致，故意传入不匹配值时返回 200。只有 206 的起止偏移、总长和版本都吻合时才可以追加。当前未实现续传。

@@ -12,13 +12,27 @@ internal sealed class Track(PlaybackTrack source, string fingerprint)
     public string Fingerprint => fingerprint;
     public int Quality => Math.Min(source.Width ?? 0, source.Height ?? 0);
 
+    private static bool Allowed(Uri uri) =>
+        uri.IsAbsoluteUri && uri.Scheme == "https" && uri.UserInfo == "" && uri.IsDefaultPort
+        && uri.IdnHost.EndsWith(".googlevideo.com", StringComparison.OrdinalIgnoreCase)
+        && uri.AbsolutePath == "/videoplayback" && uri.Fragment == "";
+
+    // 跳转可以更换 CDN 和签名，但不能更换资源、表示或版本，也不能覆盖请求的 Range。
+    public bool SameTrack(Uri target)
+    {
+        if (!Allowed(target)) return false;
+        var original = HttpUtility.ParseQueryString(source.Address.Query);
+        var next = HttpUtility.ParseQueryString(target.Query);
+        return next["range"] == null && next["id"] == original["id"]
+            && next["itag"] == original["itag"] && next["clen"] == original["clen"]
+            && next["lmt"] == original["lmt"];
+    }
+
     public static Track? Parse(string id, PlaybackTrack track)
     {
         var uri = track.Address;
         if (track.Protected || track.Protocol != "https" || track.Bytes is not (> 0 and <= long.MaxValue / 2)
-            || !uri.IsAbsoluteUri || uri.Scheme != "https" || uri.UserInfo != "" || !uri.IsDefaultPort
-            || !uri.IdnHost.EndsWith(".googlevideo.com", StringComparison.OrdinalIgnoreCase)
-            || uri.AbsolutePath != "/videoplayback" || uri.Fragment != ""
+            || !Allowed(uri)
             || track.UserAgent?.Any(c => c < 32 || c > 126) == true)
             return null;
         var query = HttpUtility.ParseQueryString(uri.Query);

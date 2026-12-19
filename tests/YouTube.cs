@@ -263,7 +263,8 @@ try
         var work = Directory.CreateDirectory(local.Location("isolated")).FullName;
         output = output with { Path = Path.Combine(work, "finished.mp4") };
         Task Run(bool restart = false) => site.Download(output, work, restart, new Progress<Transfer>(), ct);
-        foreach (string fault in new[] { "200", "wrong", "short" })
+        foreach (string fault in new[] { "200", "wrong", "short", "redirect-foreign", "redirect-version",
+            "redirect-id", "redirect-range", "redirect-missing", "redirect-loop", "redirect-200" })
         {
             fixture.Fault = fault;
             await Reject<InvalidDataException>(() => Run());
@@ -311,8 +312,9 @@ try
         var saved = resumed.Jobs.Single();
         resumed.Pump();
         Check(saved.State == Status.Paused && !File.Exists(entry.Output.Path), "手动暂停，重载队列不自动下载");
-        fixture.Fault = "";
+        fixture.Fault = "redirect";
         fixture.Starts.Clear();
+        budget.Hosts.Clear();
         resumed.Resume(saved, Status.Paused);
         resumed.Pump();
         while (saved.Finished == null || !resumed.Idle)
@@ -320,7 +322,11 @@ try
             if (saved.State is Status.Failed or Status.Restart) throw new Exception(saved.Files.Single().Error);
             await Task.Delay(20, ct);
         }
-        Check(fixture.Starts.First() == 524288 && File.Exists(entry.Output.Path), "重建工作区与队列后续传并发布");
+        Check(fixture.Starts.Take(2).SequenceEqual([524288L, 524288L])
+            && budget.Hosts.Take(2).SequenceEqual(["test.googlevideo.com", "next.googlevideo.com"])
+            && budget.Hosts.Count(h => h == "test.googlevideo.com") == 1
+            && budget.Active == 0 && File.Exists(entry.Output.Path),
+            "重建工作区后续传，302 跨主机重新申请配额并保留偏移，后续分块复用已校验地址");
         ranges = 2;
         var parallel = Directory.CreateDirectory(local.Location("parallel")).FullName;
         var parallelOutput = output with { Path = Path.Combine(parallel, "result.mp4") };
@@ -474,11 +480,13 @@ static async Task Reject<T>(Func<Task> run) where T : Exception
 sealed class Meter(ITransferBudget inner) : ITransferBudget
 {
     public int Active;
+    public List<string> Hosts = [];
     public long Bytes;
     public int MiB => inner.MiB;
     public async Task<IDisposable> Acquire(string host, CancellationToken ct)
     {
         var lease = await inner.Acquire(host, ct);
+        lock (Hosts) Hosts.Add(host);
         Interlocked.Increment(ref Active);
         return new Release(() => { Interlocked.Decrement(ref Active); lease.Dispose(); });
     }
@@ -540,7 +548,7 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
             var domain = Fault == "foreign" ? "googlevideo.com.example" : "test.googlevideo.com";
             var version = Fault == "no-version" ? "" : Version.ToString();
             return new() {
-                Address = new($"https://{domain}/videoplayback?itag={(picture ? 1 : 2)}&clen={size}&lmt={version}&sig=private-value"),
+                Address = new($"https://{domain}/videoplayback?itag={(picture ? 1 : 2)}&clen={size}&lmt={version}&id=stable&sig=private-value"),
                 Protocol = "https", Bytes = size, Video = picture ? "avc1.42" : "none",
                 Audio = picture && !full ? "none" : "mp4a.40.2", Protected = drm || Fault == "protected",
                 Width = picture ? 640 : null, Height = picture ? (drm || full ? 480 : 360) : null
@@ -558,6 +566,29 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
         var start = (int)range.From!.Value;
         var end = (int)range.To!.Value;
         lock (Starts) Starts.Add(start);
+        if (Fault.StartsWith("redirect"))
+        {
+            if (request.Headers.Authorization != null || request.Headers.Contains("Cookie"))
+                throw new Exception("跳转携带身份");
+            if (request.RequestUri.Host == "test.googlevideo.com" || Fault == "redirect-loop")
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+                var to = request.RequestUri.AbsoluteUri.Replace("test.googlevideo.com", "next.googlevideo.com");
+                if (Fault != "redirect-missing")
+                    redirect.Headers.Location = new Uri(Fault switch
+                    {
+                        "redirect-foreign" => to.Replace("next.googlevideo.com", "next.googlevideo.com.invalid"),
+                        "redirect-version" => to.Replace("lmt=", "lmt=9"),
+                        "redirect-id" => to.Replace("id=stable", "id=other"),
+                        "redirect-range" => to + "&range=0-100",
+                        "redirect-loop" => to + "&hop=next",
+                        _ => to
+                    });
+                return Task.FromResult(redirect);
+            }
+            if (request.RequestUri.Host != "next.googlevideo.com")
+                throw new Exception("越界跳转");
+        }
         if (Fault == "out-of-order" && start == 0 && request.RequestUri.Query.Contains("itag=1"))
             return WaitUntilCancelled(ct);
         if (Fault == "wait" && start > 0)
@@ -567,7 +598,7 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
         }
         if (Fault == "pause" && start > 0) { Pause!.Cancel(); ct.ThrowIfCancellationRequested(); }
         if (Fault == "expire") { Fault = ""; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)); }
-        var result = new HttpResponseMessage(Fault == "200" ? HttpStatusCode.OK : HttpStatusCode.PartialContent)
+        var result = new HttpResponseMessage(Fault is "200" or "redirect-200" ? HttpStatusCode.OK : HttpStatusCode.PartialContent)
         {
             Content = new ByteArrayContent(bytes, start, end - start + (Fault == "short" ? 0 : 1))
         };

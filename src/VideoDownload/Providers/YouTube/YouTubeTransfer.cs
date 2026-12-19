@@ -52,7 +52,7 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                     var buffer = owner.Memory[..length];
                     int reported = 0;
                     long start = (long)index * Block;
-                    var tag = await ReadBlock(target.Track, start, buffer, (offset, n) =>
+                    var tag = await ReadBlock(target, start, buffer, (offset, n) =>
                     {
                         lock (meter)
                         {
@@ -133,6 +133,8 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
         private Checkpoint point = checkpoint;
         private string?[] original = [];
         public Track Track => track;
+        // 仅本轮传输复用通过完整响应校验的地址。刷新播放轨时随 TrackFile 丢弃。
+        public volatile Uri Address = track.Source.Address;
         public long Verified { get; private set; }
         public void Dispose() => handle.Dispose();
 
@@ -197,22 +199,37 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
     private static string Hash(ReadOnlySpan<byte> buffer) =>
         Convert.ToHexString(SHA256.HashData(buffer));
 
-    private async Task<string?> ReadBlock(Track track, long start, Memory<byte> block,
+    private async Task<string?> ReadBlock(TrackFile target, long start, Memory<byte> block,
         Action<int, int> report, CancellationToken ct)
     {
-        for (int retry = 0; ; retry++)
+        var track = target.Track;
+        var address = target.Address;
+        int retry = 0, hops = 0;
+        while (true)
         {
             try
             {
-                using var lease = await budget.Acquire(track.Source.Address.IdnHost, ct);
+                using var lease = await budget.Acquire(address.IdnHost, ct);
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var end = start + block.Length - 1;
-                using var request = new HttpRequestMessage(HttpMethod.Get, track.Source.Address);
+                using var request = new HttpRequestMessage(HttpMethod.Get, address);
                 request.Headers.Range = new RangeHeaderValue(start, end);
                 if (track.Source.UserAgent is { } agent)
                     request.Headers.TryAddWithoutValidation("User-Agent", agent);
                 timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Redirect
+                    or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
+                {
+                    if (response.Headers.Location is not { } location
+                        || !Uri.TryCreate(address, location, out var next) || !track.SameTrack(next))
+                        throw new InvalidDataException("播放跳转目标无效或轨道信息不一致，已保留断点。");
+                    if (++hops > 3 || next == address)
+                        throw new InvalidDataException("播放服务器重复跳转，已保留断点，请稍后继续。");
+                    // 释放本轮响应及主机配额后，重新申请目标主机配额并发送相同的字节范围。
+                    address = next;
+                    continue;
+                }
                 if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Gone or HttpStatusCode.Unauthorized)
                     throw new Expired();
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -224,7 +241,7 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                 if (response.StatusCode != HttpStatusCode.PartialContent || range?.Unit != "bytes"
                     || range.From != start || range.To != end || range.Length != track.Size
                     || headers.ContentLength != block.Length || headers.ContentEncoding.Count != 0)
-                    throw new InvalidDataException("服务器未返回准确的分段范围和长度，已停止拼接。");
+                    throw new InvalidDataException($"播放分段范围或长度不符（HTTP {(int)response.StatusCode}），已保留断点。");
                 // 版本以站点表示和 lmt 为基础，若响应另有强 ETag 则同时核验，不保存原始头。
                 var tag = response.Headers.ETag is { IsWeak: false } etag
                     ? Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(etag.Tag))) : null;
@@ -248,6 +265,7 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                     await budget.Wait(extra, ct);
                     throw new InvalidDataException("播放分段超出预期长度。");
                 }
+                if (hops > 0) target.Address = address;
                 return tag;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested
@@ -255,7 +273,7 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
             {
                 if (retry >= 2)
                     throw new InvalidOperationException("读取播放分段失败，请检查网络后重试。");
-                await Task.Delay(500 << retry, ct);
+                await Task.Delay(500 << retry++, ct);
             }
         }
     }

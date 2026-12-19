@@ -7,6 +7,7 @@ using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Providers.Bilibili;
+using VideoDownload.Providers.Bimsa;
 using VideoDownload.Providers.NetEase;
 using VideoDownload.Providers.Open163;
 using VideoDownload.Providers.Study163;
@@ -42,6 +43,8 @@ public partial class App : Application
                     p.GetRequiredService<ExtractionTools>().Prepare, TimeSpan.FromSeconds(60), parallel: 6))
                 .AddSingleton<IMediaExtractor, MediaExtractor>()
                 .AddBilibili()
+                .AddSingleton<BimsaClient>()
+                .AddSingleton<ISite, BimsaSite>()
                 .AddSingleton<CourseHttp>()
                 .AddSingleton<CourseTransfer>()
                 .AddSingleton<StudyAccount>()
