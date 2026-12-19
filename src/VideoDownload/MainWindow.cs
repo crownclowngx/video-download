@@ -21,7 +21,7 @@ public partial class MainWindow : Window
     private readonly Sites sites;
     private readonly InputResolver inputs;
     private readonly DownloadQueue queue;
-    private readonly Settings settings;
+    private readonly AppPreferences settings;
     private readonly MediaTools mediaTools;
     private readonly IExtractionManagement? extraction;
     private readonly Bandwidth bandwidth;
@@ -33,7 +33,7 @@ public partial class MainWindow : Window
     private ContentControl Modal => view.Modal;
     private Grid Shell => view.Shell;
     private Border Shade => view.Shade;
-    private readonly Workspace workspaceRef;
+    private readonly IUserWorkspace workspaceRef;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? busy;
@@ -51,13 +51,13 @@ public partial class MainWindow : Window
     private readonly string[] titles = ["下载队列", "历史记录", "资源库"];
     private readonly string[] icons = ["queue", "history", "lib"];
 
-    public MainWindow(Sites sites, DownloadQueue queue, Workspace workspace, MediaTools mediaTools,
+    public MainWindow(Sites sites, DownloadQueue queue, IUserWorkspace workspace, MediaTools mediaTools,
         InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary, IExtractionManagement? extraction = null)
     {
         this.sites = sites;
         this.inputs = inputs;
         this.queue = queue;
-        settings = workspace.Data;
+        settings = workspace.Preferences;
         this.mediaTools = mediaTools;
         this.extraction = extraction;
         this.bandwidth = bandwidth;
@@ -372,7 +372,7 @@ public partial class MainWindow : Window
             );
             if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } path)
                 return;
-            Workspace.CheckDirectory(path, 0);
+            workspaceRef.Storage.CheckDirectory(path, 0);
             if (global)
             {
                 settings.Directory = path;

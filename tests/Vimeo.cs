@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Extraction;
@@ -38,10 +39,10 @@ try
         Check(isolated.Account == null && !File.Exists(data.Location("vimeo.session")),
             "第三方页面的同名模拟数据不能代替 Vimeo 身份");
     }
-    var workspace = new Workspace(data);
+    var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
     var tools = workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
         ?? LocalData.Default().Location("tools/8.1.2");
-    var media = new MediaTools(data, workspace);
+    var media = new MediaTools(data, workspace.Preferences);
     using var fixture = new Server();
     using var transport = new VimeoTransfer(new Bandwidth(), fixture);
     var site = new VimeoSite(fixture, transport, media);

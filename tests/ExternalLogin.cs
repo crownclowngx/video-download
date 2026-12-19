@@ -18,12 +18,12 @@ AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOp
     { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var folder = Directory.CreateTempSubdirectory("shiliu-campus-");
 var local = new LocalData(folder.FullName);
-var workspace = new Workspace(local);
+var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
 var campus = new Campus();
 var sites = new Sites([], [campus]);
-var storage = new TemporaryCleanup(workspace);
+var storage = new TemporaryCleanup(workspace, new TemporaryDirectory());
 var queue = new DownloadQueue(sites, workspace, storage);
-var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace),
+var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace.Preferences),
     new InputResolver(sites), new Bandwidth(), storage);
 IEnumerable<T> Visible<T>() where T : Control => window.GetVisualDescendants().OfType<T>()
     .Where(c => c.IsEffectivelyVisible);

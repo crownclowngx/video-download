@@ -26,14 +26,14 @@ try
 {
     var root = folder.FullName;
     var local = new LocalData(root);
-    var workspace = new Workspace(local);
+    var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
     workspace.Data.Directory = root;
     var tools = workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
         ?? LocalData.Default().Location("tools/8.1.2");
     if (!MediaTools.HasPair(tools)) throw new Exception("需要 FFmpeg 和 FFprobe");
-    var media = new MediaTools(local, workspace);
+    var media = new MediaTools(local, workspace.Preferences);
     var bandwidth = new Bandwidth();
-    var temp = new TemporaryCleanup(workspace);
+    var temp = new TemporaryCleanup(workspace, new TemporaryDirectory());
     using var channel = new ProcessChannel(ExtractionTools.Default(LocalData.Default()).Prepare, TimeSpan.FromSeconds(60));
     using var fixture = new Fixture();
     if (!live) await fixture.Generate(tools, root, ct);
@@ -168,8 +168,8 @@ try
         Check(!await account.Validate(ct) && account.Account == null, "身份失效释放授权引用");
         fixture.Fault = "";
         var retryLocal = new LocalData(local.Location("auth-recovery"));
-        var retryWorkspace = new Workspace(retryLocal);
-        var retryQueue = new DownloadQueue(registry, retryWorkspace, new TemporaryCleanup(retryWorkspace));
+        var retryWorkspace = new Workspace(new WorkspaceFile(retryLocal), new OutputStorage());
+        var retryQueue = new DownloadQueue(registry, retryWorkspace, new TemporaryCleanup(retryWorkspace, new TemporaryDirectory()));
         var target = check.Ready.Last().Output with { Path = retryLocal.Location("authorized.mp4") };
         var waitingFile = new Entry(target);
         var other = new Entry(target with { Path = retryLocal.Location("other.mp4") }) { State = Status.Login, LoginSite = "other" };
@@ -194,13 +194,13 @@ try
         Check(selection.MissingSelections.Any() && selection.Plan(root).Count == 2, "换号后替换项必须确认");
         fixture.Fault = "";
         var batchLocal = new LocalData(local.Location("batch"));
-        var batch = new Workspace(batchLocal);
+        var batch = new Workspace(new WorkspaceFile(batchLocal), new OutputStorage());
         batch.Data.FilesPerJob = 1;
         batch.Data.MediaToolDirectory = tools;
         var job = new Job { Title = catalog.Title, Source = catalog.Source, Site = catalog.Site, Directory = root,
             Files = check.Ready.Select(x => new Entry(x.Output)).ToList() };
         batch.Data.Jobs.Add(job);
-        var batchQueue = new DownloadQueue(registry, batch, new TemporaryCleanup(batch));
+        var batchQueue = new DownloadQueue(registry, batch, new TemporaryCleanup(batch, new TemporaryDirectory()));
         foreach (var entry in job.Files)
         {
             await RunOne(batchQueue, entry);
@@ -296,19 +296,19 @@ try
         Check(fixture.Starts.Count > requests, "损坏断点须明确重下");
 
         var persisted = new LocalData(local.Location("restart"));
-        var initial = new Workspace(persisted);
+        var initial = new Workspace(new WorkspaceFile(persisted), new OutputStorage());
         var entry = new Entry(output with { Path = persisted.Location("queue.mp4") });
         var job = new Job { Title = catalog.Title, Source = catalog.Source, Site = site.Id,
             Directory = Path.GetDirectoryName(entry.Output.Path)!, Files = [entry] };
         initial.Data.Jobs.Add(job);
-        var original = new DownloadQueue(sites, initial, new TemporaryCleanup(initial));
+        var original = new DownloadQueue(sites, initial, new TemporaryCleanup(initial, new TemporaryDirectory()));
         fixture.Fault = "wait";
         original.Pump();
         await fixture.Waiting.Task.WaitAsync(ct);
         original.Pause(job);
         while (!original.Idle || entry.State == Status.Running) await Task.Delay(20, ct);
-        var reloaded = new Workspace(persisted);
-        var resumed = new DownloadQueue(sites, reloaded, new TemporaryCleanup(reloaded));
+        var reloaded = new Workspace(new WorkspaceFile(persisted), new OutputStorage());
+        var resumed = new DownloadQueue(sites, reloaded, new TemporaryCleanup(reloaded, new TemporaryDirectory()));
         var saved = resumed.Jobs.Single();
         resumed.Pump();
         Check(saved.State == Status.Paused && !File.Exists(entry.Output.Path), "手动暂停，重载队列不自动下载");
@@ -424,7 +424,7 @@ try
                 && budget.Active == 0 && budget.Bytes > 0, $"桌面 → {quality} MP4 → 队列 → FFprobe → 发布 {new FileInfo(result.Path).Length} bytes");
             var snapshot = File.ReadAllText(local.Location("workspace.json"));
             Check(!snapshot.Contains("private-value") && !snapshot.Contains("googlevideo")
-                && new Workspace(local).Data.Jobs.Single().Files.Single().Output == result, "快照仅保留规范入口、稳定键及确认规格");
+                && new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Jobs.Single().Files.Single().Output == result, "快照仅保留规范入口、稳定键及确认规格");
             Click("历史记录");
             Click("再次下载");
             Until(() => Quality()?.SelectedItem?.ToString() == quality, "恢复画质");

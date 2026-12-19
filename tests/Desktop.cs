@@ -23,16 +23,16 @@ AppBuilder
     .SetupWithoutStarting();
 var dir = Directory.CreateTempSubdirectory("shiliu-desktop-").FullName;
 var local = new LocalData(dir);
-var workspace = new Workspace(local);
+var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
 var samplePath = Path.Combine(Path.GetPathRoot(dir)!, "课程资料");
 workspace.Data.Directory = samplePath;
 var auth = new FixtureAuth();
 var playback = new PlaybackResponses();
 using var api = new BiliApi(playback);
 var bandwidth = new Bandwidth();
-var temporary = new TemporaryCleanup(workspace);
-var mediaTools = new MediaTools(local, workspace);
-var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, bandwidth), mediaTools);
+var temporary = new TemporaryCleanup(workspace, new TemporaryDirectory());
+var mediaTools = new MediaTools(local, workspace.Preferences);
+var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, bandwidth, new OutputStorage()), mediaTools);
 var partner = new FixtureAuth("partner");
 var sampleSite = new FixtureSite(partner: partner);
 var sites = new Sites([sampleSite, new FixtureSite("second"), new FixtureSite("storage", partner), bili], [auth, partner]);
@@ -131,12 +131,12 @@ int queueNotifications = 0;
 queue.Changed += () => queueNotifications++;
 var oldTheme = workspace.Data.Dark;
 Click("切换主题");
-if (new Workspace(local).Data.Dark == oldTheme) throw new Exception("切换主题未保存");
+if (new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Dark == oldTheme) throw new Exception("切换主题未保存");
 window.Width = 900;
 window.Height = 640;
 Expect("1 节  ·  3 个文件");
 Click("存入资源库");
-if (queueNotifications != 0 || new Workspace(local).Data.Library.Count != 1)
+if (queueNotifications != 0 || new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Library.Count != 1)
     throw new Exception("切换主题或收藏错误触发了队列变更，或收藏未保存");
 Console.WriteLine("PASS 主题与收藏独立保存，不通知队列调度");
 Click("加入队列");
@@ -176,7 +176,7 @@ if (!string.IsNullOrWhiteSpace(cleanupScreens))
 workspace.Data.Directory = dir;
 Click("确认清理");
 Expect("已释放");
-if (Directory.Exists(privatePath.FullName) || new Workspace(local).Data.PendingCleanup.Count != 0)
+if (Directory.Exists(privatePath.FullName) || new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.PendingCleanup.Count != 0)
     throw new Exception("暂存清理未落盘");
 Click("关闭");
 Click("设置");

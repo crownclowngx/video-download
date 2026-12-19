@@ -1,6 +1,7 @@
 #:project ../src/VideoDownload/VideoDownload.csproj
 #:property PublishAot=false
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Providers.NetEase;
@@ -12,11 +13,11 @@ var folder = Directory.CreateTempSubdirectory("shiliu-public-courses-");
 try
 {
     var data = new LocalData(folder.FullName);
-    var workspace = new Workspace(data);
+    var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
     workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
         ?? LocalData.Default().Location("tools/8.1.2");
     using var http = new CourseHttp(new Bandwidth());
-    var transfer = new CourseTransfer(http, new MediaTools(data, workspace));
+    var transfer = new CourseTransfer(http, new MediaTools(data, workspace.Preferences));
     ISite open = new OpenSite(new OpenAccount(http, data), transfer);
     ISite study = new StudySite(new StudyAccount(http, data), transfer);
     foreach (var (site, input, count) in new[] {

@@ -1,6 +1,7 @@
 #:project ../src/VideoDownload/VideoDownload.csproj
 #:property PublishAot=false
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
@@ -19,11 +20,11 @@ var temp = Directory.CreateTempSubdirectory("shiliu-yt-list-");
 try
 {
     var local = new LocalData(temp.FullName);
-    var workspace = new Workspace(local);
+    var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
     workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR") ?? data.Location("tools/8.1.2");
     using var transfer = YouTubeTransfer.Create(new Bandwidth());
     var site = new YouTubeSite(new MediaExtractor(channel), transfer,
-        new MediaTools(local,workspace), account, playlists: true);
+        new MediaTools(local,workspace.Preferences), account, playlists: true);
     const string key = "UUEBb1b_L6zDS3xTUrIALZOw";
     var root = (await site.Resolve("https://www.youtube.com/playlist?list=" + key,ct)).Root;
     if (root.Children.Count != 99 || !root.HasMore) throw new Exception("首页不符合预期");

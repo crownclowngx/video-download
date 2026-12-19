@@ -100,7 +100,7 @@ public partial class MainWindow
     private async Task StartPicker(ResolvedInput result, CancellationToken ct)
     {
         var catalog = result.Catalog;
-        selection = new(catalog, settings);
+        selection = new(catalog, workspaceRef.OutputPreferences);
         showPickerRoot = false;
         if (result.Request.History is { } options && !selection.Restore(options))
             message = "历史中同一资源有多种输出规格，请重新确认。";

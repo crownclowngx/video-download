@@ -55,7 +55,7 @@ public sealed class Preflight
         Selection selection,
         string directory,
         Sites sites,
-        Workspace workspace,
+        IOutputContext workspace,
         CancellationToken token,
         Action<int, int, string>? progress = null
     )
@@ -83,12 +83,12 @@ public sealed class Preflight
         // reserved 处理同一批次内的路径碰撞。已有任务和磁盘文件由工作区独立检查。
         var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var existing = workspace
-            .Data.Jobs.Where(j => j.Finished == null)
+            .Jobs.Where(j => j.Finished == null)
             .SelectMany(j => j.Files)
             .Where(e => !e.Done)
             .Select(e => Identity.For(e.Output))
             .ToHashSet();
-        var history = new OutputHistory(workspace.Data, sites);
+        var history = new OutputHistory(workspace, sites);
         var skipped = new OutputHistory.MatchKind[planned.Count];
         var results = new Availability?[planned.Count];
         var finished = new bool[planned.Count];
@@ -100,7 +100,7 @@ public sealed class Preflight
             do { start++; } while (start < planned.Count && planned[start].Output.File.Site == site);
             int done = first, pending = first;
             progress?.Invoke(done, planned.Count, planned[first].Node.Title);
-            await Inspection.Run(sites, site, workspace.Data.InspectionParallel, start - first, async offset =>
+            await Inspection.Run(sites, site, workspace.InspectionParallel, start - first, async offset =>
             {
                 int i = first + offset;
                 var (node, output) = planned[i];
@@ -198,7 +198,7 @@ public sealed class Preflight
         progress?.Invoke(planned.Count, planned.Count, "");
         // 同卷移动不重复计费。策略声明可能与成品同时存在的输入和中间文件。
         if (result.Ready.Count > 0)
-            Workspace.CheckDirectory(directory, result.RequiredBytes);
+            workspace.Storage.CheckDirectory(directory, result.RequiredBytes);
         result.owner = selection;
         result.destination = directory;
         result.plan = planned;

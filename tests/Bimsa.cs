@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Providers.Bimsa;
@@ -28,13 +29,13 @@ try
     const string page = "https://bimsa.net/bimsavideo.html?id=52716.mp4";
     const string direct = "https://bimsa.net/class/postVideo.php?id=52716.mp4";
     var data = new LocalData(folder.FullName);
-    var workspace = new Workspace(data);
+    var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
     var bin = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR") ?? LocalData.Default().Location("tools/8.1.2");
     workspace.Data.MediaToolDirectory = bin;
     var handler = new Responses();
     var budget = new Budget();
     using var client = new BimsaClient(budget, handler);
-    var site = new BimsaSite(client, new MediaTools(data, workspace));
+    var site = new BimsaSite(client, new MediaTools(data, workspace.Preferences));
     var sites = new Sites([site], [], new InputRouting(WebInputs.Candidates));
     var resolver = new InputResolver(sites);
     Check(resolver.Prepare($"讲座 {page}，{direct}。").Select(r => r.Source.Site).SequenceEqual(["bimsa","bimsa"])

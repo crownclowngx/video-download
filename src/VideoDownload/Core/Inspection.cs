@@ -22,7 +22,7 @@ internal static class Inspection
 }
 
 /// <summary>仅对声明资源键稳定的来源跨目录查重。旧任务缺少时间戳时仍要求长度一致。</summary>
-internal sealed class OutputHistory(Settings settings, Sites sites)
+internal sealed class OutputHistory(IOutputContext settings, Sites sites)
 {
     internal enum MatchKind { None, Saved, Queued }
     private readonly ILookup<ResourceRef, Entry> files = settings.Jobs.SelectMany(j => j.Files)
@@ -38,13 +38,8 @@ internal sealed class OutputHistory(Settings settings, Sites sites)
                     StringComparison.OrdinalIgnoreCase)) continue;
             if (!e.Done) return MatchKind.Queued;
             if (!settings.SkipDownloaded || e.Length <= 0) continue;
-            try
-            {
-                var file = new FileInfo(e.Output.Path);
-                if (file.Exists && file.Length == e.Length
-                    && (e.PublishedWriteUtc == null || e.PublishedWriteUtc == file.LastWriteTimeUtc)) return MatchKind.Saved;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            if (settings.Storage.Inspect(e.Output.Path) is { } file && file.Length == e.Length
+                && (e.PublishedWriteUtc == null || e.PublishedWriteUtc == file.WriteUtc)) return MatchKind.Saved;
         }
         return MatchKind.None;
     }

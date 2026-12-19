@@ -312,7 +312,7 @@ public partial class MainWindow
     private string SaveList(Selection s, List<(Node Node, Output Output)> plan)
     {
         var lines = new List<string>();
-        var history = new OutputHistory(settings, sites);
+        var history = new OutputHistory(workspaceRef, sites);
         long known = 0;
         int unknown = 0;
         bool estimated = false;

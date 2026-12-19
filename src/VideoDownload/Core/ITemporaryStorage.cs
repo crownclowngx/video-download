@@ -6,6 +6,14 @@ public sealed record TemporaryOutput(Guid Id, string Target)
     internal static TemporaryOutput For(Entry file) => new(file.Id, file.Output.Path);
 }
 
+/// <summary>基础设施只定位并检查指定的私有目录，不访问任务或工作区快照。</summary>
+public interface ITemporaryFiles
+{
+    string PathFor(TemporaryOutput output);
+    void Prepare(string path);
+    long Inspect(TemporaryOutput output, bool delete);
+}
+
 /// <summary>队列按输出定位同卷暂存目录。清理开始即登记占用，关窗等待占用结束。</summary>
 public interface ITemporaryStorage
 {

@@ -29,7 +29,7 @@ try
     Check(previous.File == new ResourceRef("talks", "talk-1") && previous.Options.Media?.QualityLimit == 720
         && System.Text.Json.JsonSerializer.Deserialize<Output>(System.Text.Json.JsonSerializer.Serialize(previous)) == previous,
         "旧任务保留稳定引用与画质上限，新快照可往返");
-    var workspace = new Workspace(local);
+    var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
     Check(workspace.Data.Jobs.Count == 0 && workspace.Data.ProfilePreferences.Count == 0,
         "新工作区没有任务和分组偏好");
 
@@ -141,7 +141,7 @@ try
         "固定讲义、纯音频、数据格式及逐文件覆盖互不影响");
     s.Remember(plan.Select(p => p.Node));
     workspace.Save();
-    var reopened = Session(root, new Workspace(local).Data);
+    var reopened = Session(root, new Workspace(new WorkspaceFile(local), new OutputStorage()).Data);
     Check(reopened.For(b).Format == "json" && reopened.For(c).Media!.Audio == "FLAC", "按站点、类型和配置组保存批量偏好");
     reopened.Restore(plan.Select(p => p.Output));
     reopened.SetBatch(data, new(Format: "json"));
@@ -1253,7 +1253,7 @@ try
         Files = [new Entry(result.Ready[0].Output)],
     });
     workspace.Save();
-    var roundTrip = new Workspace(local);
+    var roundTrip = new Workspace(new WorkspaceFile(local), new OutputStorage());
     Check(!File.ReadAllText(local.Location("workspace.json")).Contains("结构化数据")
         && roundTrip.Data.Jobs.Last().Files.Single().Output.Options.Format == "csv"
         && !File.ReadAllText(local.Location("workspace.json")).Contains("\"TypeId\""),
@@ -1266,8 +1266,8 @@ try
     queued.State = Status.Login;
     queued.LoginSite = "tapes";
     roundTrip.Save();
-    var afterLogin = new Workspace(local);
-    var queue = new DownloadQueue(sites, afterLogin, new TemporaryCleanup(afterLogin));
+    var afterLogin = new Workspace(new WorkspaceFile(local), new OutputStorage());
+    var queue = new DownloadQueue(sites, afterLogin, new TemporaryCleanup(afterLogin, new TemporaryDirectory()));
     var pending = afterLogin.Data.Jobs.Last().Files.Single();
     queue.Authenticated("docs");
     Check(pending.State == Status.Login, "错误的身份不能解除登录阻塞");
@@ -1368,9 +1368,9 @@ try
         {
             var scratch = new LocalData(Path.Combine(dir, Guid.NewGuid().ToString("N")));
             var stateFile = scratch.Location("workspace.json");
-            var ws = new Workspace(scratch);
+            var ws = new Workspace(new WorkspaceFile(scratch), new OutputStorage());
             var site = new Provider("docs") { DownloadError = error };
-            var failureQueue = new DownloadQueue(new Sites([site], []), ws, new TemporaryCleanup(ws));
+            var failureQueue = new DownloadQueue(new Sites([site], []), ws, new TemporaryCleanup(ws, new TemporaryDirectory()));
             var entry = new Entry(new(pdf.Reference, scratch.Location("test.pdf"), new()));
             var job = new Job { Title = "样本", Source = "book", Directory = dir, Files = [entry] };
             ws.Data.Jobs.Add(job);
@@ -1381,7 +1381,7 @@ try
             Check(!File.ReadAllText(stateFile).Contains(marker), "队列失败落盘不含异常原文 " + error.GetType().Name);
             entry.Progress = new(detail, 8, 24, Recovery.Bytes);
             ws.Save();
-            var restored = new Workspace(scratch).Data.Jobs.Single().Files.Single();
+            var restored = new Workspace(new WorkspaceFile(scratch), new OutputStorage()).Data.Jobs.Single().Files.Single();
             Check(!File.ReadAllText(stateFile).Contains(marker) && restored.State == state
                 && restored.Error.Contains(hint) && restored.Progress is { Received: 8, Total: 24, Recovery: Recovery.Bytes }
                 && (state != Status.Login || restored.RequiredSite == "campus"), "重启保留进度、授权和安全提示 " + hint);
@@ -1392,13 +1392,13 @@ try
             else failureQueue.Resume(job, state, new HashSet<Guid> { entry.Id });
             failureQueue.Pump();
             await complete.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var archived = new Workspace(scratch).Data.Jobs.Single();
+            var archived = new Workspace(new WorkspaceFile(scratch), new OutputStorage()).Data.Jobs.Single();
             Check(archived.Finished != null && archived.Files.Single().Error == "" && !File.ReadAllText(stateFile).Contains(marker),
                 "重试归档清除失败类别且不写原文 " + hint);
         }
     }
     var cleanupData = new LocalData(Path.Combine(dir, "cleanup"));
-    var savedQueue = new Workspace(cleanupData);
+    var savedQueue = new Workspace(new WorkspaceFile(cleanupData), new OutputStorage());
     var chapter = new Entry(new(pdf.Reference, Path.Combine(dir, "chapter.pdf"), new())) { State = Status.Paused };
     var chapterJob = new Job { Title = "资料", Directory = dir, Source = "docs", Files = [chapter] };
     savedQueue.Data.Jobs.Add(chapterJob);
@@ -1408,14 +1408,14 @@ try
     File.WriteAllText(partialPath, "partial");
     File.WriteAllText(chapter.Output.Path, "unrelated");
     savedQueue.Data.PendingCleanup.Add(retained);
-    var retireStorage = new TemporaryCleanup(savedQueue);
+    var retireStorage = new TemporaryCleanup(savedQueue, new TemporaryDirectory());
     var retireQueue = new DownloadQueue(sites, savedQueue, retireStorage);
     Check(retireStorage.PendingCleanup.Length == 0, "设置页隐藏仍可恢复的暂存");
     await retireStorage.Cleanup([retained], delete: true);
     Check(File.Exists(partialPath), "即使登记错误也保留未完成任务的暂存");
     using (var lockedInput = File.Open(partialPath, FileMode.Open, FileAccess.Read, FileShare.None))
         await retireQueue.Skip(chapterJob, chapter);
-    var retryCleanup = new TemporaryCleanup(new Workspace(cleanupData));
+    var retryCleanup = new TemporaryCleanup(new Workspace(new WorkspaceFile(cleanupData), new OutputStorage()), new TemporaryDirectory());
     if (OperatingSystem.IsWindows())
         Check(retryCleanup.PendingCleanup.Length == 1, "文件被占用时持久化待清理名单");
     if (OperatingSystem.IsWindows())
@@ -1425,11 +1425,11 @@ try
     }
     await retryCleanup.Cleanup(retryCleanup.PendingCleanup, delete: true);
     Check(!File.Exists(partialPath) && File.ReadAllText(chapter.Output.Path) == "unrelated"
-        && new Workspace(cleanupData).Data.PendingCleanup.Count == 0, "重启后仅清理私有目录，保留目标文件");
+        && new Workspace(new WorkspaceFile(cleanupData), new OutputStorage()).Data.PendingCleanup.Count == 0, "重启后仅清理私有目录，保留目标文件");
 
     // 已完结状态尚未落盘时，即使手动提交清理也必须保留可恢复数据。
-    var failedSave = new Workspace(cleanupData);
-    var failedStorage = new TemporaryCleanup(failedSave);
+    var failedSave = new Workspace(new WorkspaceFile(cleanupData), new OutputStorage());
+    var failedStorage = new TemporaryCleanup(failedSave, new TemporaryDirectory());
     var failedQueue = new DownloadQueue(sites, failedSave, failedStorage);
     var draft = new Entry(new(pdf.Reference, Path.Combine(dir, "draft.pdf"), new()));
     var draftJob = new Job { Title = "草稿", Directory = dir, Source = "docs", Files = [draft] };
@@ -1440,7 +1440,7 @@ try
     await failedQueue.Remove(draftJob);
     var refused = await failedStorage.Cleanup(failedStorage.PendingCleanup, delete: true);
     Check(failedQueue.StorageError != null && refused.Errors.Count == 1 && Directory.Exists(draftDirectory.FullName)
-        && new Workspace(cleanupData).Data.Jobs.Any(j => j.Id == draftJob.Id), "移除保存失败时保留原任务和断点");
+        && new Workspace(new WorkspaceFile(cleanupData), new OutputStorage()).Data.Jobs.Any(j => j.Id == draftJob.Id), "移除保存失败时保留原任务和断点");
     blockedSave.Delete();
     failedQueue.Save();
     await failedStorage.Cleanup(failedStorage.PendingCleanup, delete: true);
@@ -1449,18 +1449,18 @@ try
     var invalid = new TemporaryOutput(Guid.NewGuid(), chapter.Output.Path);
     var foreign = Path.Combine(dir, ".shiliu-" + invalid.Id.ToString("N"));
     File.WriteAllText(foreign, "not a work directory");
-    var pendingState = new Workspace(cleanupData);
+    var pendingState = new Workspace(new WorkspaceFile(cleanupData), new OutputStorage());
     pendingState.Data.PendingCleanup.Add(invalid);
-    var pendingQueue = new TemporaryCleanup(pendingState);
+    var pendingQueue = new TemporaryCleanup(pendingState, new TemporaryDirectory());
     var cleanupResult = await pendingQueue.Cleanup([invalid], delete: true);
     Check(cleanupResult.Errors.Count == 1 && pendingQueue.PendingCleanup.Length == 1 && File.Exists(foreign),
         "暂存目录被外部文件替换时保留登记与文件");
 
     // 两个独立处理方使用同一个公共队列。第二个只申请网络配额，无需声明任何分块能力。
     var mixedLocal = new LocalData(Path.Combine(dir, "mixed"));
-    var mixedState = new Workspace(mixedLocal);
+    var mixedState = new Workspace(new WorkspaceFile(mixedLocal), new OutputStorage());
     mixedState.Data.Parallel = 1;
-    var held = new DelayedCleanup(new TemporaryCleanup(mixedState));
+    var held = new DelayedCleanup(new TemporaryCleanup(mixedState, new TemporaryDirectory()));
     var network = new Bandwidth();
     var archiveSite = new Provider("archive", network);
     var mixedQueue = new DownloadQueue(new Sites([docs, archiveSite], []), mixedState, held);
@@ -1489,7 +1489,7 @@ try
     using var secondSlot = await network.Acquire("docs.example", default);
     mixedQueue.Pump();
     await firstPublished.Task.WaitAsync(timeout);
-    Check(new Workspace(mixedLocal).Data.PendingCleanup.Single().Id == firstJob.Files[0].Id
+    Check(new Workspace(new WorkspaceFile(mixedLocal), new OutputStorage()).Data.PendingCleanup.Single().Id == firstJob.Files[0].Id
         && !mixedQueue.Idle, "普通文件发布和清理登记同时落盘，关窗仍需等待");
     mixedQueue.Pump();
     await archiveSite.Requested.Task.WaitAsync(timeout);
@@ -1502,7 +1502,7 @@ try
         "部分能力站点独立完成发布，关窗等待第一份清理");
     held.Release.TrySetResult();
     await allIdle.Task.WaitAsync(timeout);
-    Check(new Workspace(mixedLocal).Data.PendingCleanup.Count == 0, "跨站任务完成后全部清理登记已撤销");
+    Check(new Workspace(new WorkspaceFile(mixedLocal), new OutputStorage()).Data.PendingCleanup.Count == 0, "跨站任务完成后全部清理登记已撤销");
 }
 finally { Directory.Delete(dir, true); }
 

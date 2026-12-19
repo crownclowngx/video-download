@@ -1,6 +1,7 @@
 #:project ../src/VideoDownload/VideoDownload.csproj
 #:property PublishAot=false
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Media;
@@ -12,7 +13,7 @@ var temp = Directory.CreateTempSubdirectory("shiliu-vimeo-sample-");
 try
 {
     var local = new LocalData(temp.FullName);
-    var workspace = new Workspace(local);
+    var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
     workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
         ?? LocalData.Default().Location("tools/8.1.2");
     using var channel = new ProcessChannel(ExtractionTools.Default(LocalData.Default()).Prepare, TimeSpan.FromSeconds(45));
@@ -24,7 +25,7 @@ try
         var token = limit.Token;
         var budget = new Bandwidth();
         using var transfer = new VimeoTransfer(budget,new FirstSegment(budget));
-        var site = new VimeoSite(new Guest(resolver),transfer,new MediaTools(local,workspace));
+        var site = new VimeoSite(new Guest(resolver),transfer,new MediaTools(local,workspace.Preferences));
         string stage = "解析";
         try
         {

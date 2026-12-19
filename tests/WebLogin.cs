@@ -23,13 +23,13 @@ static class Program
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(100));
         var result = 1;
         var local = new LocalData(folder.FullName);
-        var workspace = new Workspace(local);
+        var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
         workspace.Data.Directory = Path.Combine(Path.GetPathRoot(folder.FullName)!, "课程资料");
         var auth = new Campus(args.Contains("--official"));
         var sites = new Sites([], [auth]);
-        var storage = new TemporaryCleanup(workspace);
+        var storage = new TemporaryCleanup(workspace, new TemporaryDirectory());
         var window = new MainWindow(sites, new DownloadQueue(sites,workspace,storage), workspace,
-            new MediaTools(local,workspace),new InputResolver(sites), new Bandwidth(),storage)
+            new MediaTools(local,workspace.Preferences),new InputResolver(sites), new Bandwidth(),storage)
             { ShowActivated = false, ShowInTaskbar = false };
         window.Opened += async (_,_) =>
         {

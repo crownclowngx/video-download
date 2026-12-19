@@ -12,7 +12,7 @@
 
 ### 沿一次下载阅读代码
 
-入口解析后核对原入口归属。[NodeIds](../src/VideoDownload/Core/NodeIds.cs) 在解析和创建选择会话时检查全树位置唯一，动态页发布前只更新受影响的子树。队列快照只保存本地失败分类、数值进度和恢复能力，异常原文和进度阶段说明仅供本次界面使用。具体规则见[公共契约](protocol-evolution.md)。[队列与工作区职责调整方案](queue-workspace-refactoring.md)仍在评审，未改变当前提交和工作区分工。
+入口解析后核对原入口归属。[NodeIds](../src/VideoDownload/Core/NodeIds.cs) 在解析和创建选择会话时检查全树位置唯一，动态页发布前只更新受影响的子树。队列快照只保存本地失败分类、数值进度和恢复能力，异常原文和进度阶段说明仅供本次界面使用。具体规则见[公共契约](protocol-evolution.md)。[队列与工作区职责调整记录](queue-workspace-refactoring.md)列出了现有分工、迁移步骤和回归入口。
 
 1. [公共契约](../src/VideoDownload/Core/Contracts.cs)中的 `Sites` 汇集所有 `ISite` 和可选的 `IAuthProvider`。[InputResolver](../src/VideoDownload/Core/InputResolver.cs) 由启动入口注入，保留提取方和历史规格。URL、资源库新增、历史重开和单条重试都经该入口。首次解析和单条重试共用同一请求，最新结果决定是否登录和登录到哪里。站点将入口位置、默认勾选、快捷范围和目录规则放进 `Catalog`。
 2. [选择器](../src/VideoDownload/UI/Picker.cs)对 URL 和资源库使用同一入口。[Selection](../src/VideoDownload/Core/Selection.cs) 按树上的继承与例外计算勾选，按文件生成保存预览。附件和正文可分别重试。
@@ -24,11 +24,18 @@
 
 [文件明细](../src/VideoDownload/UI/JobDetails.cs) 从任务保存的成品路径构建目录树，相同目录合并展示。队列状态变更时更新可见行，下载中的字节进度复用窗口定时器刷新。明细不解析站点数据，也不扫描暂存目录。每个媒体文件开始时由 MediaTools 确定工具目录，合并和校验使用同一次解析的结果。
 
+### 提交、调度与快照
+
+- 窗口负责确认，调用 [QueueCommands](../src/VideoDownload/Core/QueueCommands.cs) 的 CommitSelection 提交同一选择会话及已确认清单。队列复核会话版本、计划、目标占用和已有记录，先保存再锁定位置。失败时通知前撤销任务和偏好。单文件重试用 RetryFile，按任务与文件 ID 校验。重下只允许用户已确认的文件 ID。
+- [桌面工作区和预检接口](../src/VideoDownload/Core/OutputContext.cs) 只提供所需能力。应用设置使用 SavePreferences，收藏由 [BookmarkLibrary](../src/VideoDownload/Core/BookmarkLibrary.cs) 保存。普通保存不触发队列调度。存储恢复或调度上限改变时由窗口重新安排 Pump。
+- [工作区](../src/VideoDownload/Core/Workspace.cs) 负责启动恢复及保存故障状态。[WorkspaceFile](../src/VideoDownload/Infrastructure/Storage/WorkspaceFile.cs) 读写同一份 JSON，沿用旧键及原子替换。任务和待清理记录一起保存。[OutputStorage](../src/VideoDownload/Infrastructure/Storage/OutputStorage.cs) 检查实际文件与磁盘，队列占用和另存规则留在公共层。
+- 修改上述流程后运行 `dotnet run --file tests/QueueWorkspace.cs -c Release`，并按公共契约运行协议、队列及桌面回归。专项检查覆盖保存失败回滚、重试隔离、错误恢复、跨版本快照和窗口写入口。
+
 ### 共享预算、清理与选择性能
 
 [Bandwidth](../src/VideoDownload/Infrastructure/Network/Bandwidth.cs) 由应用单例提供。窗口初始化和设置修改时应用并发与总限速。网络策略通过构造函数接收同一个 `ITransferBudget`，按响应流申请主机配额、按实际字节计费。站点可降低自身并发。队列按 [JobRotation](../src/VideoDownload/Core/JobRotation.cs) 轮转，任务数与每个任务的文件数分别限制。仅同一处理方明确允许时，才在一个任务中并行处理多个文件。每个文件独占运行令牌、断点和发布记录，暂停与关窗会取消对应的全部运行实例。播放协议、分块大小、源的版本校验和重试策略留在站点内部。媒体工具在每个外部进程执行期间持有独立处理槽。
 
-完成、跳过或移除未完成文件后，队列把待清理记录与状态一起保存。记录由输出 ID 和目标文件路径组成，私有目录统一由 [TemporaryDirectory](../src/VideoDownload/Infrastructure/Storage/TemporaryDirectory.cs) 推导。队列通过 [ITemporaryStorage](../src/VideoDownload/Core/ITemporaryStorage.cs) 定位暂存并等待清理退出。快照保存成功且登记清理占用后即可通知调度补位。设置和队列共用 [TemporaryCleanup](../src/VideoDownload/Infrastructure/Storage/TemporaryCleanup.cs)，清理时复查活跃引用、目录边界和链接。清理失败时保留登记，用户可在设置中核对和重试。
+完成、跳过或移除未完成文件后，队列把待清理记录与状态一起保存。记录由输出 ID 和目标文件路径组成，私有目录统一由 [TemporaryDirectory](../src/VideoDownload/Infrastructure/Storage/TemporaryDirectory.cs) 推导。队列通过 [ITemporaryStorage](../src/VideoDownload/Core/ITemporaryStorage.cs) 定位暂存并等待清理退出。快照保存成功且登记清理占用后即可通知调度补位。设置和队列共用 [TemporaryCleanup](../src/VideoDownload/Core/TemporaryCleanup.cs)，清理时复查活跃引用、目录边界和链接。清理失败时保留登记，用户可在设置中核对和重试。
 
 选择会话按批次补全已定位的普通分支。用户改变勾选、类型或登录身份后应重新计算待加载范围。身份恢复和缺失路径按页复查。独立目录样本见 [通用回归](../tests/Protocols.cs)，选中范围与缓存的性能数据见 [阶段 C 验收记录](bilibili/phase-c-verification.md)。
 

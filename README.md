@@ -136,6 +136,7 @@ pwsh -NoProfile -File tools/Extraction.ps1 Verify
 dotnet build -c Release -p:CheckBoundaries=true
 dotnet run --file tests/Regression.cs
 dotnet run --file tests/Protocols.cs
+dotnet run --file tests/QueueWorkspace.cs
 dotnet run --file tests/Desktop.cs
 dotnet run --file tests/PhaseC.cs
 ```

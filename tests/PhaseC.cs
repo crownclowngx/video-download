@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Providers.Bilibili;
 
@@ -27,7 +28,7 @@ try
     using var stop = new CancellationTokenSource();
     source.Interrupt = stop;
     Task Fetch(CancellationToken token = default) =>
-        new BiliTransfer(api, budget).Fetch([url], path, "media", source.Payload.Length,
+        new BiliTransfer(api, budget, new OutputStorage()).Fetch([url], path, "media", source.Payload.Length,
             false, (_, _, _, _) => { }, token);
     try { await Fetch(stop.Token); throw new Exception("中断无效"); }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -80,7 +81,7 @@ try
     var before = source.Offsets.Count;
     await Fetch();
     Check(source.Offsets.Count == before, "完整分块成品可直接重用");
-    var transfer = new BiliTransfer(api, budget);
+    var transfer = new BiliTransfer(api, budget, new OutputStorage());
     source.LimitOnce = true;
     var watch = Stopwatch.StartNew();
     await transfer.Fetch([url], path + ".slice", "slice", 37, false, (_, _, _, _) => { }, default,
@@ -89,7 +90,7 @@ try
         "遵守 429 冷却并正确读取 8 GiB 偏移");
     var basicSource = new Objects();
     using var basicApi = new BiliApi(basicSource, BiliDownloadPolicy.Basic);
-    var basic = new BiliTransfer(basicApi, budget);
+    var basic = new BiliTransfer(basicApi, budget, new OutputStorage());
     Task Load(BiliTransfer client, string file, CancellationToken token = default) =>
         client.Fetch([url], file, "media", basicSource.Payload.Length, false, (_, _, _, _) => { }, token);
 
@@ -119,7 +120,7 @@ try
     var customPath = path + ".custom";
     try
     {
-        await Load(new BiliTransfer(customApi, budget), customPath, interruptCustom.Token);
+        await Load(new BiliTransfer(customApi, budget, new OutputStorage()), customPath, interruptCustom.Token);
         throw new Exception("自定义分块未触发");
     }
     catch (OperationCanceledException) when (interruptCustom.IsCancellationRequested) { }

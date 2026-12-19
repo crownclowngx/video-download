@@ -1,13 +1,13 @@
-namespace VideoDownload.Infrastructure.Storage;
+namespace VideoDownload.Core;
 
 /// <summary>在队列上下文维护清单和占用，仅将目录 I/O 交给后台。</summary>
-public sealed class TemporaryCleanup(Workspace workspace) : ITemporaryStorage
+public sealed class TemporaryCleanup(Workspace workspace, ITemporaryFiles files) : ITemporaryStorage
 {
     private readonly HashSet<TemporaryOutput> cleaning = [];
     public bool Busy => cleaning.Count != 0;
 
-    public string DirectoryPath(Entry file) => TemporaryDirectory.PathFor(TemporaryOutput.For(file));
-    public void Prepare(string path) => TemporaryDirectory.Prepare(path);
+    public string DirectoryPath(Entry file) => files.PathFor(TemporaryOutput.For(file));
+    public void Prepare(string path) => files.Prepare(path);
 
     // 预览和实际清理都按最新状态过滤，旧的确认清单不能授权删除正在使用的目录。
     public TemporaryOutput[] PendingCleanup
@@ -38,7 +38,7 @@ public sealed class TemporaryCleanup(Workspace workspace) : ITemporaryStorage
             {
                 try
                 {
-                    bytes += await Task.Run(() => TemporaryDirectory.Inspect(record, delete));
+                    bytes += await Task.Run(() => files.Inspect(record, delete));
                     if (delete)
                         changed |= pending.Remove(record);
                 }
@@ -51,7 +51,7 @@ public sealed class TemporaryCleanup(Workspace workspace) : ITemporaryStorage
         finally
         {
             cleaning.ExceptWith(batch);
-            if (changed && !workspace.TrySave())
+            if (changed && !workspace.SaveAndNotify())
                 errors.Add(workspace.StorageError!);
         }
         return (bytes, errors);

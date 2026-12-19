@@ -77,9 +77,9 @@ using (var limited = new BiliApi(blocked))
 
 var handler = new Responses();
 using var api = new BiliApi(handler);
-var transfer = new BiliTransfer(api, new Bandwidth());
-var workspace = new Workspace(local);
-var site = new BiliSite(api, new BiliCatalog(api), transfer, new MediaTools(local, workspace));
+var transfer = new BiliTransfer(api, new Bandwidth(), new OutputStorage());
+var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
+var site = new BiliSite(api, new BiliCatalog(api), transfer, new MediaTools(local, workspace.Preferences));
 var catalog = await site.Resolve("https://www.bilibili.com/video/BV1xx411c7mD?p=2", default);
 var selected = new Selection(catalog);
 Check(
@@ -283,11 +283,11 @@ var job = new Job
 };
 workspace.Data.Jobs.Add(job);
 workspace.Save();
-var restored = new Workspace(local);
+var restored = new Workspace(new WorkspaceFile(local), new OutputStorage());
 job = restored.Data.Jobs.Single();
 Check(job.Files.All(e => e.State == Status.Paused), "重启后手动暂停和被中断项不自动启动");
 var fake = new TestSite();
-var queue = new DownloadQueue(new Sites([fake], []), restored, new TemporaryCleanup(restored));
+var queue = new DownloadQueue(new Sites([fake], []), restored, new TemporaryCleanup(restored, new TemporaryDirectory()));
 var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 queue.Changed += () =>
 {
@@ -309,7 +309,7 @@ await Pump();
 Check(
     job.Finished != null
         && fake.MainCount == 1
-        && new Workspace(local).Data.Jobs[0].Finished != null,
+        && new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Jobs[0].Finished != null,
     "仅补下失败文件并归档"
 );
 var published = new Entry(new(file.Reference, Path.Combine(dir, "published.pdf"), new())) { State = Status.Paused };
@@ -325,7 +325,7 @@ await File.WriteAllTextAsync(Path.Combine(publicationDir, "publication.json"), J
 queue.Resume(interrupted, Status.Paused);
 await Pump();
 Check(interrupted.Finished != null && fake.MainCount == 1
-    && new Workspace(local).Data.Jobs.Single(j => j.Id == interrupted.Id).Finished != null,
+    && new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Jobs.Single(j => j.Id == interrupted.Id).Finished != null,
     "重启恢复已经验证并发布的文件");
 
 restored.Data.Parallel = 1;
@@ -349,8 +349,8 @@ await Pump();
 var phaseB = new ExtendedResponses();
 using var extendedApi = new BiliApi(phaseB);
 var extendedBudget = new Bandwidth();
-var extended = new BiliSite(extendedApi, new BiliCatalog(extendedApi), new BiliTransfer(extendedApi, extendedBudget),
-    new MediaTools(local, restored));
+var extended = new BiliSite(extendedApi, new BiliCatalog(extendedApi), new BiliTransfer(extendedApi, extendedBudget, new OutputStorage()),
+    new MediaTools(local, restored.Preferences));
 var expanded = extended.ExtractInputs("课 https://m.bilibili.com/cheese/play/ep730，歌曲au101\n歌单 https://www.bilibili.com/audio/am55").ToArray();
 Check(expanded.Length == 3 && !extended.Matches("https://evil.test/audio/au101")
     && extended.Matches("https://live.bilibili.com/999"), "新增入口的分享文本、移动入口和站点约束");
@@ -482,7 +482,7 @@ if (MediaTools.HasPair(toolDir))
     restored.Data.MediaToolDirectory = toolDir;
     using var mediaTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     var ct = mediaTimeout.Token;
-    var session = await new MediaTools(local, restored).Ensure(new Progress<Transfer>(), ct);
+    var session = await new MediaTools(local, restored.Preferences).Ensure(new Progress<Transfer>(), ct);
     string Work(string name) => Path.Combine(dir, name);
     async Task Encode(params string[] arguments)
     {
@@ -653,7 +653,7 @@ if (MediaTools.HasPair(toolDir))
     handler.DirectMedia = await File.ReadAllBytesAsync(Work("out.mp4"), ct);
     var downloaded = Work("bilibili-direct.mp4");
     var stages = new List<string>();
-    var liveSite = new BiliSite(api, new BiliCatalog(api), transfer, new MediaTools(local, restored));
+    var liveSite = new BiliSite(api, new BiliCatalog(api), transfer, new MediaTools(local, restored.Preferences));
     await liveSite.Download(new(media.Reference, downloaded, new(Media: a with { FrameRate = 0 })), dir, false,
         new DownloadProgress(update => stages.Add(update.Stage)), ct);
     Check(stages.Contains("正在刷新下载地址") && !stages.Contains("正在合并媒体")
@@ -685,10 +685,10 @@ if (MediaTools.HasPair(toolDir))
         var clock = Stopwatch.StartNew();
         var process = Process.GetCurrentProcess();
         var batchLocal = new LocalData(batch);
-        var batchState = new Workspace(batchLocal);
+        var batchState = new Workspace(new WorkspaceFile(batchLocal), new OutputStorage());
         batchState.Data.Parallel = 1;
         var batchSites = new Sites([extended], []);
-        var batchQueue = new DownloadQueue(batchSites, batchState, new TemporaryCleanup(batchState));
+        var batchQueue = new DownloadQueue(batchSites, batchState, new TemporaryCleanup(batchState, new TemporaryDirectory()));
         phaseB.Assets["/lesson.mp4"] = File.ReadAllBytes(Work("out.mp4"));
         phaseB.Assets["/video.mp4"] = File.ReadAllBytes(Work("video.mp4"));
         phaseB.Assets["/sound.m4a"] = File.ReadAllBytes(Work("sound.m4a"));
@@ -718,8 +718,8 @@ if (MediaTools.HasPair(toolDir))
             if (countFiles == 250)
             {
                 batchQueue.Shutdown();
-                batchState = new Workspace(batchLocal);
-                batchQueue = new DownloadQueue(batchSites, batchState, new TemporaryCleanup(batchState));
+                batchState = new Workspace(new WorkspaceFile(batchLocal), new OutputStorage());
+                batchQueue = new DownloadQueue(batchSites, batchState, new TemporaryCleanup(batchState, new TemporaryDirectory()));
                 Check(batchQueue.Jobs.Sum(job => job.Files.Count(file => file.Done)) == 250,
                     "批量队列重载后归档与成品一致");
             }

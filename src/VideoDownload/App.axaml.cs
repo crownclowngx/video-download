@@ -33,7 +33,12 @@ public partial class App : Application
             var services = new ServiceCollection();
             services
                 .AddSingleton(LocalData.Default())
+                .AddSingleton<IWorkspaceStore, WorkspaceFile>()
+                .AddSingleton<IOutputStorage, OutputStorage>()
                 .AddSingleton<Workspace>()
+                .AddSingleton<IUserWorkspace>(p => p.GetRequiredService<Workspace>())
+                .AddSingleton<IMediaToolSettings>(p => p.GetRequiredService<Workspace>().Preferences)
+                .AddSingleton<ITemporaryFiles, TemporaryDirectory>()
                 .AddSingleton<Bandwidth>()
                 .AddSingleton<ITransferBudget>(provider => provider.GetRequiredService<Bandwidth>())
                 .AddSingleton<ITemporaryStorage, TemporaryCleanup>()
@@ -55,7 +60,7 @@ public partial class App : Application
                 .AddSingleton<ISite, OpenSite>()
                 .AddSingleton(p =>
                 {
-                    var settings = p.GetRequiredService<Workspace>().Data;
+                    var settings = p.GetRequiredService<Workspace>().Preferences;
                     return YouTubeTransfer.Create(p.GetRequiredService<ITransferBudget>(), () => settings.RangesPerFile);
                 })
                 .AddSingleton<YouTubeLogin>()

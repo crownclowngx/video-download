@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 
@@ -43,12 +44,12 @@ try
     try
     {
         var data = new LocalData(folder.FullName);
-        var workspace = new Workspace(data);
+        var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
         workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
             ?? LocalData.Default().Location("tools/8.1.2");
         if (!MediaTools.HasPair(workspace.Data.MediaToolDirectory))
             throw new InvalidOperationException("请指定 SHILIU_FFMPEG_DIR。");
-        var media = await new MediaTools(data, workspace).Ensure(new Progress<Transfer>(), ct);
+        var media = await new MediaTools(data, workspace.Preferences).Ensure(new Progress<Transfer>(), ct);
         var budget = new Bandwidth();
         budget.Configure(2, 0);
         var offline = args[0] == "offline";

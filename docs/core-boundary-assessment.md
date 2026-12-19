@@ -4,11 +4,11 @@
 
 ## 修复进展
 
-**B、C、D 已修复。** 下文保留原评估时的发现、建议与实验，行号对应原基线。后续的 [UI、队列与工作区重构方案](queue-workspace-refactoring.md) 仍为提案，尚未实施。
+**B、C、D 已修复。** 下文保留原评估时的发现、建议与实验，行号对应原基线。后续的 [UI、队列与工作区重构方案](queue-workspace-refactoring.md) 已分阶段实施，本文第 1 至 6 节保留重构前的评估。
 
 | 编号 | 本轮结果 |
 | --- | --- |
-| B | [任务快照](../src/VideoDownload/Core/Workspace.cs#L30-L76) 不保存错误原文或阶段文案，重启按状态和失败类别恢复提示。旧文本在下次保存时移除。B 站未识别的服务端错误仅保留错误码 |
+| B | [任务快照](../src/VideoDownload/Core/Jobs.cs#L30-L76) 不保存错误原文或阶段文案，重启按状态和失败类别恢复提示。旧文本在下次保存时移除。B 站未识别的服务端错误仅保留错误码 |
 | C | [节点索引](../src/VideoDownload/Core/NodeIds.cs) 校验初始树和动态页。刷新时允许替换原位置，保留静态兄弟。重复位置不能静默改变勾选 |
 | D | [解析出口](../src/VideoDownload/Core/InputResolver.cs#L32-L39) 拒绝错误入口，保留原始请求、历史规格及合法的跨站处理与授权 |
 
@@ -62,7 +62,7 @@
 
 **为什么值得先处理**　如果站点把带临时参数的失败地址附在返回消息里，用户即使从未打开错误详情，只要队列保存失败状态，这段文字就可能随任务保留到下次启动。快照若随后被复制用于排障，原文也会一起被复制。已知的 HTTP 异常已有统一提示，风险集中在未分类异常和直接复制的消息。
 
-[哔哩哔哩 API](../src/VideoDownload/Providers/Bilibili/BiliApi.cs#L180-L192)会把未单独归类的服务端消息拼入异常。[LocalData.Reason](../src/VideoDownload/Core/LocalData.cs#L40-L54)对部分异常进行了转换，其余返回原文。[DownloadQueue](../src/VideoDownload/Core/DownloadQueue.cs#L273-L296)将结果写入 [Entry.Error](../src/VideoDownload/Core/Workspace.cs#L27-L43)，登录和重下异常还直接取消息。[工作区](../src/VideoDownload/Core/Workspace.cs#L143-L158)序列化整个状态。进度的 Stage 同样可持久化，本次标记实验仅覆盖普通异常。
+[哔哩哔哩 API](../src/VideoDownload/Providers/Bilibili/BiliApi.cs#L180-L192)会把未单独归类的服务端消息拼入异常。[LocalData.Reason](../src/VideoDownload/Core/LocalData.cs#L40-L54)对部分异常进行了转换，其余返回原文。[DownloadQueue](../src/VideoDownload/Core/DownloadQueue.cs)将结果写入 [Entry.Error](../src/VideoDownload/Core/Jobs.cs#L27-L43)，登录和重下异常还直接取消息。[工作区](../src/VideoDownload/Infrastructure/Storage/WorkspaceFile.cs)序列化整个状态。进度的 Stage 同样可持久化，本次标记实验仅覆盖普通异常。
 
 **修正边界**由站点把外部错误映射为可公开的原因。队列对未知异常使用本地安全提示，登录与重下仍按异常类型和授权方决策。区分临时展示信息与允许保存的内容，避免只依靠 URL 正则清洗。稳定引用、规范入口与封面仍由来源保证，按站点补快照断言。
 
@@ -94,11 +94,11 @@
 
 | 位置 | 影响与优先级 | 建议 |
 | --- | --- | --- |
-| **UI 直接写入队列**。[Submission](../src/VideoDownload/UI/Submission.cs#L287-L310)负责组装任务、插入列表、备份偏好、保存失败回滚和成功锁定。[JobDetails](../src/VideoDownload/UI/JobDetails.cs#L243-L251)直接改为 Waiting | 当前最明确的业务职责外移。已有单入口能运行，但另一入口很容易漏做回滚或状态处理 | 下一轮结构调整只收回提交事务和单文件重试，窗口保留确认与展示。先保留现有快照格式和调度器 |
-| **设置跨层复用**。[Settings](../src/VideoDownload/Core/Workspace.cs#L88-L109)同时保存主题、工具目录、任务、偏好和传输参数。[界面](../src/VideoDownload/UI/Accounts.cs#L30-L53)的每文件分块数也传给[共享主机限制](../src/VideoDownload/Infrastructure/Network/ConnectionBudget.cs#L23-L31)，[YouTube](../src/VideoDownload/Providers/YouTube/YouTubeTransfer.cs#L35-L47)将其用作文件并发数 | 两种不同维度共用一个值。设 1 时，YouTube 单文件上限为 1，同主机上限最低为 2。设 4 时还会影响其他站点共享的主机预算。[B 站](../src/VideoDownload/Providers/Bilibili/RangeDownload.cs#L123)另有自身策略 | 明确产品意图。若只控制单文件，分离主机预算默认值。若需要联动，说明实际范围并补两种站点同主机的测试。无需马上拆工作区 |
-| **跨路径判重与提示**。[OutputHistory](../src/VideoDownload/Core/Inspection.cs#L24-L49)按处理方声明启用。[BIMSA](../src/VideoDownload/Providers/Bimsa/BimsaSite.cs#L51-L55)和 [YouTube](../src/VideoDownload/Providers/YouTube/YouTubeSite.cs#L12-L17)已开启 | [现有约定](protocol-evolution.md#L113)允许跨路径复用。BIMSA 的 PDF、PPTX、Markdown 也会命中，但[设置](../src/VideoDownload/UI/Accounts.cs#L53)和[全跳过提示](../src/VideoDownload/UI/Submission.cs#L199-L212)只写视频。用户可能误判保存结果 | 优先改为“文件”，说明未完成项沿用原队列。仅当同一站点有可复用和不可复用两类产物时，再讨论缩小声明粒度 |
+| **UI 直接写入队列**。[Submission](../src/VideoDownload/UI/Submission.cs)负责组装任务、插入列表、备份偏好、保存失败回滚和成功锁定。[JobDetails](../src/VideoDownload/UI/JobDetails.cs#L243-L251)直接改为 Waiting | 当前最明确的业务职责外移。已有单入口能运行，但另一入口很容易漏做回滚或状态处理 | 下一轮结构调整只收回提交事务和单文件重试，窗口保留确认与展示。先保留现有快照格式和调度器 |
+| **设置跨层复用**。[Settings](../src/VideoDownload/Core/Preferences.cs)同时保存主题、工具目录、任务、偏好和传输参数。[界面](../src/VideoDownload/UI/Accounts.cs#L30-L53)的每文件分块数也传给[共享主机限制](../src/VideoDownload/Infrastructure/Network/ConnectionBudget.cs#L23-L31)，[YouTube](../src/VideoDownload/Providers/YouTube/YouTubeTransfer.cs#L35-L47)将其用作文件并发数 | 两种不同维度共用一个值。设 1 时，YouTube 单文件上限为 1，同主机上限最低为 2。设 4 时还会影响其他站点共享的主机预算。[B 站](../src/VideoDownload/Providers/Bilibili/RangeDownload.cs#L123)另有自身策略 | 明确产品意图。若只控制单文件，分离主机预算默认值。若需要联动，说明实际范围并补两种站点同主机的测试。无需马上拆工作区 |
+| **跨路径判重与提示**。[OutputHistory](../src/VideoDownload/Core/Inspection.cs#L24-L46)按处理方声明启用。[BIMSA](../src/VideoDownload/Providers/Bimsa/BimsaSite.cs#L51-L55)和 [YouTube](../src/VideoDownload/Providers/YouTube/YouTubeSite.cs#L12-L17)已开启 | [现有约定](protocol-evolution.md#L113)允许跨路径复用。BIMSA 的 PDF、PPTX、Markdown 也会命中，但[设置](../src/VideoDownload/UI/Accounts.cs#L53)和[全跳过提示](../src/VideoDownload/UI/Submission.cs#L199-L212)只写视频。用户可能误判保存结果 | 优先改为“文件”，说明未完成项沿用原队列。仅当同一站点有可复用和不可复用两类产物时，再讨论缩小声明粒度 |
 | **登录宿主细节**。[WebLoginPage](../src/VideoDownload/Core/WebLoginPage.cs)包含导航限制、宿主就绪和 CookieContainer | 是公共契约中的浏览器技术耦合。网易使用该能力，独立校园样例也通过。没有具体站点域名或凭据写入任务的逻辑 | 保持现状。若出现第二种不能用该宿主表达的内嵌流程，再拆会话桥接。外部浏览器站点继续由自身策略处理 |
-| **工作区与基础设施**。[TemporaryCleanup](../src/VideoDownload/Infrastructure/Storage/TemporaryCleanup.cs#L13-L55)读活跃任务、移除登记并保存快照。[MediaTools](../src/VideoDownload/Infrastructure/Media/MediaTools.cs#L70-L92)读工具目录。[B 站分块](../src/VideoDownload/Providers/Bilibili/RangeDownload.cs#L80-L81)调用 Workspace.CheckDirectory | 外层依赖 Core 符合编译方向，但工具可见整个工作区，清理的状态写入分散在两层。队列直接执行发布 I/O 也是现有设计中明确分配的职责 | 在后续修改清理或存储时收窄读写能力。保留先落盘再清理、同卷发布、崩溃认领和关窗等待。暂不为每个文件操作加接口 |
+| **工作区与基础设施**。[TemporaryCleanup](../src/VideoDownload/Core/TemporaryCleanup.cs)读活跃任务、移除登记并保存快照。[MediaTools](../src/VideoDownload/Infrastructure/Media/MediaTools.cs#L70-L92)读工具目录。[B 站分块](../src/VideoDownload/Providers/Bilibili/RangeDownload.cs#L80-L81)调用 Workspace.CheckDirectory | 外层依赖 Core 符合编译方向，但工具可见整个工作区，清理的状态写入分散在两层。队列直接执行发布 I/O 也是现有设计中明确分配的职责 | 在后续修改清理或存储时收窄读写能力。保留先落盘再清理、同卷发布、崩溃认领和关窗等待。暂不为每个文件操作加接口 |
 | **工具验证依赖站点样本**。[App](../src/VideoDownload/App.axaml.cs#L41)注入 YouTube 验证，[界面](../src/VideoDownload/UI/ExternalTools.cs#L45)写明样本，[worker.py](../src/VideoDownload/Infrastructure/Extraction/worker.py#L170-L176)检查具体提取器 | 站点知识出现在 Core 外的工具链。当前配置与提示一致，更换验证样本可能漏改提示 | 若改为多站样本，由组装入口同时提供校验行为与展示说明。无需给 Core 增加提取器概念 |
 
 **判重对照实验**用支持稳定输出的文档处理方，将同一资源以两个不同目标名放进同一批，得到 2 个可提交项。将第一项先放入已暂停队列，再单独提交第二项，即使关闭跳过已下载，也得到 1 个队列命中、0 个可提交项。这与[协议样例](../tests/Protocols.cs#L200-L224)一致。跨站整章下载若承诺每个章节目录都保留独立副本，需要先确定如何展示已有路径、是否允许明确要求新副本。暂不调整默认判重。

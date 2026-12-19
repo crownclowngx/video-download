@@ -29,12 +29,12 @@ var directory = Directory.CreateTempSubdirectory("shiliu-netease-");
 try
 {
     var data = new LocalData(directory.FullName);
-    var workspace = new Workspace(data);
+    var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
     var bin = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR") ?? LocalData.Default().Location("tools/8.1.2");
     workspace.Data.MediaToolDirectory = bin;
     var handler = new Responses();
     using var http = new CourseHttp(new Bandwidth(), handler);
-    var transfer = new CourseTransfer(http, new MediaTools(data, workspace));
+    var transfer = new CourseTransfer(http, new MediaTools(data, workspace.Preferences));
     var openAuth = new OpenAccount(http, data);
     var studyAuth = new StudyAccount(http, data);
     var open = new OpenSite(openAuth, transfer);
@@ -144,8 +144,8 @@ try
         }
         workspace.Data.Parallel = 1;
         workspace.Save();
-        var reloaded = new Workspace(data);
-        var next = new DownloadQueue(sites, reloaded, new TemporaryCleanup(reloaded));
+        var reloaded = new Workspace(new WorkspaceFile(data), new OutputStorage());
+        var next = new DownloadQueue(sites, reloaded, new TemporaryCleanup(reloaded, new TemporaryDirectory()));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         while (!next.Idle || next.Jobs.Any(j => j.State == Status.Waiting))
         {

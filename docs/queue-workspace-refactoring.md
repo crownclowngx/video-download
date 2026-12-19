@@ -1,11 +1,12 @@
 # 下载队列与工作区职责调整方案
 
-**阶段 0 至 2 已实施。** 本文以当前单工程、单窗口、静态注册为前提。已完成的异常持久化、节点唯一性和入口归属修复独立于本方案。下文保留原方案，落地差异以本节为准。
+**阶段 0 至 3 已实施。** 本文以当前单工程、单窗口、静态注册为前提。已完成的异常持久化、节点唯一性和入口归属修复独立于本方案。第 1 至 5 节保存重构前的分析和原方案，涉及的旧代码可按提交 `a523f32` 回看。落地差异以本节为准。
 
 - 阶段 0 在 [桌面回归](../tests/Desktop.cs) 和 [队列专项回归](../tests/QueueWorkspace.cs) 固定保存失败、状态隔离、存储恢复和设置保存行为。
 - 阶段 1 由已注入的 [DownloadQueue](../src/VideoDownload/Core/QueueCommands.cs) 提供 CommitSelection、RetryFile、Resume 和 SetBatchPaused。它本身已经持有调度、存储与通知依赖，使用分文件实现，避免重复组装。预检持有原计划和会话版本，保存失败先回滚再通知。重下需要显式提供确认的文件 ID 集合。队列仅向窗口提供只读列表，保留原有任务级批量暂停标记。
-
 - 阶段 2 设置通过 SavePreferences 保存，收藏由 [BookmarkLibrary](../src/VideoDownload/Core/BookmarkLibrary.cs) 处理并在保存失败时回滚。正常设置写入不通知队列，任务并发上限变化和存储恢复会重新检查调度。
+- 阶段 3 将 [工作区文件](../src/VideoDownload/Infrastructure/Storage/WorkspaceFile.cs)、[磁盘检查](../src/VideoDownload/Infrastructure/Storage/OutputStorage.cs) 和 [暂存目录操作](../src/VideoDownload/Infrastructure/Storage/TemporaryDirectory.cs) 放在基础设施层。Core 管理恢复、判重、清理登记和状态保存，界面、预检、媒体工具按 [调用方接口](../src/VideoDownload/Core/OutputContext.cs) 获取所需数据。工作区仍是单份快照，没有数据迁移。
+- 验证使用 [QueueWorkspace.cs](../tests/QueueWorkspace.cs) 的旧格式样本、可替换存储、模拟写入失败和窗口写入口检查，以及协议、站点、队列、桌面回归。集合只读不代表对象不可变，当前保留原有 Job 与 Entry 模型，通过调用方接口和回归约束桌面写入。批量暂停继续沿用任务级语义，未增加逐文件暂停来源字段。
 
 ## 1. 建议先做什么
 
@@ -40,7 +41,7 @@
 | 入口 | 当前做法 | 需要由业务层保证的语义 |
 | --- | --- | --- |
 | [明细单文件重试](../src/VideoDownload/UI/JobDetails.cs#L243-L251) | 窗口直接把 Failed 或 Paused 改成 Waiting，再调用 Save | 目标仍在任务内，未运行、未完成，且不需要额外授权。不得带动同任务其他文件 |
-| [任务行操作](../src/VideoDownload/UI/QueueView.cs#L393-L433) | 窗口根据任务状态选择暂停、登录、重下或继续，调用队列方法 | 用户看到确认框后状态可能改变。执行时要复核目标，不得把一次确认用于后来进入重下状态的其他文件 |
+| [任务行操作](../src/VideoDownload/UI/QueueView.cs#L390-L431) | 窗口根据任务状态选择暂停、登录、重下或继续，调用队列方法 | 用户看到确认框后状态可能改变。执行时要复核目标，不得把一次确认用于后来进入重下状态的其他文件 |
 | [全部暂停和继续](../src/VideoDownload/UI/QueueView.cs#L178-L191) | 窗口枚举任务，根据 BatchPaused、State 逐个调用队列 | 保留手动暂停，跳过不能安全批量暂停的任务，不能改变已完成、已跳过或待登录文件 |
 
 直接复用现有 `Resume(job, Status.Failed)` 处理单文件按钮会扩大范围，因为它会恢复该任务内所有失败项。单文件命令要有明确的文件 ID。批量操作还需注意现有 BatchPaused 是任务级标记，无法完全表达同一任务里既有手动暂停又有批量暂停的来源。第一阶段先用测试记录现状，是否增加逐文件暂停来源单独评审，避免借重构悄悄改变恢复行为。
@@ -66,15 +67,15 @@
 
 ## 4. Workspace 目前混合了什么
 
-[Workspace.cs](../src/VideoDownload/Core/Workspace.cs) 同时定义任务、文件、收藏、设置及持久化实现。真正扩大改动影响范围的是调用方能通过同一个 Data 对象取得所有可变集合。
+原版 [Workspace.cs](../src/VideoDownload/Core/Workspace.cs) 同时定义任务、文件、收藏、设置及持久化实现。真正扩大改动影响范围的是调用方能通过同一个 Data 对象取得所有可变集合。
 
 | 现有职责与调用点 | 当前耦合 | 建议归属 |
 | --- | --- | --- |
-| [Settings](../src/VideoDownload/Core/Workspace.cs#L120-L141) 存放主题、工具目录、并发、限速、格式偏好、任务、收藏和清理清单 | 修改一个选项的调用方也能改变任务或清理记录 | 保留兼容的快照结构，按用途提供只读配置和有限的修改方法 |
-| [Workspace 构造及保存](../src/VideoDownload/Core/Workspace.cs#L147-L190) 读 JSON、备份损坏文件、将 Running 恢复为 Paused、保存错误管理 | 文件读写与任务恢复规则混在一起 | Infrastructure 实现快照读写和损坏文件保留，Core 管理任务恢复及存储故障期间可执行的操作 |
-| [Preflight](../src/VideoDownload/Core/Preflight.cs#L72-L102) 和 [OutputHistory](../src/VideoDownload/Core/Inspection.cs#L24-L49) 读取任务和文件 | 预检拥有整个工作区，既做业务判重又查真实文件状态 | 提供一次预检所需的队列占用和历史快照。有效规格、作用域及跨路径判重仍由 Core 决定 |
-| [Workspace.Conflict 与 CheckDirectory](../src/VideoDownload/Core/Workspace.cs#L193-L230) | 路径占用判断、文件存在、可用空间和试写混合。[B 站](../src/VideoDownload/Providers/Bilibili/RangeDownload.cs#L80-L81)也调用 Workspace 检查分块空间 | Core 组合队列占用与路径冲突策略。共享存储能力检查磁盘、可写性和文件信息 |
-| [TemporaryCleanup](../src/VideoDownload/Infrastructure/Storage/TemporaryCleanup.cs#L13-L55) | 读取活跃任务、修改 PendingCleanup 并直接保存，队列也写同一清单 | Core 管理登记、活跃引用与撤销。基础设施负责目录边界、链接检查、实际删除并报告逐项结果 |
+| [Settings](../src/VideoDownload/Core/Preferences.cs) 存放主题、工具目录、并发、限速、格式偏好、任务、收藏和清理清单 | 修改一个选项的调用方也能改变任务或清理记录 | 保留兼容的快照结构，按用途提供只读配置和有限的修改方法 |
+| [Workspace 构造及保存](../src/VideoDownload/Core/Workspace.cs) 读 JSON、备份损坏文件、将 Running 恢复为 Paused、保存错误管理 | 文件读写与任务恢复规则混在一起 | Infrastructure 实现快照读写和损坏文件保留，Core 管理任务恢复及存储故障期间可执行的操作 |
+| [Preflight](../src/VideoDownload/Core/Preflight.cs#L72-L102) 和 [OutputHistory](../src/VideoDownload/Core/Inspection.cs#L24-L46) 读取任务和文件 | 预检拥有整个工作区，既做业务判重又查真实文件状态 | 提供一次预检所需的队列占用和历史快照。有效规格、作用域及跨路径判重仍由 Core 决定 |
+| [Workspace.Conflict 与 CheckDirectory](../src/VideoDownload/Core/OutputContext.cs) | 路径占用判断、文件存在、可用空间和试写混合。[B 站](../src/VideoDownload/Providers/Bilibili/RangeDownload.cs#L80-L81)也调用 Workspace 检查分块空间 | Core 组合队列占用与路径冲突策略。共享存储能力检查磁盘、可写性和文件信息 |
+| [TemporaryCleanup](../src/VideoDownload/Core/TemporaryCleanup.cs) | 读取活跃任务、修改 PendingCleanup 并直接保存，队列也写同一清单 | Core 管理登记、活跃引用与撤销。基础设施负责目录边界、链接检查、实际删除并报告逐项结果 |
 | [MediaTools](../src/VideoDownload/Infrastructure/Media/MediaTools.cs#L70-L92) 和 [OutputPlanner](../src/VideoDownload/Core/OutputPlanner.cs#L16-L24) | 一个只需要工具目录，另一个只需要输出偏好，却可见更广的数据 | 注入工具目录读取能力和输出偏好视图。保持每次媒体操作固定同一工具解析结果 |
 
 ### 4.1 推荐保留一个文件，先限制写入者

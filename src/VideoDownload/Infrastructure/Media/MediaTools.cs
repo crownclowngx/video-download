@@ -39,7 +39,7 @@ public record MediaExpectation(
 /// 媒体工具只处理本地输入，不接触平台 Cookie 或 CDN 地址。
 /// 优先使用手动指定的目录，其次是应用旁的 tool。Windows 缺少工具时安装到用户目录。
 /// </summary>
-public sealed class MediaTools(LocalData data, Workspace workspace, int parallelism = 1)
+public sealed class MediaTools(LocalData data, IMediaToolSettings settings, int parallelism = 1)
 {
     // 升级时同时核对版本、来源和摘要。运行时不从下载源读取摘要作为信任依据。
     private const string Version = "8.1.2";
@@ -67,7 +67,7 @@ public sealed class MediaTools(LocalData data, Workspace workspace, int parallel
         return OperatingSystem.IsWindows() ? data.Location($"tools/{Version}") : "";
     }
 
-    public string CurrentDirectory => workspace.Data.MediaToolDirectory ?? AutomaticDirectory();
+    public string CurrentDirectory => settings.MediaToolDirectory ?? AutomaticDirectory();
 
     // 设置页仅读取本机已有工具，打开页面不会触发下载。
     public async Task<(string Ffmpeg, string Ffprobe)> Versions(string directory, CancellationToken ct)
@@ -89,7 +89,7 @@ public sealed class MediaTools(LocalData data, Workspace workspace, int parallel
     public async Task<MediaSession> Ensure(IProgress<Transfer> progress, CancellationToken ct)
     {
         // 同一文件的合并和校验使用同一对工具。切换设置只影响后续启动的文件。
-        var custom = workspace.Data.MediaToolDirectory;
+        var custom = settings.MediaToolDirectory;
         var directory = custom ?? AutomaticDirectory();
         var session = new MediaSession(directory, processing);
         await gate.WaitAsync(ct);

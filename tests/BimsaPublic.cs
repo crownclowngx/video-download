@@ -11,11 +11,11 @@ var folder = Directory.CreateTempSubdirectory("shiliu-bimsa-public-");
 try
 {
     var data = new LocalData(folder.FullName);
-    var workspace = new Workspace(data);
+    var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
     workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
         ?? LocalData.Default().Location("tools/8.1.2");
     using var client = new BimsaClient(new Bandwidth());
-    var site = new BimsaSite(client, new MediaTools(data, workspace));
+    var site = new BimsaSite(client, new MediaTools(data, workspace.Preferences));
     var sites = new Sites([site], []);
     var input = args.FirstOrDefault(x => x.StartsWith("https://")) ?? "https://bimsa.net/bimsavideo.html?id=88850.mp4";
     var catalog = await site.Resolve(input, default);
@@ -40,7 +40,7 @@ try
     var entry = new Entry(target.Output);
     var expected = target.Node.File!.TypeId == "overview"
         ? (await site.Preview(target.Node.File, entry.Output.Options, default))!.Text : null;
-    var queue = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace));
+    var queue = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
     workspace.Data.Jobs.Add(new() { Title = catalog.Title, Site = site.Id, Source = catalog.Source,
         Directory = folder.FullName, Files = [entry] });
     queue.Pump();

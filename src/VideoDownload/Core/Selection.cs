@@ -9,7 +9,7 @@ public sealed class Selection
     private readonly SelectionRecovery recovery;
     private readonly OutputPlanner planner;
 
-    public Selection(Catalog catalog, Settings? settings = null)
+    public Selection(Catalog catalog, IOutputPreferences? settings = null)
     {
         // 直接构造的目录也须满足全树位置唯一，不能只依赖地址解析入口。
         NodeIds.Bind(catalog.Root);
@@ -18,7 +18,7 @@ public sealed class Selection
         Folders = catalog.Folders.Where(r => r.Enabled).Select(r => r.Id).ToHashSet();
         state = new(catalog);
         recovery = new(catalog, state);
-        planner = new(settings ?? new());
+        planner = new(settings ?? new Settings());
     }
 
     public Catalog Catalog { get; }

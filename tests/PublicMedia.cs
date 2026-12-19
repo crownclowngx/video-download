@@ -2,6 +2,7 @@
 #:property PublishAot=false
 using System.Diagnostics;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Providers.Bilibili;
@@ -13,13 +14,13 @@ var folder = Directory.CreateTempSubdirectory("shiliu-public-");
 try
 {
     var data = new LocalData(folder.FullName);
-    var workspace = new Workspace(data);
+    var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
     workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
         ?? LocalData.Default().Location("tools/8.1.2");
     if (!MediaTools.HasPair(workspace.Data.MediaToolDirectory))
         throw new InvalidOperationException("请指定 SHILIU_FFMPEG_DIR。");
     using var api = new BiliApi();
-    var site = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth()), new MediaTools(data, workspace));
+    var site = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth(), new OutputStorage()), new MediaTools(data, workspace.Preferences));
     foreach (var input in args.Where(value => !value.StartsWith("--")))
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));

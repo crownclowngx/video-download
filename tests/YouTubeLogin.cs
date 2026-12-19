@@ -7,6 +7,7 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
@@ -85,12 +86,12 @@ try
     try
     {
         var local = new LocalData(dir.FullName);
-        var workspace = new Workspace(local);
+        var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
         workspace.Data.MediaToolDirectory = Environment.GetEnvironmentVariable("SHILIU_FFMPEG_DIR")
             ?? data.Location("tools/8.1.2");
         var budget = new Bandwidth();
         using var transfer = YouTubeTransfer.Create(budget);
-        var media = new MediaTools(local,workspace);
+        var media = new MediaTools(local,workspace.Preferences);
         var extractor = new MediaExtractor(channel);
         var site = new YouTubeSite(extractor,transfer,media,account);
         var input = "https://www.youtube.com/watch?v=DTi8wZ1a1TA";
@@ -237,7 +238,7 @@ sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
             Check(await first.Validate(ct) && !File.ReadAllBytes(path).SequenceEqual(seed)
                 && !Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("fixture"), "仅持久化合规轮换项并保留加密");
             using var transfer = YouTubeTransfer.Create(new Bandwidth());
-            var site = new YouTubeSite(new MediaExtractor(server), transfer, new MediaTools(data, new Workspace(data)), first);
+            var site = new YouTubeSite(new MediaExtractor(server), transfer, new MediaTools(data, new Workspace(new WorkspaceFile(data), new OutputStorage()).Preferences), first);
             for (var i = 0; i < 2; i++)
                 await Reject<ExtractionException>(() => site.Resolve("https://www.youtube.com/watch?v=A_1-3456789", ct));
             Check(server.grants == 2 && server.sent.Count == 1 && first.Account != null, "解析使用轮换结果，短时复用且人机验证不注销");

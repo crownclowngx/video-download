@@ -77,7 +77,7 @@ public sealed partial class BiliTransfer
         var meter = new RateMeter();
         var sync = new object();
         long received = 0;
-        Workspace.CheckDirectory(Path.GetDirectoryName(path)!,
+        storage.CheckDirectory(Path.GetDirectoryName(path)!,
             Math.Max(0, size - (File.Exists(path) ? new FileInfo(path).Length : 0)));
         // 分块共享一个随机写入文件。只有清单中已刷盘且摘要匹配的范围有效，文件长度不能证明完成。
         using (var file = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,

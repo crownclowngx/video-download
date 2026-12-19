@@ -2,6 +2,8 @@
 #:property PublishAot=false
 using VideoDownload.Core;
 using VideoDownload.Infrastructure.Storage;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 static void Check(bool value, string name)
 {
@@ -12,10 +14,42 @@ static void Check(bool value, string name)
 var dir = Directory.CreateTempSubdirectory("shiliu-workspace-");
 try
 {
+    // 单工程编译可以检查依赖方向，额外约束易于回流的 UI 写入口。
+    static string SourceRoot([System.Runtime.CompilerServices.CallerFilePath] string file = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "../src/VideoDownload"));
+    var source = SourceRoot();
+    var windows = Directory.EnumerateFiles(Path.Combine(source, "UI"), "*.cs", SearchOption.AllDirectories)
+        .Append(Path.Combine(source, "MainWindow.cs"));
+    var writes = new Regex(@"\b(?:queue\.Save|Jobs\.(?:Add|Insert|Remove|Clear)|MarkSubmitted|Remember)\s*\(|\b(?:entry|file)\.State\s*=(?!=)|\bProfilePreferences\s*=(?!=)");
+    Check(!windows.Any(f => writes.IsMatch(File.ReadAllText(f))), "窗口不直接写任务、回滚偏好或调用队列保存");
+
     var local = new LocalData(dir.FullName);
     var path = local.Location("workspace.json");
+    File.WriteAllText(path, """
+        {"Dark":false,"Limit":8,"MediaToolDirectory":"custom","ProfilePreferences":{"book":{"Format":"pdf"}},
+         "Library":[{"Title":"书","Source":"book","Site":"library"}],
+         "PendingCleanup":[{"Id":"20000000-0000-0000-0000-000000000001","Target":"saved.pdf"}],
+         "Jobs":[{"Title":"讲义","Directory":"docs","Source":"book","Site":"library",
+          "Files":[{"Id":"10000000-0000-0000-0000-000000000001","State":1,
+          "Output":{"File":{"Site":"docs","Key":"one"},"Path":"one.pdf","Options":{}}}]}]}
+        """);
+    var migrated = new Workspace(new WorkspaceFile(local), new OutputStorage());
+    Check(migrated.Jobs.Single().State == Status.Paused && migrated.Library.Items.Single().Site == "library"
+        && migrated.Data.PendingCleanup.Count == 1 && migrated.OutputPreferences.ProfilePreferences["book"].Format == "pdf"
+        && !migrated.Preferences.Dark && migrated.Preferences.MediaToolDirectory == "custom",
+        "旧工作区恢复任务、清理、收藏、分组偏好和设置");
+    migrated.SavePreferences();
+    using (var json = JsonDocument.Parse(File.ReadAllText(path)))
+    {
+        var saved = json.RootElement;
+        Check(saved.GetProperty("Limit").GetInt32() == 8 && !saved.TryGetProperty("Preferences", out _)
+            && saved.GetProperty("Jobs")[0].GetProperty("Files")[0].GetProperty("Id").GetGuid()
+                == migrated.Jobs.Single().Files.Single().Id
+            && saved.GetProperty("PendingCleanup")[0].GetProperty("Id").GetGuid() == migrated.Data.PendingCleanup.Single().Id,
+            "工作区保持原有扁平键，任务与清理记录同一快照往返");
+    }
     File.WriteAllText(path, "{broken");
-    var workspace = new Workspace(local);
+    var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
     Check(workspace.Data.Jobs.Count == 0 && File.ReadAllText(dir.GetFiles("workspace.json.*.bak").Single().FullName)
         == "{broken", "损坏快照原样备份");
     Entry FileAt(string key, Status state) => new(new(new("docs", key), local.Location(key + ".pdf"), new()))
@@ -26,7 +60,7 @@ try
     var batch = Bundle(FileAt("batch", Status.Waiting));
     var retry = Bundle(FileAt("one", Status.Failed), FileAt("two", Status.Paused), FileAt("three", Status.Login));
     workspace.Data.Jobs.AddRange([manual, batch, retry]);
-    var queue = new DownloadQueue(new Sites([], []), workspace, new TemporaryCleanup(workspace));
+    var queue = new DownloadQueue(new Sites([], []), workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
     queue.Pause(batch, true);
     queue.Resume(batch, Status.Paused);
     Check(manual.State == Status.Paused && batch.State == Status.Waiting, "批量恢复不带动手动暂停的任务");
@@ -39,7 +73,7 @@ try
     Check(queue.StorageError != null && batch.State == Status.Waiting && queue.Idle, "保存故障阻止调度");
     blocked.Delete();
     queue.Save();
-    Check(queue.StorageError == null && new Workspace(local).Data.Jobs.Single(j => j.Id == retry.Id)
+    Check(queue.StorageError == null && new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Jobs.Single(j => j.Id == retry.Id)
         .Files[0].State == Status.Waiting, "存储恢复后同一工作区写入最新状态");
     var file = retry.Files[1];
     retry.Files[0].State = Status.Failed;
@@ -57,7 +91,7 @@ try
     Check(retry.Files[0].Restart && retry.Files[2].State == Status.Restart, "重下确认只覆盖已确认的文件");
 
     var sites = new Sites([new Documents()], []);
-    var commits = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace));
+    var commits = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
     int notifications = 0, storageChanges = 0;
     commits.Changed += () => notifications++;
     workspace.StorageChanged += () => storageChanges++;
@@ -65,19 +99,27 @@ try
     workspace.Data.Dark = false;
     Check(workspace.SavePreferences() && workspace.Library.Set(bookmark, sites, true)
         && workspace.Library.Set(bookmark, sites, true) && workspace.Library.Items.Count == 1
-        && !new Workspace(local).Data.Dark && storageChanges == 0 && notifications == 0,
+        && !new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Dark && storageChanges == 0 && notifications == 0,
         "设置、收藏及重复收藏不触发队列变更");
     blocked = Directory.CreateDirectory(path + ".new");
     Check(!workspace.Library.Remove(workspace.Library.Items.Single()) && workspace.Library.Items.Count == 1
         && storageChanges == 1 && workspace.StorageError != null, "删除收藏保存失败回滚并报告存储故障");
     blocked.Delete();
-    Check(workspace.Library.Set(bookmark, sites, false) && new Workspace(local).Library.Items.Count == 0
+    Check(workspace.Library.Set(bookmark, sites, false) && new Workspace(new WorkspaceFile(local), new OutputStorage()).Library.Items.Count == 0
         && storageChanges == 2 && workspace.StorageError == null && notifications == 0,
         "存储恢复单独通知，收藏不借用队列事件");
     var doc = new Resource("docs", "book", "讲义", "pdf", "", "", "doc")
         { Profile = new("export", Formats: [new("pdf", "文档", "pdf")]) };
     var node = new Node("book", "book") { File = doc };
     var selection = new Selection(new("library", "课程", "source", null, node, null, [node.Id], [], []), workspace.Data);
+    var memory = new MemoryStore();
+    var disk = new TestStorage();
+    var isolated = new Workspace(memory, disk);
+    var simulated = await Preflight.Check(selection, dir.FullName, sites, isolated, default);
+    Check(disk.Checked && simulated.Renamed.Count == 1 && simulated.Ready.Single().Output.Path.EndsWith("book (2).pdf"),
+        "独立存储能力提供占用与空间检查，公共流程决定另存名");
+    isolated.SavePreferences();
+    Check(memory.Writes == 1, "内存存储可独立替换工作区文件");
     Task<Preflight> CheckPlan() => Preflight.Check(selection, dir.FullName, sites, workspace, default);
     QueueResult Commit(Preflight report) => commits.CommitSelection(selection, report, dir.FullName);
     var expired = await CheckPlan();
@@ -97,10 +139,25 @@ try
     blocked.Delete();
     Check(Commit(report) == QueueResult.Applied && observed == count + 1 && selection.IsSubmitted(node)
         && commits.Jobs.Last().Files.Single().Output == report.Ready.Single().Output
-        && new Workspace(local).Data.ProfilePreferences.Count == 1 && Commit(report) == QueueResult.Stale,
+        && new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.ProfilePreferences.Count == 1 && Commit(report) == QueueResult.Stale,
         "解除故障后按确认路径提交一次，偏好随任务保存");
 }
 finally { dir.Delete(true); }
+
+sealed class MemoryStore : IWorkspaceStore
+{
+    public int Writes { get; private set; }
+    public Settings Load() => new();
+    public void Save(Settings snapshot) => Writes++;
+}
+
+sealed class TestStorage : IOutputStorage
+{
+    public bool Checked { get; private set; }
+    public bool Exists(string path) => Path.GetFileName(path) == "book.pdf";
+    public (long Length, DateTime WriteUtc)? Inspect(string path) => null;
+    public void CheckDirectory(string directory, long estimated) => Checked = true;
+}
 
 sealed class Documents : ISite
 {

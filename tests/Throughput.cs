@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Providers.Bilibili;
 
@@ -22,7 +23,7 @@ server.Start();
 var uri = new Uri($"http://{server.LocalEndpoint}/media");
 var folder = Directory.CreateTempSubdirectory("shiliu-speed-");
 using var api = new BiliApi();
-var transfer = new BiliTransfer(api, new Bandwidth());
+var transfer = new BiliTransfer(api, new Bandwidth(), new OutputStorage());
 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
 int requests = 0;
 var accept = Task.Run(async () =>

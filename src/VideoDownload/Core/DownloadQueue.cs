@@ -14,7 +14,7 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
     public bool Idle => running.Count == 0 && !temporary.Busy;
     public string? StorageError => workspace.StorageError;
     public event Action? Changed;
-    public IReadOnlyList<Job> Jobs { get; } = workspace.Data.Jobs.AsReadOnly();
+    public IReadOnlyList<Job> Jobs { get; } = workspace.Jobs;
 
     /// <summary>
     /// 状态保存失败时阻止新任务启动。现有临时文件保留，等待存储恢复。

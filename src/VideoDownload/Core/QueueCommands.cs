@@ -10,7 +10,7 @@ public sealed partial class DownloadQueue
         if (closing || !report.IsCurrent(selection, directory))
             return QueueResult.Stale;
         var readyFiles = report.Ready;
-        var history = new OutputHistory(workspace.Data, sites);
+        var history = new OutputHistory(workspace, sites);
         if (readyFiles.Any(item => workspace.Conflict(item.Output) != null
             || history.Match(item.Output) != OutputHistory.MatchKind.None))
             return QueueResult.Stale;

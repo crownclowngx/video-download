@@ -53,14 +53,14 @@ try
     var resolver = new InputResolver(initial);
     var request = resolver.Prepare(link).Single();
     var catalog = ((ResolvedInput)await resolver.Resolve(request, default)).Catalog;
-    var workspace = new Workspace(data);
+    var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
     var output = (await Preflight.Check(new Selection(catalog), folder.FullName, initial, workspace, default))
         .Ready.Single().Output;
     workspace.Data.Library.Add(new(catalog.Title, catalog.Source, null, catalog.Site));
     workspace.Data.Jobs.Add(new Job { Title = catalog.Title, Source = catalog.Source, Site = catalog.Site,
         Directory = folder.FullName, Files = [new(output) { State = Status.Paused }] });
     workspace.Save();
-    var restored = new Workspace(data);
+    var restored = new Workspace(new WorkspaceFile(data), new OutputStorage());
     var specific = new DocumentSite("campus",true);
     var disabled = new DocumentSite("guest", false);
     var updated = new Sites([disabled,specific], [],new(WebInputs.Candidates, disabled.Id, specific.Id));
@@ -78,7 +78,7 @@ try
         after.Prepare(job.Source,job.Site,[output]).Single() })
         Check(await after.Resolve(bound,default) is ResolvedInput { Catalog.Site: "guest" },
             "重试、收藏、历史仍按原入口");
-    var q = new DownloadQueue(updated,restored,new TemporaryCleanup(restored));
+    var q = new DownloadQueue(updated,restored,new TemporaryCleanup(restored, new TemporaryDirectory()));
     q.Pump();
     Check(job.State == Status.Paused, "手动暂停跨重启保留");
     q.Resume(job,Status.Paused);
@@ -87,7 +87,7 @@ try
     while (!q.Idle || job.Finished == null) await Task.Delay(20,stop.Token);
     Check(File.ReadAllText(output.Path) == disabled.Id && specific.Downloads == 0 && disabled.Downloads == 1,
         "旧队列仍由原文件处理方发布，不调用新站点");
-    var history = new Workspace(data).Data.Jobs.Single();
+    var history = new Workspace(new WorkspaceFile(data), new OutputStorage()).Data.Jobs.Single();
     var retry = after.Prepare(history.Source,history.Site,[history.Files.Single().Output]).Single();
     Check(await after.Resolve(retry,default) is ResolvedInput { Catalog.Site: "guest" } completed
         && completed.Request.History!.Single() == output, "发布后重开历史保留旧处理方、路径和规格");

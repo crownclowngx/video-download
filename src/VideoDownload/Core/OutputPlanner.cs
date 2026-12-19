@@ -1,7 +1,7 @@
 namespace VideoDownload.Core;
 
 /// <summary>管理本次选择的批量偏好、单文件意图和已核对后缀，生成预览与预检共用的成品路径。</summary>
-internal sealed class OutputPlanner(Settings preferences)
+internal sealed class OutputPlanner(IOutputPreferences preferences)
 {
     private readonly Dictionary<OptionGroup, Options> grouped = [];
     private readonly Dictionary<(string Node, ResourceRef File), OutputIntent?> overrides = [];

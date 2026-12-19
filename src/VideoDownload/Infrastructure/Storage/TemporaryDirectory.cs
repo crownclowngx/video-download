@@ -1,9 +1,9 @@
 namespace VideoDownload.Infrastructure.Storage;
 
 /// <summary>只从已登记的成品路径与文件 ID 推导私有目录。工作区不接受任意待删除目录。</summary>
-internal static class TemporaryDirectory
+public sealed class TemporaryDirectory : ITemporaryFiles
 {
-    internal static string PathFor(TemporaryOutput output)
+    public string PathFor(TemporaryOutput output)
     {
         var target = output.Target;
         if (output.Id == Guid.Empty || string.IsNullOrWhiteSpace(target) || !Path.IsPathFullyQualified(target)
@@ -28,7 +28,7 @@ internal static class TemporaryDirectory
         return exists;
     }
 
-    internal static void Prepare(string path)
+    public void Prepare(string path)
     {
         CheckPath(path);
         Directory.CreateDirectory(path);
@@ -49,7 +49,7 @@ internal static class TemporaryDirectory
         }
     }
 
-    internal static long Inspect(TemporaryOutput output, bool delete)
+    public long Inspect(TemporaryOutput output, bool delete)
     {
         var path = PathFor(output);
         if (!CheckPath(path))

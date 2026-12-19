@@ -1,6 +1,7 @@
 #:project ../src/VideoDownload/VideoDownload.csproj
 #:property PublishAot=false
 using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Providers.Bilibili;
@@ -23,8 +24,8 @@ try
 {
     using var api = new BiliApi();
     var data = new LocalData(folder.FullName);
-    var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth()),
-        new MediaTools(data, new Workspace(data)));
+    var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, new Bandwidth(), new OutputStorage()),
+        new MediaTools(data, new Workspace(new WorkspaceFile(data), new OutputStorage()).Preferences));
     var inputs = new InputResolver(new Sites([last, bili], [], new(WebInputs.Candidates, last.Id)));
     const string video = "https://www.bilibili.com/video/BV1xx411c7mD?p=2";
     var requests = inputs.Prepare($"BV1xx411c7mD\n{video}\n请看 https://b23.tv/example，{other}");
