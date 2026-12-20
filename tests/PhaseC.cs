@@ -37,11 +37,19 @@ try
     Check(saved.Count >= 2 && !meta.Contains("private"), "取消后已完成块具有摘要且没有临时签名");
     source.Interrupt = null;
 
-    // 用阶段 C 的 V1 布局恢复，禁止通过文件长度跳过未写入的洞。
-    var legacy = JsonNode.Parse(meta)!.AsObject();
-    legacy["Version"] = 1;
-    legacy.Remove("BlockSize");
-    meta = legacy.ToJsonString();
+    var invalid = JsonNode.Parse(meta)!.AsObject();
+    invalid.Remove("BlockSize");
+    File.WriteAllText(path + ".json", invalid.ToJsonString());
+    var requests = source.Offsets.Count;
+    try { await Fetch(); throw new Exception("不应推断块长"); }
+    catch (RestartRequired) { }
+    Check(source.Offsets.Count == requests, "缺失块长时不猜测分块布局");
+    invalid["Version"] = 1;
+    invalid["BlockSize"] = 8 << 20;
+    File.WriteAllText(path + ".json", invalid.ToJsonString());
+    try { await Fetch(); throw new Exception("不应复用未知断点版本"); }
+    catch (RestartRequired) { }
+    Check(source.Offsets.Count == requests, "非当前断点版本要求确认重下");
     File.WriteAllText(path + ".json", meta);
     // 模拟乱序写入把文件扩至末尾，但后续块来不及提交清单的磁盘现场。
     using (var sparse = File.OpenWrite(path))
@@ -107,7 +115,7 @@ try
     await Load(basic, path);
     Check(basicSource.Offsets.Count > 0 && saved.All(item => !basicSource.Offsets.Contains(long.Parse(item.Key)))
         && (await File.ReadAllBytesAsync(path)).SequenceEqual(basicSource.Payload),
-        "关闭分块后按 V1 清单只补缺块");
+        "关闭分块后按当前清单只补缺块");
 
     var customized = BiliDownloadPolicy.Basic with
     {

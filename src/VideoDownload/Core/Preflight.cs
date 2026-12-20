@@ -8,6 +8,10 @@ public sealed class Preflight
 {
     private readonly List<(Node Node, Output Output)> ready = [];
     public IReadOnlyList<(Node Node, Output Output)> Ready => ready.AsReadOnly();
+    private readonly List<(Output Output, OutputHistory.MatchKind Kind)> matches = [];
+    internal bool MatchesCurrentHistory(OutputHistory history) =>
+        matches.All(item => history.Match(item.Output) == item.Kind);
+
     private Selection? owner;
     private string? destination;
     private int revision;
@@ -143,6 +147,7 @@ public sealed class Preflight
             }
             if (skipped[i] != OutputHistory.MatchKind.None)
             {
+                result.matches.Add((output, skipped[i]));
                 if (skipped[i] == OutputHistory.MatchKind.Saved) result.Downloaded++;
                 else result.Queued++;
                 continue;

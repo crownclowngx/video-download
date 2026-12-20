@@ -67,10 +67,9 @@ foreach (var order in new ISite[][] { [campus, partner, last], [last, partner, c
     catch (OperationCanceledException) { }
     var ok = await inputs.Resolve(original, default);
     Check(ok is ResolvedInput { Catalog.Site: "campus" } && last.Calls == before + 1, "R3 空目录、取消、重试不改道");
-    var legacy = new Bookmark("旧讲义", lesson, null);
-    var saved = legacy with { Site = last.Id };
-    Check(legacy.Matches(new("campus", lesson), sites) && saved.Matches(new("public", lesson), sites)
-        && !saved.Matches(new("campus", lesson), sites), "R4 旧收藏与新收藏分开判断");
+    var saved = new Bookmark("讲义", lesson, null, last.Id);
+    Check(saved.Matches(new("public", lesson)) && !saved.Matches(new("campus", lesson)),
+        "R4 收藏判重只按绑定入口和规范来源");
     var history = new Output(new(last.Id, "item"), "old.pdf", new());
     var bound = inputs.Prepare(lesson, saved.Site, [history]).Single();
     Check(await inputs.Resolve(bound, default) is ResolvedInput { Catalog.Site: "public" }
@@ -107,7 +106,7 @@ var books = new Sites([numbers, campus], [], new(
     numbers.Id));
 Check(books.Match("42") == campus && books.Match("图书 #77") == numbers, "非网址的图书编号同样能使用通用路由");
 var ambiguous = new Sites([campus, partner], []);
-Check(!new Bookmark("旧记录", "42", null).Matches(new("campus", "42"), ambiguous), "旧记录同级歧义不猜测");
+Check(new InputResolver(ambiguous).Prepare("42").Single().Source.Site == null, "同级歧义不猜测输入归属");
 Check(new InputResolver(new Sites([campus], [])).Prepare(other).Single().Source.Site == null, "没有注册兜底时不接管未知站点");
 var rewritten = new Documents("context", _ => false, s => s.StartsWith("课程分享") ? ["local-id"] : []);
 var unresolved = new InputResolver(new Sites([last, rewritten], [], new(WebInputs.Candidates, last.Id)))

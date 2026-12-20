@@ -68,7 +68,7 @@ dotnet run --project src/VideoDownload
 
 打开「设置 → 外部工具」查看版本、目录和上次检查时间。FFmpeg 与解析工具分别选择目录，也可恢复自动查找。启动时和运行期间每天检查一次 PyPI，发现更新会在设置图标上显示圆点。点「安装更新」并确认后，拾流验证新版本，保留上一版供回滚。详见[工具目录、升级和回滚](docs/media-extraction/tools.md)。
 
-**媒体工具**　指定目录需同时包含 `ffmpeg.exe` 和 `ffprobe.exe`。自动模式依次检查程序旁的 `tools/ffmpeg`、旧版 `tool` 和 `%LOCALAPPDATA%\Shiliu\tools\8.1.2`。均缺失时，首次处理媒体会从 GitHub 下载固定版本并校验压缩包摘要。其他系统可从 PATH 查找工具。
+**媒体工具**　指定目录需同时包含 `ffmpeg.exe` 和 `ffprobe.exe`。自动模式依次检查程序旁的 `tools/ffmpeg` 和 `%LOCALAPPDATA%\Shiliu\tools\8.1.2`。均缺失时，首次处理媒体会从 GitHub 下载固定版本并校验压缩包摘要。其他系统可从 PATH 查找工具。
 
 ### 从源码运行时安装解析工具
 

@@ -73,6 +73,63 @@ void Expect(string text)
     Console.WriteLine("PASS " + text);
 }
 Expect("粘贴链接开始下载");
+// 真实按钮与异步取消。只用当前会话的可续传文档，避免其他任务掩盖批量状态。
+{
+    var entries = Enumerable.Range(1, 2).Select(i => new Entry(new(new("test", $"manual-{i}"),
+        Path.Combine(dir, $"batch-{i}.pdf"), new()))).ToList();
+    var documents = new Job { Site = "test", Title = "批量说明书", Directory = dir, Source = "manuals", Files = entries };
+    workspace.Data.Jobs.Add(documents);
+    queue.Pump();
+    Spin(300);
+    Click("全部暂停");
+    Expect("全部继续");
+    if (entries.Any(e => e.State != Status.Paused)) throw new Exception("未完成批量暂停");
+    Click("任务详情");
+    Click("重试");
+    Click("关闭");
+    if (entries.Count(e => e.State == Status.Running) != 1) throw new Exception("单项重试扩大范围");
+    workspace.Preferences.FilesPerJob = 1;
+    Click("全部继续");
+    if (entries.Count(e => e.State == Status.Waiting) != 1 || documents.Active == null)
+        throw new Exception("单槽任务继续后应等待补位");
+    workspace.Preferences.FilesPerJob = 2;
+    queue.Pump();
+    Spin();
+    if (entries.Any(e => e.State != Status.Running)) throw new Exception("混合任务未恢复剩余暂停项");
+    Expect("全部暂停");
+    Console.WriteLine("PASS 运行项异步暂停后按钮同步，重试一份后仍能全部继续");
+    queue.Pause(documents);
+    Spin(300);
+    window.Width = 900;
+    window.Height = 640;
+    Click("切换主题");
+    var lockFile = Directory.CreateDirectory(local.Location("workspace.json.new"));
+    Click("继续");
+    Expect("任务保存失败");
+    if (documents.State != Status.Paused) throw new Exception("保存失败未回滚");
+    Click("任务详情");
+    Click("重试");
+    if (!Controls<TextBlock>().Any(x => x.Text?.Contains("任务保存失败") == true
+        && x.GetVisualAncestors().OfType<ContentControl>().Any(c => c.Name == "Modal")))
+        throw new Exception("明细内未显示保存失败");
+    lockFile.Delete();
+    Click("重试");
+    Click("关闭");
+    if (Controls<TextBlock>().Any(x => x.Text?.Contains("任务保存失败") == true))
+        throw new Exception("存储恢复后提示未解除");
+    Click("全部暂停");
+    Expect("全部继续");
+    var removal = queue.Remove(documents);
+    var wait = System.Diagnostics.Stopwatch.StartNew();
+    while (!removal.IsCompleted && wait.Elapsed < TimeSpan.FromSeconds(5)) Spin(10);
+    if (!removal.IsCompleted) throw new Exception("移除批量说明书超时");
+    removal.GetAwaiter().GetResult();
+    Click("切换主题");
+    window.Width = 1280;
+    window.Height = 850;
+    Console.WriteLine("PASS 紧凑窗口恢复失败在任务行和明细内可见，再次恢复后清除提示");
+}
+
 var cleanupScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
 Click("设置");
 Click("外部工具");

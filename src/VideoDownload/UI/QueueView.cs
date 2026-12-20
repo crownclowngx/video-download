@@ -93,14 +93,27 @@ public partial class MainWindow
         return root;
     }
 
-    private Control Notice()
+    // 队列命令和设置保存都可能改变存储故障状态。只更新提示，保留输入焦点和明细。
+    private Control Notice(bool storageOnly = false)
     {
-        var text = queue.StorageError ?? message;
-        if (text == "" && parseErrors.Count > 0)
-            text = $"{parseErrors.Count} 条解析失败";
-        return text == "" && parseErrors.Count == 0 ? new Border() : Pad(
-            Col("*,Auto", Wrap(text, "Error", 13), parseErrors.Count == 0
-                ? new Border() : B("解析结果", () => _ = ShowParseDetails(), "", "muted")), 2, 6);
+        var host = new Border();
+        string? previous = null;
+        void Refresh()
+        {
+            var text = queue.StorageError ?? (storageOnly ? "" : message);
+            bool details = !storageOnly && parseErrors.Count > 0;
+            if (text == "" && details) text = $"{parseErrors.Count} 条解析失败";
+            if (text == previous) return;
+            previous = text;
+            host.IsVisible = text != "";
+            host.Child = text == "" ? null : Pad(
+                Col("*,Auto", Wrap(text, "Error", 13), details
+                    ? B("解析结果", () => _ = ShowParseDetails(), "", "muted") : new Border()), 2, 6);
+        }
+        WatchQueue(host, Refresh);
+        host.AttachedToVisualTree += (_, _) => workspaceRef.StorageChanged += Refresh;
+        host.DetachedFromVisualTree += (_, _) => workspaceRef.StorageChanged -= Refresh;
+        return host;
     }
 
     private ScrollViewer NewList()
@@ -175,17 +188,17 @@ public partial class MainWindow
                 }
             );
         }
-        var resume = queue.CanResumeBatch;
-        var batch = B(
-            resume ? "全部继续" : "全部暂停",
-            () =>
-            {
-                queue.SetBatchPaused(!resume);
-                Draw();
-            },
-            resume ? "play" : "pause",
-            "muted"
-        );
+        var batch = B("全部暂停", () => queue.SetBatchPaused(!queue.CanResumeBatch), "pause", "muted");
+        WatchQueue(batch, () =>
+        {
+            batch.IsEnabled = !queue.BatchPausePending;
+            var resume = queue.CanResumeBatch;
+            if (batch.Tag is bool previous && previous == resume) return;
+            batch.Tag = resume;
+            var caption = resume ? "全部继续" : "全部暂停";
+            batch.Content = H(8, Icon(resume ? "play" : "pause", "SecondaryText"), T(caption, 14, "SecondaryText"));
+            Avalonia.Automation.AutomationProperties.SetName(batch, caption);
+        });
         return Col(
             "Auto,*,Auto",
             tabs,

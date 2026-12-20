@@ -18,7 +18,7 @@ public partial class MainWindow
         panel.Margin = new Thickness(0, 14, 12, 16);
         var rows = panel.Children;
         var flags = s.Effective();
-        var hints = s.Nodes.Where(n => flags[n.Id] && n.HasMore).SelectMany(n => n.OptionalTypes)
+        var hints = s.Nodes.Where(n => flags[n] && n.HasMore).SelectMany(n => n.OptionalTypes)
             .Concat(s.DeferredTypes);
         var files = s.Nodes.Where(n => n.File != null && !s.IsSubmitted(n))
             .Select(n => n.File!).ToLookup(f => f.Kind);

@@ -19,9 +19,9 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
     /// <summary>
     /// Digest 仅在流写入完毕且文件已刷盘后生成。长度相等但没有完成摘要时，不能直接作为合并输入。
     /// </summary>
-    private record Checkpoint(string Identity, string? ETag, long? Length, string? Digest, long? EntityLength = null,
-        string? Origin = null, Dictionary<long, string>? Blocks = null, int Version = 1,
-        int? BlockSize = null);
+    private record Checkpoint(string Identity, string? ETag, long? Length, string? Digest, long? EntityLength,
+        string Origin, int Version, Dictionary<long, string>? Blocks = null, int? BlockSize = null);
+    private const int CheckpointVersion = 2;
 
     private static async Task<string> Digest(string path, CancellationToken ct)
     {
@@ -107,7 +107,7 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
         }
         // 进度条可能早于或晚于磁盘写入。实际续传位置只取本地文件长度。
         var offset = File.Exists(path) ? new FileInfo(path).Length : 0;
-        if (saved != null && saved.Version is not (1 or 2))
+        if (saved != null && saved.Version != CheckpointVersion)
         {
             if (!restart)
                 throw new RestartRequired("暂存版本无法识别，请确认重下。");
@@ -124,7 +124,7 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
             && await Digest(path, ct) == saved.Digest
         )
         {
-            if (!recheck || await StillCurrent(saved, offset))
+            if (!recheck || await StillCurrent(saved))
             {
                 report(offset, offset, Recovery.Step, 0);
                 return;
@@ -138,7 +138,7 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
             if (!restart)
             {
                 if (saved.Identity != identity || saved.Length is not long size || saved.ETag == null
-                    || saved.Origin == null || expected > 0 && size != expected || slice != null)
+                    || expected > 0 && size != expected || slice != null)
                     throw new RestartRequired("分块来源或长度已变化，请确认重下。");
                 var source = urls.FirstOrDefault(u => Origin(u) == saved.Origin)
                     ?? throw new RestartRequired("分块来源已变化，无法确认版本，请确认重下。");
@@ -182,7 +182,7 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
         }
         throw new InvalidOperationException("缺少可用的媒体下载地址。");
 
-        async Task<bool> StillCurrent(Checkpoint point, long count)
+        async Task<bool> StillCurrent(Checkpoint point)
         {
             if (point.ETag == null || urls.Length == 0)
                 return false;
@@ -195,8 +195,8 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
             var range = response.Content.Headers.ContentRange;
             return response.StatusCode == HttpStatusCode.PartialContent && range?.Unit == "bytes"
                 && range.From == beginning && range.To == beginning
-                && (point.Origin == null || point.Origin == Origin(probe.Uri))
-                && range.Length == (point.EntityLength ?? count)
+                && point.Origin == Origin(probe.Uri)
+                && range.Length == point.EntityLength
                 && response.Headers.ETag?.ToString() == point.ETag;
         }
 
@@ -221,8 +221,8 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
                         or HttpStatusCode.RequestedRangeNotSatisfiable
                         or HttpStatusCode.PreconditionFailed
                 && (!partial || etag != saved!.ETag || length != saved.Length
-                    || saved.EntityLength.HasValue && saved.EntityLength != entityLength
-                    || saved.Origin != null && saved.Origin != Origin(lease.Uri))
+                    || saved.EntityLength != entityLength
+                    || saved.Origin != Origin(lease.Uri))
             )
             {
                 if (!restart)
@@ -257,7 +257,8 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
                 length,
                 null,
                 entityLength,
-                Origin(lease.Uri)
+                Origin(lease.Uri),
+                CheckpointVersion
             );
             var ranges = api.Policy.Ranges;
             var blockSize = ranges?.BlockSize ?? 0;
@@ -323,7 +324,6 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
             {
                 var blocks = checkpoint with
                 {
-                    Version = 2,
                     BlockSize = blockSize,
                     Blocks = new() { [0] = await Digest(path, ct) }
                 };

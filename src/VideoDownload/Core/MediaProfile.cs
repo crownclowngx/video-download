@@ -13,8 +13,7 @@ public enum MediaMode
 /// </summary>
 public record MediaOptions(
     MediaMode Mode = MediaMode.VideoAndAudio,
-    // 沿用现有工作区键，避免已排队任务在重启后变成最佳可用。
-    [property: System.Text.Json.Serialization.JsonPropertyName("MaxHeight")] int QualityLimit = 0,
+    [property: System.Text.Json.Serialization.JsonRequired] int QualityLimit = 0,
     string Codec = "",
     string Container = "",
     string Audio = "",

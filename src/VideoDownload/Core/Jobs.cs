@@ -2,10 +2,9 @@ using System.Text.Json.Serialization;
 
 namespace VideoDownload.Core;
 
-public record Bookmark(string Title, string Source, string? Cover, string? Site = null)
+public record Bookmark(string Title, string Source, string? Cover, [property: JsonRequired] string Site)
 {
-    public bool Matches(CatalogKey key, Sites sites) =>
-        Source == key.Source && (Site ?? sites.Routes.Unique(Source)) == key.Site;
+    public bool Matches(CatalogKey key) => Site == key.Site && Source == key.Source;
 }
 
 public enum Status
@@ -20,7 +19,7 @@ public enum Status
     Skipped,
 }
 
-// 仅保存本地定义的失败类别，未知类别和旧快照按任务状态给出提示。
+// 仅保存本地定义的失败类别，未知类别按任务状态给出提示。
 internal enum FailureKind { Unknown = 0, Network = 1, DiskFull = 2, AccessDenied = 3, InvalidData = 4 }
 
 /// <summary>
@@ -33,9 +32,11 @@ public sealed class Entry(Output output)
     public Guid Id { get; init; } = Guid.NewGuid();
     public Status State { get; set; }
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool BatchPaused { get; set; }
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     internal FailureKind Failure { get; set; }
 
-    // 站点的详细说明只在当前会话显示，旧快照中的原始 Error 也不再读回。
+    // 站点的详细说明只在当前会话显示。
     [JsonIgnore]
     public string Error
     {
@@ -89,12 +90,11 @@ public sealed class Job
     public Guid Id { get; init; } = Guid.NewGuid();
     public required string Title { get; init; }
     public required string Source { get; init; }
-    public string? Site { get; init; }
+    public required string Site { get; init; }
     public string? Cover { get; init; }
     public required string Directory { get; init; }
     public required List<Entry> Files { get; init; }
     public DateTime? Finished { get; set; }
-    public bool BatchPaused { get; set; }
 
     [JsonIgnore]
     public Entry? Active => Files.FirstOrDefault(e => e.State == Status.Running);

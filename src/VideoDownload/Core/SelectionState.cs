@@ -22,7 +22,7 @@ internal sealed class SelectionState(Catalog catalog)
     }
     private readonly Dictionary<string, BranchChoice> branches = catalog.Initial.Distinct().ToDictionary(
         id => id, _ => new BranchChoice(true));
-    private readonly HashSet<string> activeBranches = [];
+    private readonly HashSet<Node> activeBranches = [];
     // 选中和取消都绑定原资源。替代项不能冒充单选目标，也不继承原文件的取消。
     private readonly Dictionary<string, FileIntent> exceptions = [];
 
@@ -94,12 +94,13 @@ internal sealed class SelectionState(Catalog catalog)
     /// <summary>
     /// 从根向下传递最近祖先的显式选择。每次重新计算使延迟加载的节点自动继承正确状态。
     /// </summary>
-    public Dictionary<string, bool> Effective()
+    public Dictionary<Node, bool> Effective()
     {
-        var flags = new Dictionary<string, bool>();
+        var flags = new Dictionary<Node, bool>();
         var path = new List<string>();
         activeBranches.Clear();
-        void Visit(Node node, bool inherited)
+        var visible = new HashSet<string>();
+        void Visit(Node node, bool inherited, bool current)
         {
             path.Add(node.Id);
             var selected = inherited;
@@ -107,30 +108,32 @@ internal sealed class SelectionState(Catalog catalog)
             {
                 selected = branch.Selected;
                 if (selected)
-                    activeBranches.Add(node.Id);
+                    activeBranches.Add(node);
             }
-            // Children 是可变列表。即使调用方绕过加载器，也不能静默覆盖另一分支的勾选。
-            if (!flags.TryAdd(node.Id, selected))
+            // 旧页与新页可能暂时同名。恢复按节点实例取值，当前可见位置仍须全树唯一。
+            if (current && !visible.Add(node.Id))
                 throw NodeIds.Duplicate();
+            flags[node] = selected;
+            var hidden = current && node.RefreshPending ? node.LoadedRoots.ToHashSet() : null;
             foreach (var child in node.Children)
-                Visit(child, selected);
+                Visit(child, selected, current && hidden?.Contains(child) != true);
             path.RemoveAt(path.Count - 1);
         }
-        Visit(catalog.Root, false);
+        Visit(catalog.Root, false, true);
         return flags;
     }
 
     /// <summary>
     /// 最终可提交状态还要排除已提交文件和临时关闭的类型，过滤不会清除手动勾选。
     /// </summary>
-    public bool Picked(Node n, Dictionary<string, bool> flags)
+    public bool Picked(Node n, Dictionary<Node, bool> flags)
     {
         if (n.File is not { } file || IsSubmitted(n) || !Enabled(file))
             return false;
         if (!exceptions.TryGetValue(n.Id, out var intent))
-            return flags[n.Id];
-        return intent.Selected ? intent.Matches(n) : !intent.Matches(n) && flags[n.Id];
+            return flags[n];
+        return intent.Selected ? intent.Matches(n) : !intent.Matches(n) && flags[n];
     }
 
-    public bool ExplicitBranch(Node node) => activeBranches.Contains(node.Id);
+    public bool ExplicitBranch(Node node) => activeBranches.Contains(node);
 }

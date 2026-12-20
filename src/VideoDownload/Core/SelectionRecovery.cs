@@ -104,11 +104,11 @@ internal sealed class SelectionRecovery(Catalog catalog, SelectionState state)
 
     // 可展开不代表阻止提交。未探索的按需分支只响应显式选择。
     // 失效加载器还要覆盖单独勾选的文件，不能只看父目录是否选中。
-    public bool NeedsResolution(Node node, Dictionary<string, bool> flags)
+    public bool NeedsResolution(Node node, Dictionary<Node, bool> flags)
     {
         if (!CanExpand(node))
             return false;
-        if (flags[node.Id] && (!node.LoadOnlyOnDemand || state.ExplicitBranch(node)))
+        if (flags[node] && (!node.LoadOnlyOnDemand || state.ExplicitBranch(node)))
             return true;
         return NeedsTarget(node) || node.RefreshPending
             && node.LoadedNodes.Any(child => state.ExplicitBranch(child) || state.Picked(child, flags));
@@ -201,8 +201,8 @@ internal sealed class SelectionRecovery(Catalog catalog, SelectionState state)
         var targets = new Dictionary<TargetKey, RefreshTarget>(missing.GetValueOrDefault(node.Id) ?? []);
         var path = new List<string>();
         RefreshTarget? focus = null;
-        bool Explored(Node n) => n.LoadOnlyOnDemand && flags[n.Id] && !state.ExplicitBranch(n) && n.LoadedPages > 0
-            && n.LoadedNodes.Any(item => flags[item.Id] && state.Picked(item, flags));
+        bool Explored(Node n) => n.LoadOnlyOnDemand && flags[n] && !state.ExplicitBranch(n) && n.LoadedPages > 0
+            && n.LoadedNodes.Any(item => flags[item] && state.Picked(item, flags));
         // 加载器本身失效时 NodePages 已负责重放原页数，仍须检查重放结果是否为空。
         if (Explored(node))
             targets[(node.Id, false)] = new(node.Title, [], ExploredPages: node.LoadedPages);
@@ -274,7 +274,7 @@ internal sealed class SelectionRecovery(Catalog catalog, SelectionState state)
         if (missing.Count == 0)
             return;
         var found = Nodes.ToDictionary(n => n.Id);
-        Dictionary<string, bool>? flags = null;
+        Dictionary<Node, bool>? flags = null;
         foreach (var (owner, targets) in missing.ToArray())
         {
             foreach (var (key, target) in targets.ToArray())
@@ -287,7 +287,7 @@ internal sealed class SelectionRecovery(Catalog catalog, SelectionState state)
                 if (target.ExploredPages > 0)
                 {
                     flags ??= state.Effective();
-                    if (!node.LoadedRoots.SelectMany(n => n.CurrentTree()).Any(n => flags[n.Id] && state.Picked(n, flags)))
+                    if (!node.LoadedRoots.SelectMany(n => n.CurrentTree()).Any(n => flags[n] && state.Picked(n, flags)))
                         continue;
                 }
                 targets.Remove(key);

@@ -185,6 +185,7 @@ public partial class MainWindow
             10,
             title,
             Col("Auto,*", Icon("folder"), Pad(directory, 7)),
+            Notice(storageOnly: true),
             Line(Col("*,Auto", summary, locate)),
             tree,
             bottom

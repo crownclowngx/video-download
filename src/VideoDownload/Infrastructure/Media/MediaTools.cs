@@ -37,7 +37,7 @@ public record MediaExpectation(
 
 /// <summary>
 /// 媒体工具只处理本地输入，不接触平台 Cookie 或 CDN 地址。
-/// 优先使用手动指定的目录，其次是应用旁的 tool。Windows 缺少工具时安装到用户目录。
+/// 优先使用手动指定的目录，其次是应用旁的 tools/ffmpeg。Windows 缺少工具时安装到用户目录。
 /// </summary>
 public sealed class MediaTools(LocalData data, IMediaToolSettings settings, int parallelism = 1)
 {
@@ -61,9 +61,6 @@ public sealed class MediaTools(LocalData data, IMediaToolSettings settings, int 
         var portable = Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg");
         if (HasPair(portable))
             return portable;
-        var bundled = Path.Combine(AppContext.BaseDirectory, "tool");
-        if (HasPair(bundled))
-            return bundled;
         return OperatingSystem.IsWindows() ? data.Location($"tools/{Version}") : "";
     }
 

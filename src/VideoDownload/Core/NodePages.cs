@@ -39,8 +39,11 @@ internal sealed class NodePages(Node owner)
     {
         identityVersion++;
         Issue = null;
-        if (firstPage != null)
+        if (firstPage != null && !refreshPending)
+        {
+            owner.TreeIds?.Detach(fetched);
             refreshPending = true;
+        }
     }
 
     private async Task ReadPage(bool refresh, CancellationToken token, string? entrySite, RestorePage? restore)
@@ -83,7 +86,7 @@ internal sealed class NodePages(Node owner)
                 count++;
             } while (refresh && next != null && (count < pages || moreTargets));
             // 站点预加载首页时可能还没有 Catalog，挂入外层目录后会重新绑定。
-            (owner.TreeIds ?? NodeIds.Bind(owner)).Replace(previous ?? [], incoming);
+            (owner.TreeIds ?? NodeIds.Bind(owner)).Add(incoming);
             if (previous != null)
             {
                 owner.Children.RemoveAll(previous.Contains);

@@ -27,7 +27,7 @@
 | [InputRoutes.cs](../../src/VideoDownload/Core/InputRoutes.cs) | 以注册 ID 分组，未标注的来源优先，其次为其他专属来源，最后至多一个兜底。候选由外部函数给出位置和文本，Core 不要求输入是 URL |
 | [Contracts.cs](../../src/VideoDownload/Core/Contracts.cs) | `Sites` 复用同一套本地归属判断，按已保存的 ID 取原实现。`ISite`、`IAuthProvider`、`ResourceRef`、`Output` 均未增加成员 |
 | [InputResolver.cs](../../src/VideoDownload/Core/InputResolver.cs) | 先确定归属，再调用一次对应站点。解析、授权及取消失败后不切换入口。分享局部编号绑定提取方 |
-| [Workspace.cs](../../src/VideoDownload/Core/Workspace.cs) | 缺少站点的旧收藏用同一规则判重。已绑定记录保持原 ID，无快照格式迁移 |
+| [BookmarkLibrary.cs](../../src/VideoDownload/Core/BookmarkLibrary.cs) | 收藏按已绑定的入口 ID 与规范来源判重，入口必填 |
 | [DownloadQueue.cs](../../src/VideoDownload/Core/DownloadQueue.cs) | 仅替换读取处理方的一处调用。缺失时给出可理解的失败原因，调度、暂存、恢复和发布不变 |
 | [WebInputs.cs](../../src/VideoDownload/Infrastructure/Network/WebInputs.cs) | 识别网页候选并排除明显不适用的地址。域名与协议判断不进入 Core。仅本地筛选不能保证真实网络目标安全 |
 

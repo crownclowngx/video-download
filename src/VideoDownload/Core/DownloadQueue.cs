@@ -74,11 +74,19 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
         if (batch && job.Files.Any(e => e.State == Status.Running
             && e.Progress?.Recovery is Recovery.Restart or Recovery.Step))
             return;
-        job.BatchPaused = batch;
-        foreach (var entry in job.Files.Where(t => t.State == Status.Waiting))
-            entry.State = Status.Paused;
         foreach (var entry in job.Files)
-            running.GetValueOrDefault(entry.Id)?.Cancel();
+        {
+            if (entry.State == Status.Waiting)
+            {
+                entry.BatchPaused = batch;
+                entry.State = Status.Paused;
+            }
+            else if (running.TryGetValue(entry.Id, out var run) && !run.IsCancellationRequested)
+            {
+                entry.BatchPaused = batch;
+                run.Cancel();
+            }
+        }
         Save();
     }
 
@@ -110,6 +118,7 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
     {
         if (!Jobs.Contains(job) || !job.Files.Contains(file) || file.Done || file.State == Status.Running)
             return;
+        file.BatchPaused = false;
         file.State = Status.Skipped;
         Finish(job);
         await Retire([file]);
@@ -278,6 +287,7 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
         finally
         {
             running.Remove(entry.Id);
+            if (entry.State != Status.Paused) entry.BatchPaused = false;
             Finish(job);
             if (entry.State == Status.Completed)
                 await Retire([entry]);

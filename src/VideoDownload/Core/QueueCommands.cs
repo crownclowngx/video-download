@@ -11,7 +11,7 @@ public sealed partial class DownloadQueue
             return QueueResult.Stale;
         var readyFiles = report.Ready;
         var history = new OutputHistory(workspace, sites);
-        if (readyFiles.Any(item => workspace.Conflict(item.Output) != null
+        if (!report.MatchesCurrentHistory(history) || readyFiles.Any(item => workspace.Conflict(item.Output) != null
             || history.Match(item.Output) != OutputHistory.MatchKind.None))
             return QueueResult.Stale;
 
@@ -57,29 +57,28 @@ public sealed partial class DownloadQueue
         if (closing || job == null || job.Finished != null || file == null || running.ContainsKey(fileId)
             || file.State is not (Status.Failed or Status.Paused))
             return QueueResult.Stale;
-        return ResumeFiles([file], false, job.BatchPaused && !job.Files.Any(e => e != file && e.State == Status.Paused)
-            ? [job] : null);
+        return ResumeFiles([file], false);
     }
 
-    private QueueResult ResumeFiles(Entry[] files, bool restart, Job[]? resetBatch = null)
+    private QueueResult ResumeFiles(Entry[] files, bool restart)
     {
         if (files.Length == 0) return QueueResult.Stale;
-        var before = files.Select(f => (File: f, f.State, f.Restart)).ToArray();
+        var before = files.Select(f => (File: f, f.State, f.Restart, f.BatchPaused)).ToArray();
         foreach (var file in files)
         {
+            file.BatchPaused = false;
             file.Restart = restart;
             file.State = Status.Waiting;
         }
-        foreach (var job in resetBatch ?? []) job.BatchPaused = false;
         var saved = workspace.TrySave();
         if (!saved)
         {
             foreach (var old in before)
             {
+                old.File.BatchPaused = old.BatchPaused;
                 old.File.State = old.State;
                 old.File.Restart = old.Restart;
             }
-            foreach (var job in resetBatch ?? []) job.BatchPaused = true;
         }
         Changed?.Invoke();
         return saved ? QueueResult.Applied : QueueResult.SaveFailed;
@@ -93,22 +92,26 @@ public sealed partial class DownloadQueue
             return QueueResult.Stale;
         var files = job.Files.Where(f => f.State == state && !running.ContainsKey(f.Id)
             && (confirmed == null || confirmed.Contains(f.Id))).ToArray();
-        return ResumeFiles(files, state == Status.Restart, job.BatchPaused && state == Status.Paused ? [job] : null);
+        return ResumeFiles(files, state == Status.Restart);
     }
 
-    public bool CanResumeBatch => Jobs.Any(j => j.Finished == null && j.BatchPaused && j.Files.Any(e => e.State == Status.Paused));
+    // 等取消完成再允许继续。此后单独重试的活动文件不影响同任务其他文件。
+    private IEnumerable<Entry> BatchFiles() => Jobs.Where(j => j.Finished == null)
+        .SelectMany(j => j.Files).Where(f => f.BatchPaused);
+
+    public bool BatchPausePending => BatchFiles().Any(f => running.ContainsKey(f.Id));
+    private IEnumerable<Entry> ResumableBatch() => BatchFiles().Where(f => f.State == Status.Paused);
+    public bool CanResumeBatch => !BatchPausePending && ResumableBatch().Any();
 
     public void SetBatchPaused(bool pause)
     {
-        if (closing) return;
+        if (closing || BatchPausePending) return;
         if (pause)
         {
             foreach (var job in Jobs.Where(j => j.Finished == null && j.State is Status.Running or Status.Waiting).ToArray())
                 Pause(job, true);
             return;
         }
-        var batch = Jobs.Where(j => j.Finished == null && j.BatchPaused && j.Active == null).ToArray();
-        var files = batch.SelectMany(j => j.Files).Where(f => f.State == Status.Paused).ToArray();
-        ResumeFiles(files, false, batch);
+        ResumeFiles(ResumableBatch().ToArray(), false);
     }
 }

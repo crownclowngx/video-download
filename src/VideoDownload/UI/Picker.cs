@@ -217,12 +217,12 @@ public partial class MainWindow
             T("/", 14, "SecondaryText"),
             T("选择下载内容", 14, "Text", true)
         );
-        var saved = workspaceRef.Library.Contains(catalog.Key, sites);
+        var saved = workspaceRef.Library.Contains(catalog.Key);
         var store = B(
             saved ? "已在资源库" : "存入资源库",
             () =>
             {
-                if (!workspaceRef.Library.Set(catalog, sites, !saved))
+                if (!workspaceRef.Library.Set(catalog, !saved))
                     message = workspaceRef.StorageError!;
                 Draw();
             },
@@ -354,7 +354,7 @@ public partial class MainWindow
                 .ToList();
             var count = all.Count(n => s.Picked(n, flags));
             bool? check =
-                all.Count == 0 ? flags[node.Id] && branch
+                all.Count == 0 ? flags[node] && branch
                 : count == 0 ? false
                 : count == all.Count ? true
                 : null;

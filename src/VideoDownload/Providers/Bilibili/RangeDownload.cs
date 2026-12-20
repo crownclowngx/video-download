@@ -67,9 +67,9 @@ public sealed partial class BiliTransfer
     {
         var size = point.Length!.Value;
         var blocks = point.Blocks!;
-        // V1 固定为 8 MiB。关闭并行后仍按原布局逐块补齐，不能把稀疏文件当作连续字节。
-        var blockSize = point.Version == 1 ? 8 << 20 : point.BlockSize.GetValueOrDefault();
-        if (point.Version == 1 && size < 64L << 20 || blockSize <= 0 || size <= blockSize
+        // 关闭并行后仍按原布局逐块补齐，不能把稀疏文件当作连续字节。
+        var blockSize = point.BlockSize.GetValueOrDefault();
+        if (blockSize <= 0 || size <= blockSize
             || !EntityTagHeaderValue.TryParse(point.ETag, out var tag) || tag.IsWeak)
             throw new RestartRequired("分块记录无效，请确认重下。");
         var condition = new RangeConditionHeaderValue(tag);

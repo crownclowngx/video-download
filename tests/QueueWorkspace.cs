@@ -25,28 +25,29 @@ try
 
     var local = new LocalData(dir.FullName);
     var path = local.Location("workspace.json");
-    File.WriteAllText(path, """
-        {"Dark":false,"Limit":8,"MediaToolDirectory":"custom","ProfilePreferences":{"book":{"Format":"pdf"}},
-         "Library":[{"Title":"书","Source":"book","Site":"library"}],
-         "PendingCleanup":[{"Id":"20000000-0000-0000-0000-000000000001","Target":"saved.pdf"}],
-         "Jobs":[{"Title":"讲义","Directory":"docs","Source":"book","Site":"library",
-          "Files":[{"Id":"10000000-0000-0000-0000-000000000001","State":1,
-          "Output":{"File":{"Site":"docs","Key":"one"},"Path":"one.pdf","Options":{}}}]}]}
-        """);
-    var migrated = new Workspace(new WorkspaceFile(local), new OutputStorage());
-    Check(migrated.Jobs.Single().State == Status.Paused && migrated.Library.Items.Single().Site == "library"
-        && migrated.Data.PendingCleanup.Count == 1 && migrated.OutputPreferences.ProfilePreferences["book"].Format == "pdf"
-        && !migrated.Preferences.Dark && migrated.Preferences.MediaToolDirectory == "custom",
-        "旧工作区恢复任务、清理、收藏、分组偏好和设置");
-    migrated.SavePreferences();
-    using (var json = JsonDocument.Parse(File.ReadAllText(path)))
+    var initial = new Workspace(new WorkspaceFile(local), new OutputStorage());
+    initial.Preferences.Dark = false;
+    initial.Preferences.Limit = 8;
+    initial.Preferences.MediaToolDirectory = "custom";
+    initial.Data.ProfilePreferences["book"] = new(Format: "pdf");
+    var running = FileAt("original", Status.Running);
+    var cleanup = new TemporaryOutput(Guid.NewGuid(), local.Location("saved.pdf"));
+    initial.Data.PendingCleanup.Add(cleanup);
+    initial.Data.Jobs.Add(Bundle(running));
+    initial.Library.Set(new("library", "书", "book", null, new("root", "资料"), null, [], [], []), true);
+    var restored = new Workspace(new WorkspaceFile(local), new OutputStorage());
+    var resumed = restored.Jobs.Single();
+    Check(resumed.Site == "library" && resumed.State == Status.Paused && resumed.Files.Single().Id == running.Id
+        && resumed.Files.Single().Output.File.Site == "docs" && restored.Library.Items.Single().Site == "library"
+        && restored.Data.PendingCleanup.Single() == cleanup && restored.OutputPreferences.ProfilePreferences["book"].Format == "pdf"
+        && !restored.Preferences.Dark && restored.Preferences.MediaToolDirectory == "custom" && restored.Preferences.Limit == 8,
+        "当前快照重启恢复独立入口与处理方、任务、清理、收藏、分组偏好和设置");
+    foreach (var list in new[] { "Library", "Jobs" })
     {
-        var saved = json.RootElement;
-        Check(saved.GetProperty("Limit").GetInt32() == 8 && !saved.TryGetProperty("Preferences", out _)
-            && saved.GetProperty("Jobs")[0].GetProperty("Files")[0].GetProperty("Id").GetGuid()
-                == migrated.Jobs.Single().Files.Single().Id
-            && saved.GetProperty("PendingCleanup")[0].GetProperty("Id").GetGuid() == migrated.Data.PendingCleanup.Single().Id,
-            "工作区保持原有扁平键，任务与清理记录同一快照往返");
+        var data = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        data[list]![0]!.AsObject().Remove("Site");
+        try { JsonSerializer.Deserialize<Settings>(data); throw new Exception("允许缺少入口"); }
+        catch (JsonException) { Console.WriteLine($"PASS {list} 缺失绑定入口时拒绝重新路由"); }
     }
     File.WriteAllText(path, "{broken");
     var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
@@ -61,8 +62,22 @@ try
     var retry = Bundle(FileAt("one", Status.Failed), FileAt("two", Status.Paused), FileAt("three", Status.Login));
     workspace.Data.Jobs.AddRange([manual, batch, retry]);
     var queue = new DownloadQueue(new Sites([], []), workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
-    queue.Pause(batch, true);
-    queue.Resume(batch, Status.Paused);
+    var mixed = Bundle(FileAt("manual-part", Status.Paused), FileAt("batch-part", Status.Waiting));
+    workspace.Data.Jobs.Add(mixed);
+    queue.SetBatchPaused(true);
+    var pausedState = new Workspace(new WorkspaceFile(local), new OutputStorage());
+    var reopened = new DownloadQueue(new Sites([], []), pausedState, new TemporaryCleanup(pausedState, new TemporaryDirectory()));
+    var mixedFiles = reopened.Jobs.Single(j => j.Id == mixed.Id).Files;
+    var fault = Directory.CreateDirectory(path + ".new");
+    reopened.SetBatchPaused(false);
+    Check(reopened.CanResumeBatch && reopened.StorageError != null && mixedFiles.All(f => f.State == Status.Paused),
+        "批量恢复保存失败时保留暂停来源");
+    fault.Delete();
+    reopened.SetBatchPaused(false);
+    Check(!reopened.CanResumeBatch && reopened.StorageError == null
+        && mixedFiles.Select(f => f.State).SequenceEqual([Status.Paused, Status.Waiting]),
+        "重启后按文件区分同任务内手动暂停与批量暂停");
+    queue.SetBatchPaused(false);
     Check(manual.State == Status.Paused && batch.State == Status.Waiting, "批量恢复不带动手动暂停的任务");
     queue.Resume(retry, Status.Failed);
     Check(retry.Files.Select(e => e.State).SequenceEqual([Status.Waiting, Status.Paused, Status.Login]),
@@ -97,15 +112,15 @@ try
     workspace.StorageChanged += () => storageChanges++;
     var bookmark = new Catalog("docs", "资料", "bookmark", null, new("root", "资料"), null, [], [], []);
     workspace.Data.Dark = false;
-    Check(workspace.SavePreferences() && workspace.Library.Set(bookmark, sites, true)
-        && workspace.Library.Set(bookmark, sites, true) && workspace.Library.Items.Count == 1
+    Check(workspace.SavePreferences() && workspace.Library.Set(bookmark, true)
+        && workspace.Library.Set(bookmark, true) && workspace.Library.Items.Count == 1
         && !new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Dark && storageChanges == 0 && notifications == 0,
         "设置、收藏及重复收藏不触发队列变更");
     blocked = Directory.CreateDirectory(path + ".new");
     Check(!workspace.Library.Remove(workspace.Library.Items.Single()) && workspace.Library.Items.Count == 1
         && storageChanges == 1 && workspace.StorageError != null, "删除收藏保存失败回滚并报告存储故障");
     blocked.Delete();
-    Check(workspace.Library.Set(bookmark, sites, false) && new Workspace(new WorkspaceFile(local), new OutputStorage()).Library.Items.Count == 0
+    Check(workspace.Library.Set(bookmark, false) && new Workspace(new WorkspaceFile(local), new OutputStorage()).Library.Items.Count == 0
         && storageChanges == 2 && workspace.StorageError == null && notifications == 0,
         "存储恢复单独通知，收藏不借用队列事件");
     var doc = new Resource("docs", "book", "讲义", "pdf", "", "", "doc")

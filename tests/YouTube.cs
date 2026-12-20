@@ -253,7 +253,7 @@ try
         var output = plan.Ready.Single().Output;
         Check(plan.RequiredBytes == 2 * fixture.Size && output == selection.Plan(root).Single().Output,
             "预览、预检与空间一致");
-        workspace.Data.Jobs.Add(new() { Title = "重复", Source = source, Directory = root, Files = [new(output)] });
+        workspace.Data.Jobs.Add(new() { Title = "重复", Site = site.Id, Source = source, Directory = root, Files = [new(output)] });
         Check((await Preflight.Check(selection, root, sites, workspace, ct)).Ready.Count == 0, "重复任务不提交");
         workspace.Data.Jobs.Clear();
         File.WriteAllText(output.Path, "已存在");

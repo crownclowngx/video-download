@@ -31,7 +31,7 @@ internal sealed class InputRoutes
         return inputs.Length == 1 ? inputs[0].Site : null;
     }
 
-    // 同级直接匹配冲突时不能按容器枚举顺序猜测旧收藏归属。
+    // 同级直接匹配冲突时不能按容器枚举顺序猜测输入归属。
     private SiteInput? Claim(string value, HashSet<SiteInput>? extracted = null, HashSet<SiteInput>? mapped = null)
     {
         SiteInput? owner = null;

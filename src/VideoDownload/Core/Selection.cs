@@ -41,8 +41,8 @@ public sealed class Selection
     }
     public bool IsSubmitted(Node node) => state.IsSubmitted(node);
     public void MarkSubmitted(Node node) => state.MarkSubmitted(node);
-    public Dictionary<string, bool> Effective() => state.Effective();
-    public bool Picked(Node n, Dictionary<string, bool> flags) => state.Picked(n, flags);
+    public Dictionary<Node, bool> Effective() => state.Effective();
+    public bool Picked(Node n, Dictionary<Node, bool> flags) => state.Picked(n, flags);
 
     public void Select(params string[] targets)
     {
@@ -106,7 +106,7 @@ public sealed class Selection
     public static string Safe(string value) => OutputPlanner.Safe(value);
 
     public bool CanExpand(Node n) => recovery.CanExpand(n);
-    public bool NeedsResolution(Node node, Dictionary<string, bool> flags) => recovery.NeedsResolution(node, flags);
+    public bool NeedsResolution(Node node, Dictionary<Node, bool> flags) => recovery.NeedsResolution(node, flags);
     internal IEnumerable<Node> PendingResolution() => recovery.PendingResolution();
     public bool HasPendingResolution() => PendingResolution().Any();
 

@@ -21,14 +21,16 @@ var dir = Directory.CreateTempSubdirectory("shiliu-protocols-").FullName;
 var local = new LocalData(dir);
 try
 {
-    // 原快照含完整 Resource 和旧画质字段。读取后仅保留执行所需的信息。
-    var previous = System.Text.Json.JsonSerializer.Deserialize<Output>("""
-        {"File":{"Site":"talks","Key":"talk-1","TypeId":"lecture","Default":false},
-         "Path":"lecture.mp4","Options":{"Media":{"MaxHeight":720}}}
-        """)!;
-    Check(previous.File == new ResourceRef("talks", "talk-1") && previous.Options.Media?.QualityLimit == 720
-        && System.Text.Json.JsonSerializer.Deserialize<Output>(System.Text.Json.JsonSerializer.Serialize(previous)) == previous,
-        "旧任务保留稳定引用与画质上限，新快照可往返");
+    var lecture = new Output(new("talks", "talk-1"), "lecture.mp4", new(Media: new(QualityLimit: 720)))
+        { OptionScope = "talks/video/lecture" };
+    var json = System.Text.Json.JsonSerializer.Serialize(lecture);
+    Check(json.Contains("\"QualityLimit\":720") && !json.Contains("MaxHeight")
+        && System.Text.Json.JsonSerializer.Deserialize<Output>(json) == lecture,
+        "当前画质上限按 QualityLimit 写入并在原作用域恢复");
+    var incomplete = System.Text.Json.Nodes.JsonNode.Parse(json)!;
+    incomplete["Options"]!["Media"]!.AsObject().Remove("QualityLimit");
+    try { System.Text.Json.JsonSerializer.Deserialize<Output>(incomplete); throw new Exception("不应默认为最佳画质"); }
+    catch (System.Text.Json.JsonException) { Console.WriteLine("PASS 画质字段缺失时拒绝静默改变任务规格"); }
     var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
     Check(workspace.Data.Jobs.Count == 0 && workspace.Data.ProfilePreferences.Count == 0,
         "新工作区没有任务和分组偏好");
@@ -100,6 +102,51 @@ try
         repeat = false;
         await session.Expand(directory, default);
         Check(session.Plan(dir).Count == 2, "跨页冲突重试仍从首页重新发布");
+    }
+    {
+        bool swap = false, fail = false, duplicate = false;
+        Node Shelf(string id, bool left) => new(id, id)
+        {
+            RefreshOnIdentityChange = true,
+            LoadPage = _ =>
+            {
+                if (!left && fail) throw new IOException("书架不可用");
+                var key = duplicate || (left ^ swap) ? "x" : "y";
+                return Task.FromResult(new ChildPage([Item(key, pdf with { Key = key })]));
+            }
+        };
+        var firstShelf = Shelf("a", true);
+        var secondShelf = Shelf("b", false);
+        var shelvesSession = Session(new("shelf", "书架") { Children = { firstShelf, secondShelf } });
+        await shelvesSession.ResolveSelected(default);
+        swap = true;
+        await shelvesSession.RefreshIdentity("library", default);
+        Check(shelvesSession.Plan(dir).Select(p => p.Node.Id).SequenceEqual(["y", "x"]),
+            "换号后两个独立加载器可互换位置，旧身份不占用新页 ID");
+        swap = false;
+        fail = true;
+        try { await shelvesSession.RefreshIdentity("library", default); throw new Exception("未隔离失败分支"); }
+        catch (IOException) { }
+        Check(shelvesSession.Plan(dir).Single().Node.Id == "x" && secondShelf.State == LoadState.Failed,
+            "单支换入另一支原位置时，刷新失败的旧行不能进入计划");
+        fail = false;
+        duplicate = true;
+        try { await shelvesSession.ResolveSelected(default); throw new Exception("放行了真实冲突"); }
+        catch (InvalidDataException) { }
+        Check(shelvesSession.Plan(dir).Single().Node.Id == "x", "重试不能覆盖已发布的同身份位置");
+        duplicate = false;
+        await shelvesSession.ResolveSelected(default);
+        Check(shelvesSession.Plan(dir).Count == 2, "修正冲突后重试可以补齐两支");
+        shelvesSession.Select();
+        var originalX = firstShelf.Children.Single();
+        shelvesSession.Toggle(originalX, true);
+        shelvesSession.Toggle(originalX, true, self: true);
+        swap = true;
+        await shelvesSession.RefreshIdentity("library", default);
+        await shelvesSession.Expand(secondShelf, default);
+        Check(shelvesSession.Plan(dir).Single().Node == secondShelf.Children.Single()
+            && shelvesSession.MissingSelections.SequenceEqual(["x"]),
+            "互换后单文件按稳定引用恢复，原路径整枝仍提示缺失");
     }
     var audio = new Resource("tapes", "record", "录音", "m4a", "1", "场", TypeId: "sound")
     {
@@ -267,9 +314,9 @@ try
         var registry = new Sites([stable], []);
         var existing = plain.Ready.Single().Output with { Path = Path.Combine(dir, "stored.pdf") };
         File.WriteAllText(existing.Path, "test");
-        var saved = new Entry(existing) { Length = 4, State = Status.Completed };
+        var saved = new Entry(existing) { Length = 4, State = Status.Completed, PublishedWriteUtc = File.GetLastWriteTimeUtc(existing.Path) };
         var second = new Entry(existing with { File = new("docs", "other") }) { State = Status.Paused };
-        var bundle = new Job { Directory = dir, Source = "guides", Title = "指南", Files = [saved, second] };
+        var bundle = new Job { Directory = dir, Site = "library", Source = "guides", Title = "指南", Files = [saved, second] };
         workspace.Data.Jobs.Add(bundle);
         var selected = Session(new Node("guides", "说明书") { Children = {
             Item("one", pdf with { DeferSample = true }), Item("two", pdf with { Key = "other" }) } });
@@ -277,13 +324,31 @@ try
         var repeated = await CheckGuides();
         Check(repeated is { Downloaded: 1, Queued: 1 } && repeated.Ready.Count == 0 && calls == 0,
             "稳定文档跨目录跳过已有成品和已暂停文件，不重复请求");
+        var commits = new DownloadQueue(registry, workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
+        var mix = Session(new Node("mix", "资料") { Children = {
+            Item("one", pdf), Item("two", pdf with { Key = "other" }), Item("three", pdf with { Key = "fresh" }) } });
+        var check = await Preflight.Check(mix, dir, registry, workspace, default);
+        Check(check is { Downloaded: 1, Queued: 1, Ready.Count: 1 }, "清单同时包含成品、已有任务和待加入文件");
+        var movedPath = existing.Path + ".moved";
+        File.Move(existing.Path, movedPath);
+        Check(commits.CommitSelection(mix, check, dir) == QueueResult.Stale && mix.Plan(dir).Count == 3,
+            "确认期间成品被移走须重新预检，不锁定待提交文件");
+        File.Move(movedPath, existing.Path);
+        second.State = Status.Skipped;
+        Check(commits.CommitSelection(mix, check, dir) == QueueResult.Stale, "确认期间原队列项跳过须重新预检");
+        second.State = Status.Paused;
+        Check(commits.CommitSelection(mix, check, dir) == QueueResult.Applied
+            && workspace.Jobs.Last().Files.Single().Output.File.Key == "fresh", "命中仍有效时只提交新文件");
+        workspace.Data.Jobs.RemoveAt(workspace.Jobs.Count - 1);
         workspace.Data.SkipDownloaded = false;
         Check((await CheckGuides()).Ready.Count == 1, "关闭跳过后可再次下载");
         workspace.Data.SkipDownloaded = true;
         saved.PublishedWriteUtc = DateTime.UnixEpoch;
         Check((await CheckGuides()).Ready.Count == 1, "时间戳变化不可沿用");
         saved.PublishedWriteUtc = null;
+        Check((await CheckGuides()).Ready.Count == 1, "时间戳缺失不能仅凭长度跳过成品");
         File.AppendAllText(existing.Path, "!");
+        saved.PublishedWriteUtc = File.GetLastWriteTimeUtc(existing.Path);
         Check((await CheckGuides()).Ready.Count == 1, "历史长度不符不可沿用");
         File.Delete(existing.Path);
         Check((await CheckGuides()).Ready.Count == 1, "删除成品后可以重新下载");
@@ -446,7 +511,7 @@ try
         && !bookProfile.ChangeMode(savedBook.Options.Media!, MediaMode.Video).EmbedChapters,
         "有声书按模式声明章节，偏好排除文件音轨和无关视频参数");
     var bookSite = new Sites([new Provider("tapes")], []);
-    workspace.Data.Jobs.Add(new Job { Title = "有声书", Source = "book", Directory = dir, Files = [new(savedBook)] });
+    workspace.Data.Jobs.Add(new Job { Title = "有声书", Site = "library", Source = "book", Directory = dir, Files = [new(savedBook)] });
     Check((await Preflight.Check(books, dir, bookSite, workspace, default)).Ready.Count == 0
         && (await Preflight.Check(Session(Item("book", book)), dir, bookSite, workspace, default)).Ready.Count == 1,
         "支持章节的音频将章节选项计入任务判重");
@@ -527,7 +592,7 @@ try
     individual.Override(exports.Children.Single(), null);
     individual.MarkSubmitted(exports.Children.Single());
     Check(!individual.Plan(dir).Any() && fresh.Plan(dir).Count == 1, "提交状态和输出计划仅在当前选择会话生效");
-    workspace.Data.Jobs.Add(new Job { Title = "导出", Source = "exports", Directory = dir, Files = [new(exportHistory)] });
+    workspace.Data.Jobs.Add(new Job { Title = "导出", Site = "library", Source = "exports", Directory = dir, Files = [new(exportHistory)] });
     Check((await Inspect(Session(Export("v2", "csv")))) is { Ready.Count: 1, Renamed.Count: 1 }
         && (await Inspect(Session(Export("v1", "csv")))).Ready.Count == 0, "同名同格式跨组走路径冲突，同组判重");
     workspace.Data.Jobs.Clear();
@@ -580,12 +645,12 @@ try
     Check((await Inspect(unchanged)).Ready.Single().Output.Options.Media!.QualityLimit == 3,
         "相同配置组的历史档位可直接复用");
 
-    var legacy = Session(Item("lecture", fixedVideo));
-    legacy.Restore([sized with { OptionScope = null }]);
-    Check((await Inspect(legacy)).Changes.Count == 1, "旧历史缺少画质作用域时要求确认");
+    var unscoped = Session(Item("lecture", fixedVideo));
+    unscoped.Restore([sized with { OptionScope = null }]);
+    Check((await Inspect(unscoped)).Changes.Count == 1, "历史缺少画质作用域时要求确认");
     var sameLimit = Session(Item("lecture", bandwidth));
     sameLimit.SetBatch(bandwidth, sized.Options);
-    workspace.Data.Jobs.Add(new Job { Title = "档位", Source = "video", Directory = dir, Files = [new(sized)] });
+    workspace.Data.Jobs.Add(new Job { Title = "档位", Site = "library", Source = "video", Directory = dir, Files = [new(sized)] });
     Check((await Inspect(sameLimit)) is { Ready.Count: 1, Renamed.Count: 1 }
         && (await Inspect(unchanged)).Ready.Count == 0, "同数值不同画质组按路径冲突处理，同组才判重");
     workspace.Data.Jobs.Clear();
@@ -603,7 +668,7 @@ try
     var mpeg = (await Inspect(stream)).Ready.Single().Output;
     Check(matroska.Path.EndsWith(".mka") && mpeg.Path.EndsWith(".m4a") && matroska.Options != mpeg.Options
         && Session(radioNode, radioSettings).For(radioNode) == matroska.Options, "同一 AAC 编码独立选择容器，保留批量偏好和单文件规格");
-    workspace.Data.Jobs.Add(new Job { Title = "广播", Source = "radio", Directory = dir,
+    workspace.Data.Jobs.Add(new Job { Title = "广播", Site = "library", Source = "radio", Directory = dir,
         Files = [new(matroska with { Path = mpeg.Path })] });
     Check((await Inspect(stream)) is { Ready.Count: 1, Renamed.Count: 1 },
         "同路径不同音频容器进入冲突处理，不合并为重复任务");
@@ -620,7 +685,7 @@ try
     var fixedOutput = (await Inspect(withPreference)).Ready.Single().Output;
     Check(fixedOutput.Path.EndsWith(".mp4") && fixedOutput.Options.Media is { Container: "", EmbedChapters: false }
         && fixedOutput.Options == Session(fixedNode).For(fixedNode), "固定容器忽略无关的全局 MKV 和章节偏好");
-    var existingVideo = new Job { Title = "固定格式", Source = "fixed", Directory = dir, Files = [new(fixedOutput)] };
+    var existingVideo = new Job { Title = "固定格式", Site = "library", Source = "fixed", Directory = dir, Files = [new(fixedOutput)] };
     workspace.Data.Jobs.Add(existingVideo);
     Check((await Inspect(Session(fixedNode))).Problems.Single().Contains("已在队列"),
         "未声明的容器偏好不影响队列判重");
@@ -1244,12 +1309,12 @@ try
     var recording = plan.Single(p => p.Node == c).Output;
     workspace.Data.Jobs.Add(new Job
     {
-        Title = "录音", Source = "sample", Directory = dir,
+        Title = "录音", Site = "library", Source = "sample", Directory = dir,
         Files = [new Entry(recording) { State = Status.Paused }],
     });
     workspace.Data.Jobs.Add(new Job
     {
-        Title = "existing", Source = "sample", Directory = dir,
+        Title = "existing", Site = "library", Source = "sample", Directory = dir,
         Files = [new Entry(result.Ready[0].Output)],
     });
     workspace.Save();
@@ -1349,14 +1414,6 @@ try
     {
         const string marker = "AUDIT_MARKER";
         const string detail = "https://example.invalid/?test=" + marker;
-        var oldEntry = System.Text.Json.JsonSerializer.Deserialize<Entry>("""
-            {"Output":{"File":{"Site":"docs","Key":"pdf"},"Path":"book.pdf","Options":{}},
-             "State":3,"Error":"AUDIT_MARKER","Progress":{"Stage":"AUDIT_MARKER","Received":7,"Total":12}}
-            """)!;
-        Check(oldEntry.State == Status.Failed && oldEntry.Error.Contains("下载失败")
-            && oldEntry.Progress is { Stage: "", Received: 7, Total: 12 }
-            && !System.Text.Json.JsonSerializer.Serialize(oldEntry).Contains(marker),
-            "旧快照丢弃原始错误与阶段文案，保留失败状态和数值进度");
         foreach (var (error, state, hint) in new (Exception, Status, string)[]
         {
             (new InvalidOperationException(detail), Status.Failed, "下载失败"),
@@ -1372,7 +1429,7 @@ try
             var site = new Provider("docs") { DownloadError = error };
             var failureQueue = new DownloadQueue(new Sites([site], []), ws, new TemporaryCleanup(ws, new TemporaryDirectory()));
             var entry = new Entry(new(pdf.Reference, scratch.Location("test.pdf"), new()));
-            var job = new Job { Title = "样本", Source = "book", Directory = dir, Files = [entry] };
+            var job = new Job { Title = "样本", Site = "library", Source = "book", Directory = dir, Files = [entry] };
             ws.Data.Jobs.Add(job);
             var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             failureQueue.Changed += () => { if (entry.State == state && failureQueue.Idle) stopped.TrySetResult(); };
@@ -1400,7 +1457,7 @@ try
     var cleanupData = new LocalData(Path.Combine(dir, "cleanup"));
     var savedQueue = new Workspace(new WorkspaceFile(cleanupData), new OutputStorage());
     var chapter = new Entry(new(pdf.Reference, Path.Combine(dir, "chapter.pdf"), new())) { State = Status.Paused };
-    var chapterJob = new Job { Title = "资料", Directory = dir, Source = "docs", Files = [chapter] };
+    var chapterJob = new Job { Title = "资料", Directory = dir, Site = "library", Source = "docs", Files = [chapter] };
     savedQueue.Data.Jobs.Add(chapterJob);
     var retained = new TemporaryOutput(chapter.Id, chapter.Output.Path);
     var stage = Directory.CreateDirectory(Path.Combine(dir, ".shiliu-" + chapter.Id.ToString("N"), "group"));
@@ -1432,7 +1489,7 @@ try
     var failedStorage = new TemporaryCleanup(failedSave, new TemporaryDirectory());
     var failedQueue = new DownloadQueue(sites, failedSave, failedStorage);
     var draft = new Entry(new(pdf.Reference, Path.Combine(dir, "draft.pdf"), new()));
-    var draftJob = new Job { Title = "草稿", Directory = dir, Source = "docs", Files = [draft] };
+    var draftJob = new Job { Title = "草稿", Directory = dir, Site = "library", Source = "docs", Files = [draft] };
     failedSave.Data.Jobs.Add(draftJob);
     failedQueue.Save();
     var draftDirectory = Directory.CreateDirectory(failedStorage.DirectoryPath(draft));
@@ -1456,6 +1513,19 @@ try
     Check(cleanupResult.Errors.Count == 1 && pendingQueue.PendingCleanup.Length == 1 && File.Exists(foreign),
         "暂存目录被外部文件替换时保留登记与文件");
 
+    // 与桌面调用约定一致，队列操作和清理回调串行执行。网络与磁盘仍由后台异步完成。
+    var scheduler = new ConcurrentExclusiveSchedulerPair();
+    try
+    {
+        await Task.Factory.StartNew(() => CheckMixedCleanup(dir, docs), CancellationToken.None,
+            TaskCreationOptions.None, scheduler.ExclusiveScheduler).Unwrap();
+    }
+    finally { scheduler.Complete(); }
+}
+finally { Directory.Delete(dir, true); }
+
+static async Task CheckMixedCleanup(string dir, Provider docs)
+{
     // 两个独立处理方使用同一个公共队列。第二个只申请网络配额，无需声明任何分块能力。
     var mixedLocal = new LocalData(Path.Combine(dir, "mixed"));
     var mixedState = new Workspace(new WorkspaceFile(mixedLocal), new OutputStorage());
@@ -1466,7 +1536,7 @@ try
     var mixedQueue = new DownloadQueue(new Sites([docs, archiveSite], []), mixedState, held);
     Job Document(string site) => new()
     {
-        Directory = dir, Source = "docs", Title = site,
+        Directory = dir, Site = "library", Source = "docs", Title = site,
         Files = [new Entry(new(new(site, "paper"), Path.Combine(dir, site + ".pdf"), new()))]
     };
     var firstJob = Document("docs");
@@ -1504,7 +1574,6 @@ try
     await allIdle.Task.WaitAsync(timeout);
     Check(new Workspace(new WorkspaceFile(mixedLocal), new OutputStorage()).Data.PendingCleanup.Count == 0, "跨站任务完成后全部清理登记已撤销");
 }
-finally { Directory.Delete(dir, true); }
 
 sealed class DelayedCleanup(ITemporaryStorage inner) : ITemporaryStorage
 {

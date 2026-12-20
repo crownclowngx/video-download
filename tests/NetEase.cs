@@ -146,12 +146,23 @@ try
         workspace.Save();
         var reloaded = new Workspace(new WorkspaceFile(data), new OutputStorage());
         var next = new DownloadQueue(sites, reloaded, new TemporaryCleanup(reloaded, new TemporaryDirectory()));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        while (!next.Idle || next.Jobs.Any(j => j.State == Status.Waiting))
+        // 与桌面宿主一样串行读写队列，避免轮询落在释放运行占用与登记清理之间。
+        var scheduler = new ConcurrentExclusiveSchedulerPair();
+        try
         {
-            if (next.Idle) next.Pump();
-            await Task.Delay(50, timeout.Token);
+            await Task.Factory.StartNew(async () =>
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                while (!next.Idle || next.Jobs.Any(j => j.State == Status.Waiting))
+                {
+                    if (next.Idle) next.Pump();
+                    await Task.Delay(50, timeout.Token);
+                }
+            }, CancellationToken.None, TaskCreationOptions.None, scheduler.ExclusiveScheduler).Unwrap();
         }
+        finally { scheduler.Complete(); }
+        foreach (var job in next.Jobs.Where(j => j.Finished == null))
+            Console.WriteLine($"{job.Site} {job.State} {job.Files[0].Error}");
         Check(next.Jobs.Count == 2 && next.Jobs.All(j => j.Finished != null && File.Exists(j.Files[0].Output.Path)),
             "两站混合预检、工作区重开、公开课仅 HLS 与队列发布");
         var saved = File.ReadAllText(data.Location("workspace.json"));

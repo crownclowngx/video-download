@@ -270,7 +270,7 @@ Check(LocalData.Reason(new IOException("write error", noSpace)).Contains("磁盘
 var job = new Job
 {
     Title = "test",
-    Source = "source",
+    Site = "test", Source = "source",
     Directory = dir,
     Files =
     [
@@ -313,7 +313,7 @@ Check(
     "仅补下失败文件并归档"
 );
 var published = new Entry(new(file.Reference, Path.Combine(dir, "published.pdf"), new())) { State = Status.Paused };
-var interrupted = new Job { Title = "已经发布", Source = "source", Directory = dir, Files = [published] };
+var interrupted = new Job { Title = "已经发布", Site = "test", Source = "source", Directory = dir, Files = [published] };
 restored.Data.Jobs.Add(interrupted);
 await File.WriteAllTextAsync(published.Output.Path, "published");
 var publicationDir = Directory.CreateDirectory(Path.Combine(dir, ".shiliu-" + published.Id.ToString("N"))).FullName;
@@ -331,7 +331,7 @@ Check(interrupted.Finished != null && fake.MainCount == 1
 restored.Data.Parallel = 1;
 Job Papers(string label) => new()
 {
-    Title = label, Source = "docs", Directory = dir,
+    Title = label, Site = "docs", Source = "docs", Directory = dir,
     Files = Enumerable.Range(1, 2).Select(number =>
         new Entry(new(file.Reference, Path.Combine(dir, $"{label}-{number}.pdf"), new()))).ToList()
 };
@@ -734,7 +734,7 @@ if (MediaTools.HasPair(toolDir))
                 (courseFile.Reference, courseFile.Profile.Defaults, "mp4")
             })
                 files.Add(new Entry(new(fileRef, Path.Combine(batch, $"{countFiles + files.Count}.{ext}"), options)));
-            var group = new Job { Title = "批量稳定性", Source = course.Source, Files = files, Directory = batch };
+            var group = new Job { Title = "批量稳定性", Site = course.Site, Source = course.Source, Files = files, Directory = batch };
             batchState.Data.Jobs.Add(group);
             foreach (var entry in files)
             {

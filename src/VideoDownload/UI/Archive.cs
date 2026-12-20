@@ -69,12 +69,12 @@ public partial class MainWindow
             if (result is not ResolvedInput ready || closing)
                 return;
             var catalog = ready.Catalog;
-            if (workspaceRef.Library.Contains(catalog.Key, sites))
+            if (workspaceRef.Library.Contains(catalog.Key))
             {
                 await Tell("资源库中已有此链接", catalog.Title);
                 return;
             }
-            if (!workspaceRef.Library.Set(catalog, sites, true))
+            if (!workspaceRef.Library.Set(catalog, true))
                 await Tell("保存失败", workspaceRef.StorageError!);
             Draw();
             return;

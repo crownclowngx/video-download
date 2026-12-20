@@ -21,7 +21,7 @@ internal static class Inspection
     }
 }
 
-/// <summary>仅对声明资源键稳定的来源跨目录查重。旧任务缺少时间戳时仍要求长度一致。</summary>
+/// <summary>仅对声明资源键稳定的来源跨目录查重。成品须同时核对长度和写入时间。</summary>
 internal sealed class OutputHistory(IOutputContext settings, Sites sites)
 {
     internal enum MatchKind { None, Saved, Queued }
@@ -37,9 +37,9 @@ internal sealed class OutputHistory(IOutputContext settings, Sites sites)
                 || !string.Equals(Path.GetExtension(e.Output.Path), Path.GetExtension(output.Path),
                     StringComparison.OrdinalIgnoreCase)) continue;
             if (!e.Done) return MatchKind.Queued;
-            if (!settings.SkipDownloaded || e.Length <= 0) continue;
+            if (!settings.SkipDownloaded || e.Length <= 0 || e.PublishedWriteUtc == null) continue;
             if (settings.Storage.Inspect(e.Output.Path) is { } file && file.Length == e.Length
-                && (e.PublishedWriteUtc == null || e.PublishedWriteUtc == file.WriteUtc)) return MatchKind.Saved;
+                && e.PublishedWriteUtc == file.WriteUtc) return MatchKind.Saved;
         }
         return MatchKind.None;
     }

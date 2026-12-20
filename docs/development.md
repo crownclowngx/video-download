@@ -12,7 +12,7 @@
 
 ### 沿一次下载阅读代码
 
-入口解析后核对原入口归属。[NodeIds](../src/VideoDownload/Core/NodeIds.cs) 在解析和创建选择会话时检查全树位置唯一，动态页发布前只更新受影响的子树。队列快照只保存本地失败分类、数值进度和恢复能力，异常原文和进度阶段说明仅供本次界面使用。具体规则见[公共契约](protocol-evolution.md)。[队列与工作区职责调整记录](queue-workspace-refactoring.md)列出了现有分工、迁移步骤和回归入口。
+入口解析后核对原入口归属。[NodeIds](../src/VideoDownload/Core/NodeIds.cs) 在解析和创建选择会话时检查全树位置唯一，换号时先释放所有失效动态页占用的位置，发布前只检查新增子树。静态节点与当前身份已发布的位置保持唯一。队列快照只保存本地失败分类、数值进度和恢复能力，异常原文和进度阶段说明仅供本次界面使用。具体规则见[公共契约](protocol-evolution.md)。[队列与工作区职责调整记录](queue-workspace-refactoring.md)列出了现有分工、迁移步骤和回归入口。
 
 1. [公共契约](../src/VideoDownload/Core/Contracts.cs)中的 `Sites` 汇集所有 `ISite` 和可选的 `IAuthProvider`。[InputResolver](../src/VideoDownload/Core/InputResolver.cs) 由启动入口注入，保留提取方和历史规格。URL、资源库新增、历史重开和单条重试都经该入口。首次解析和单条重试共用同一请求，最新结果决定是否登录和登录到哪里。站点将入口位置、默认勾选、快捷范围和目录规则放进 `Catalog`。
 2. [选择器](../src/VideoDownload/UI/Picker.cs)对 URL 和资源库使用同一入口。[Selection](../src/VideoDownload/Core/Selection.cs) 按树上的继承与例外计算勾选，按文件生成保存预览。附件和正文可分别重试。
@@ -26,10 +26,13 @@
 
 ### 提交、调度与快照
 
-- 窗口负责确认，调用 [QueueCommands](../src/VideoDownload/Core/QueueCommands.cs) 的 CommitSelection 提交同一选择会话及已确认清单。队列复核会话版本、计划、目标占用和已有记录，先保存再锁定位置。失败时通知前撤销任务和偏好。单文件重试用 RetryFile，按任务与文件 ID 校验。重下只允许用户已确认的文件 ID。
+首次发布前只维护当前数据格式。工作区不迁移开发期数据。任务和收藏必须带入口 Site，媒体规格直接保存 QualityLimit，无法解析的工作区由存储层备份。当前快照的任务恢复、偏好、收藏和发布认领继续按重启场景验证。见[边界复查和修复记录](core-boundary-reassessment.md)。
+
+- 窗口负责确认，调用 [QueueCommands](../src/VideoDownload/Core/QueueCommands.cs) 的 CommitSelection 提交同一选择会话及已确认清单。队列复核会话版本、计划、目标占用和已有记录。预检时跳过的文件也要逐项核对，命中变化则返回重新预检。先保存再锁定位置。失败时通知前撤销任务和偏好。单文件重试用 RetryFile，按任务与文件 ID 校验。重下只允许用户已确认的文件 ID。
+- 批量暂停来源记录到各个文件。取消尚未完成时暂时禁用批量操作，状态变化时更新按钮。全部继续只恢复批量暂停的文件，已单独启动的文件不阻止其他文件转入等待。保存失败还原恢复前的状态和暂停来源，队列和文件明细都显示存储错误，恢复后清除。
 - [桌面工作区和预检接口](../src/VideoDownload/Core/OutputContext.cs) 只提供所需能力。应用设置使用 SavePreferences，收藏由 [BookmarkLibrary](../src/VideoDownload/Core/BookmarkLibrary.cs) 保存。普通保存不触发队列调度。存储恢复或调度上限改变时由窗口重新安排 Pump。
-- [工作区](../src/VideoDownload/Core/Workspace.cs) 负责启动恢复及保存故障状态。[WorkspaceFile](../src/VideoDownload/Infrastructure/Storage/WorkspaceFile.cs) 读写同一份 JSON，沿用旧键及原子替换。任务和待清理记录一起保存。[OutputStorage](../src/VideoDownload/Infrastructure/Storage/OutputStorage.cs) 检查实际文件与磁盘，队列占用和另存规则留在公共层。
-- 修改上述流程后运行 `dotnet run --file tests/QueueWorkspace.cs -c Release`，并按公共契约运行协议、队列及桌面回归。专项检查覆盖保存失败回滚、重试隔离、错误恢复、跨版本快照和窗口写入口。
+- [工作区](../src/VideoDownload/Core/Workspace.cs) 负责启动恢复及保存故障状态。[WorkspaceFile](../src/VideoDownload/Infrastructure/Storage/WorkspaceFile.cs) 读写同一份 JSON，通过同级临时文件原子替换。任务和待清理记录一起保存。[OutputStorage](../src/VideoDownload/Infrastructure/Storage/OutputStorage.cs) 检查实际文件与磁盘，队列占用和另存规则留在公共层。
+- 修改上述流程后运行 `dotnet run --file tests/QueueWorkspace.cs -c Release`，并按公共契约运行协议、队列及桌面回归。专项检查覆盖保存失败回滚、重试隔离、错误恢复、当前快照往返和窗口写入口。
 
 ### 共享预算、清理与选择性能
 
@@ -74,7 +77,7 @@
 
 **Core 保持通用。** 先用既有契约及组装配置表达新能力。只有公共流程必须据此作出新决定时才变更契约。`InputRouting` 在启动处接收候选切分函数与注册 ID，未声明角色的实现默认自研。具体网址、域名、提取器、进程和播放协议规则留在 Core 之外。除站点样例外，使用与网页无关的图书编号验证协议独立性。
 
-1. **输入路由。** 新输入先匹配自研及其他专属适配器，保留分享文案提取方与局部编号。仅对无人认领且通过安全检查的完整网页 URL 尝试兜底。将兜底与专属识别分开，不能依赖注册顺序或宽泛的 `Matches`。URL、资源库和旧收藏判重共用本地归属判断。
+1. **输入路由。** 新输入先匹配自研及其他专属适配器，保留分享文案提取方与局部编号。仅对无人认领且通过安全检查的完整网页 URL 尝试兜底。将兜底与专属识别分开，不能依赖注册顺序或宽泛的 `Matches`。URL 与资源库新增共用本地归属判断，收藏判重直接比较入口与规范来源。
 2. **失败与恢复。** 命中后不因登录、超时、无权、无合适流或取消切换入口。已绑定的请求、历史和收藏按原入口处理，队列按原文件处理方执行。新增专属适配器只改变新输入的匹配。原处理方缺失时保留恢复信息，不自动迁移断点。
 3. **解析与账号。** 专属站点可内部使用 yt-dlp，通用入口最后才调用它。工具只解析资源与播放信息，不负责下载及后处理。通用入口默认访客，账号由专属授权方按站点隔离。来源标识、文件键和选项作用域必须能区分不同来源的同编号内容。禁止将临时地址、凭据或解析原文写入工作区及日志。
 4. **选择与执行。** 站点把结果映射到既有资源树和媒体能力。用户勾选、目录与编号规则、路径预览、预检和判重沿用公共流程。执行时重新取址，C# 策略经共享预算下载媒体流，指定本地轨道映射，由 MediaTools 封装并校验，队列负责发布。新增解析路径不回退到原始文件、备用完整 MP4 或渐进式整片。已有自研站点的文件能力不变。
@@ -137,13 +140,13 @@ URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可�
 
 [YouTube 阶段 0](youtube/phase-0.md) 仍是独立实验。桌面已通过 [YouTubeSite](../src/VideoDownload/Providers/YouTube/YouTubeSite.cs) 注册单条与专用账号，站点选择播放轨、核对版本、经共享带宽预算下载并调用本地媒体工具。使用原有 ISite、MediaProfile、Selection、Preflight 和 DownloadQueue，无任务迁移。专属身份经[一次性授权](youtube/login.md)传给解析进程。播放列表复用动态资源树，保留视频位置与文件引用的区别。详见[进度表](media-extraction/progress.md)和[站点矩阵](media-extraction/site-matrix.md)。
 
-YouTube 的音视频轨共用 1–4 个分块槽，默认 2 个。每轨首块 512 KiB，后续最多合并 4 个连续缺块，按实际偏移写入并串行登记各轨断点。旧连续摘要仍可复用，空洞不计为已完成。每个响应仍受全局限速、连接总数和同主机限制，强 ETag、长度或版本不一致时不得合成。
+YouTube 的音视频轨共用 1–4 个分块槽，默认 2 个。每轨首块 512 KiB，后续最多合并 4 个连续缺块，按实际偏移写入并串行登记各轨断点。逐块核验摘要，空洞不计为已完成。每个响应仍受全局限速、连接总数和同主机限制，强 ETag、长度或版本不一致时不得合成。
 
 YouTube 每个分块最多手动跟随 3 次媒体跳转。每跳只接受同一资源、格式、长度和版本的 HTTPS `*.googlevideo.com/videoplayback`，不得在目标地址中指定范围。释放原响应和配额后，向目标主机重新申请配额并发送相同的 Range，只接收准确的 206 响应。音轨和视频轨各自在内存中复用校验通过的地址，刷新或重启后重新解析。断点格式不变。
 
 YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。播放列表样本按需核对。YouTube 用首页返回的列表原名展示并建目录，列表名缺失时使用列表 ID。视频摘要必须有稳定 ID。缺少标题的条目不展示、不预检，仍计入原序号、重复次数和翻页边界。选择“整个列表”时由选择会话补全各页，有标题的视频由逐项预检判断能否下载。
 
-下表保留长期分工。首版资源库先保存本地来源，远程订阅与交换格式留待单独讨论。
+下表保留长期分工。现有资源库保存本地收藏。远程订阅、跨站课程编排和交换格式见[开放资源订阅实施方案](subscriptions/implementation-plan.md)，仍在设计阶段。
 
 | 模块 | 初步边界 |
 | --- | --- |
