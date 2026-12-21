@@ -14,7 +14,7 @@ public interface IManifestFiles
     void Write(string path, byte[] data, string? expectedHash);
 }
 
-public sealed class ShelfEntry
+public sealed record ShelfEntry
 {
     public Guid Key { get; init; } = Guid.NewGuid();
     public required Manifest Document { get; set; }
@@ -25,11 +25,16 @@ public sealed class ShelfEntry
     public string? LastHash { get; set; }
     public string? OriginalPath { get; init; }
     public string? OriginalHash { get; set; }
+    public ShelfEntry? Working { get; set; }
+    public InstalledEdition? Installed { get; set; }
+    public PendingWrite? Pending { get; set; }
+    public SavedState? Previous { get; set; }
+    [JsonIgnore] public bool Modified { get; set; }
     [JsonIgnore] public bool IsDraft => Source == null;
     [JsonIgnore] public string? Error { get; set; }
 }
 
-public sealed class ManifestLibrary(IManifestFiles files)
+public sealed partial class ManifestLibrary(IManifestFiles files)
 {
     private readonly List<ShelfEntry> entries = [];
     public IReadOnlyList<ShelfEntry> Entries => entries;
@@ -47,8 +52,14 @@ public sealed class ManifestLibrary(IManifestFiles files)
                 if (entry?.Key != key || entry.Document == null) throw new InvalidDataException();
                 ManifestFormat.CheckStructure(entry.Document);
                 if (entry.IsDraft && !entry.Document.CanEdit) throw new InvalidDataException();
+                if (entry.Working is { } draft)
+                {
+                    if (!draft.IsDraft || draft.Key != key || !draft.Document.CanEdit) throw new InvalidDataException();
+                    ManifestFormat.CheckStructure(draft.Document);
+                }
                 entries.Add(entry);
                 if (!entry.IsDraft) Refresh(entry);
+                MarkModified(entry);
             }
             catch (Exception ex) when (FileProblem(ex)) { Unreadable++; }
         }
@@ -79,11 +90,18 @@ public sealed class ManifestLibrary(IManifestFiles files)
                 return recovered;
             }
         }
+        if (previous != null && previous.Pending != null) Refresh(previous);
+        if (previous?.Pending != null || relocate != null && previous?.Working != null)
+            throw new InvalidDataException("请先处理现有清单的未完成保存或编辑。");
         var entry = new ShelfEntry
         {
             Key = previous?.Key ?? Guid.NewGuid(), Source = path,
+            Installed = previous?.Installed, Working = previous?.Working,
             Document = ManifestFormat.Parse(bytes), LastHash = Hash(bytes)
         };
+        if (entry.Installed != null && entry.Installed.Original.Id != entry.Document.Id)
+            throw new InvalidDataException("文件编号与已关联的推荐清单不同。");
+        MarkModified(entry);
         Save(entry);
         if (previous != null) entries[entries.IndexOf(previous)] = entry;
         else entries.Insert(0, entry);
@@ -97,12 +115,26 @@ public sealed class ManifestLibrary(IManifestFiles files)
         {
             var bytes = files.Read(entry.Source);
             var hash = Hash(bytes);
+            if (entry.Pending is { } pending)
+            {
+                if (hash == pending.Hash)
+                    Finish(entry, ManifestFormat.Parse(bytes), pending);
+                else if (hash == entry.LastHash)
+                {
+                    Save(entry with { Pending = null });
+                    entry.Pending = null;
+                }
+                else throw new InvalidDataException("上次保存中断后文件再次变化，请核对原文件。");
+            }
             if (hash != entry.LastHash)
             {
                 var document = ManifestFormat.Parse(bytes);
-                Save(new() { Key = entry.Key, Document = document, Source = entry.Source, LastHash = hash });
+                if (entry.Installed != null && entry.Installed.Original.Id != document.Id)
+                    throw new InvalidDataException("清单编号与推荐来源不一致。");
+                Save(entry with { Document = document, LastHash = hash });
                 entry.Document = document;
                 entry.LastHash = hash;
+                MarkModified(entry);
             }
             entry.Error = null;
         }
@@ -113,13 +145,9 @@ public sealed class ManifestLibrary(IManifestFiles files)
         }
     }
 
-    public ShelfEntry Create(ShelfEntry? original = null)
+    public ShelfEntry Create()
     {
-        var draft = new ShelfEntry
-        {
-            Document = original == null ? Manifest.Create() : CopyDocument(original.Document),
-            Changed = true, OriginalPath = original?.Source, OriginalHash = original?.LastHash
-        };
+        var draft = new ShelfEntry { Document = Manifest.Create(), Changed = true };
         entries.Insert(0, draft);
         return draft;
     }
@@ -131,8 +159,18 @@ public sealed class ManifestLibrary(IManifestFiles files)
         return JsonSerializer.Deserialize<Manifest>(data, ManifestFormat.Json)!;
     }
 
-    public void Save(ShelfEntry entry) =>
+    public void Save(ShelfEntry entry)
+    {
+        if (entry.IsDraft && entry.OriginalPath != null)
+        {
+            var owner = entries.Find(x => x.Key == entry.Key && !x.IsDraft)
+                ?? throw new InvalidDataException("原清单不在资源库中。");
+            if (owner.Pending != null) throw new IOException("请先刷新清单。");
+            owner.Working = entry.Changed ? entry : null;
+            entry = owner;
+        }
         files.Save(entry.Key, JsonSerializer.SerializeToUtf8Bytes(entry, ManifestFormat.Json));
+    }
 
     // 恢复文件仅保存编辑内容，禁止从用户提供的 JSON 恢复路径、文件关联或存储键。
     private sealed record Recovery(Manifest? LocalDraft, string? Focus);

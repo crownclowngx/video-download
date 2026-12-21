@@ -1,0 +1,189 @@
+using System.Text.Json;
+
+namespace VideoDownload.Manifests;
+
+public sealed record Edition(string Revision, string ContentId, long Bytes, string Date, string Note);
+public sealed record Recommendation(string Id, string Title, string Publisher, string Summary, Edition Version);
+public sealed record PublicationIndex(string Revision, string? Validator, DateTimeOffset Checked, Recommendation[] Items);
+
+/// <summary>版本标识仅由来源解释。正文只能取自被选中的版本。</summary>
+public interface IPublicationSource
+{
+    string Key { get; }
+    Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct);
+    Task<Edition[]> History(string id, Edition current, CancellationToken ct);
+    Task<Edition> Resolve(string id, Edition version, CancellationToken ct);
+    Task<byte[]> Fetch(string id, Edition version, CancellationToken ct);
+    Task<bool> IsForward(string id, Edition installed, Edition next, CancellationToken ct);
+}
+
+public interface IPublicationStore
+{
+    PublicationIndex? Load(string source);
+    void Save(string source, PublicationIndex index);
+    string NewPath();
+}
+
+public sealed class Recommendations(IPublicationSource source, IPublicationStore store, ManifestLibrary library)
+{
+    public PublicationIndex? Index { get; private set; }
+    public void Load() => Index = store.Load(source.Key);
+
+    public async Task Check(CancellationToken ct)
+    {
+        var index = await source.Check(Index, ct);
+        ct.ThrowIfCancellationRequested();
+        store.Save(source.Key, index);
+        Index = index;
+    }
+
+    public ShelfEntry? Find(string id) => library.Entries.FirstOrDefault(e =>
+        e.Installed?.Source == source.Key && e.Installed.Original.Id == id);
+
+    public bool Changed(Recommendation item) => Find(item.Id)?.Installed is { } saved &&
+        saved.Version.ContentId != item.Version.ContentId;
+
+    public Task<Edition[]> History(Recommendation item, CancellationToken ct) =>
+        source.History(item.Id, item.Version, ct);
+
+    public Task<bool> Forward(ShelfEntry entry, Recommendation item, CancellationToken ct) =>
+        source.IsForward(item.Id, entry.Installed!.Version, item.Version, ct);
+
+    public async Task<InstalledEdition> Fetch(Recommendation item, Edition version, CancellationToken ct)
+    {
+        if (version.ContentId.Length == 0) version = await source.Resolve(item.Id, version, ct).ConfigureAwait(false);
+        var bytes = await source.Fetch(item.Id, version, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        var doc = ManifestFormat.Parse(bytes);
+        if (doc.Id != item.Id || !doc.CanEdit || bytes.LongLength != version.Bytes)
+            throw new InvalidDataException("发布的清单与目录不匹配或含不支持的字段。");
+        return new(source.Key, version, doc, ManifestLibrary.Hash(bytes));
+    }
+
+    public ShelfEntry Install(InstalledEdition release, ShelfEntry? existing, Manifest document)
+    {
+        if (Find(release.Original.Id) is { } current && current != existing)
+            throw new InvalidDataException("此清单已下载，请刷新后重试。");
+        if (existing == null)
+            return library.Install(store.NewPath(), release);
+        if (existing.Working != null || existing.Document.Id != release.Original.Id ||
+            existing.Installed != null && existing.Installed.Source != source.Key)
+            throw new InvalidDataException("请先处理现有清单中的编辑。");
+        if (existing.Installed == null && (ReferenceEquals(document, existing.Document) || existing.LastHash == release.Hash))
+        {
+            library.Associate(existing, release);
+            return existing;
+        }
+        library.Replace(existing, document, release, existing.LastHash!);
+        return existing;
+    }
+}
+
+public sealed record InstalledEdition(string Source, Edition Version, Manifest Original, string Hash, bool Pinned = false);
+public sealed record SavedState(Manifest Document, InstalledEdition? Installed);
+public sealed record PendingWrite(string Hash, InstalledEdition? Installed);
+
+public sealed partial class ManifestLibrary
+{
+    private static void MarkModified(ShelfEntry entry) => entry.Modified = entry.Installed is { } installed &&
+        !JsonSerializer.SerializeToUtf8Bytes(entry.Document, ManifestFormat.Json).AsSpan()
+            .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(installed.Original, ManifestFormat.Json));
+
+    public ShelfEntry Edit(ShelfEntry entry)
+    {
+        if (entry.IsDraft || entry.Pending != null) throw new InvalidDataException("请先刷新原文件。");
+        return entry.Working ?? new ShelfEntry
+        {
+            Key = entry.Key, Document = CopyDocument(entry.Document),
+            OriginalPath = entry.Source, OriginalHash = entry.LastHash
+        };
+    }
+
+    public void Discard(ShelfEntry owner)
+    {
+        Save(owner with { Working = null });
+        owner.Working = null;
+    }
+
+    internal void Associate(ShelfEntry entry, InstalledEdition release)
+    {
+        if (entry.Source == null || entry.Pending != null || Hash(files.Read(entry.Source)) != entry.LastHash)
+            throw new IOException("原文件已改变，请刷新后重试。");
+        Save(entry with { Installed = release });
+        entry.Installed = release;
+        MarkModified(entry);
+    }
+
+    public ShelfEntry SaveOriginal(ShelfEntry draft)
+    {
+        var owner = entries.Find(e => !e.IsDraft && e.Key == draft.Key);
+        if (owner == null || !Same(owner.Source, draft.OriginalPath!) || draft.OriginalHash == null)
+            throw new IOException("原文件关联已改变。");
+        if (owner.Pending != null)
+        {
+            Refresh(owner);
+            if (owner.Pending == null && owner.LastHash == Hash(ManifestFormat.Export(draft.Document))) return owner;
+        }
+        if (!draft.Changed) { Refresh(owner); return owner; }
+        Replace(owner, draft.Document, owner.Installed, draft.OriginalHash);
+        return owner;
+    }
+
+    internal ShelfEntry Install(string path, InstalledEdition release)
+    {
+        var bytes = ManifestFormat.Export(release.Original);
+        var entry = new ShelfEntry { Document = release.Original, Source = path, Installed = release, LastHash = Hash(bytes) };
+        files.Write(path, bytes, null);
+        Save(entry);
+        entries.Insert(0, entry);
+        return entry;
+    }
+
+    // 先记录目标摘要，崩溃重启后按磁盘实际内容完成提交或退回原版本。
+    internal void Replace(ShelfEntry entry, Manifest document, InstalledEdition? release, string expected)
+    {
+        if (entry.Pending != null || entry.Source == null || entry.LastHash != expected ||
+            Hash(files.Read(entry.Source)) != expected)
+            throw new IOException("原文件已在外部更改，请先核对。当前编辑已保留。");
+        var bytes = ManifestFormat.Export(document);
+        var pending = new PendingWrite(Hash(bytes), release);
+        if (pending.Hash != expected)
+        {
+            Save(entry with { Pending = pending });
+            entry.Pending = pending;
+            try { files.Write(entry.Source, bytes, expected); }
+            catch
+            {
+                entry.Pending = null;
+                Save(entry);
+                throw;
+            }
+        }
+        Finish(entry, document, pending);
+    }
+
+    private void Finish(ShelfEntry entry, Manifest document, PendingWrite pending)
+    {
+        var previous = new SavedState(entry.Document, entry.Installed);
+        Save(entry with { Pending = null, Previous = previous, Document = document,
+            Installed = pending.Installed, LastHash = pending.Hash, Working = null });
+        entry.Previous = previous;
+        entry.Pending = null;
+        entry.Working = null;
+        entry.Installed = pending.Installed;
+        entry.Document = document;
+        entry.LastHash = pending.Hash;
+        entry.Error = null;
+        MarkModified(entry);
+    }
+
+    public void Restore(ShelfEntry entry)
+    {
+        if (entry.Working != null || entry.Previous is not { } last)
+            throw new InvalidDataException("请先处理未保存编辑，或确认有可恢复的版本。");
+        var old = last.Installed;
+        if (old != null && old.Version.ContentId != entry.Installed?.Version.ContentId)
+            old = old with { Pinned = true };
+        Replace(entry, last.Document, old, entry.LastHash!);
+    }
+}

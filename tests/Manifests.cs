@@ -83,7 +83,7 @@ try
     foreach (var unsafeUrl in new[] { "https://example.org/a?token=x", "https://a:b@example.org/",
         "https://localhost/", "https://example.org/video.m3u8", "data:text/html,hi", "https://example.org/?%73ig=xyz" })
         Check(!ManifestFormat.ValidUrl(unsafeUrl), "拒绝凭据、本地或临时流地址");
-    var draft = library.Create(original);
+    var draft = library.Edit(original);
     var edit = new ManifestEditor(draft);
     edit.Select("basics");
     edit.Duplicate();
@@ -102,7 +102,7 @@ try
     Reject(() => library.Export(draft, local.Location("bad.json"), null), "未完成草稿不能导出");
     var restart = new ManifestLibrary(files);
     restart.Load();
-    draft = restart.Entries.Single(e => e.IsDraft);
+    draft = restart.Entries.Single(e => e.Key == original.Key).Working!;
     edit = new(draft);
     Check(edit.Current?.Node.Id == "derivation" && edit.Current.Node.Url == null, "重启后恢复焦点与未完成草稿");
     edit.Current!.Node.Url = "https://example.org/lesson";
@@ -115,7 +115,7 @@ try
     restart.Export(draft, second, null);
     var other = new ManifestLibrary(new ManifestFiles(new LocalData(local.Location("device2"))));
     var opened = other.Open(second);
-    var another = other.Create(opened);
+    var another = other.Edit(opened);
     var third = local.Location("third.json");
     other.Export(another, third, null);
     Check(File.ReadAllText(file) == sample && File.ReadAllText(third) == File.ReadAllText(second) &&
@@ -153,8 +153,10 @@ try
     var downloads = new ManifestDownloads(shelf, sites, resolver);
     sites.All.Add(downloads.Id, downloads);
     var queue = new DownloadQueue(sites, workspace, temp);
+    var demo = new DemoPublication();
+    var recommendations = new Recommendations(demo, new PublicationStore(ui), shelf);
     var window = new MainWindow(sites, queue, workspace, new MediaTools(ui, workspace.Preferences),
-        resolver, new Bandwidth(), temp, shelf);
+        resolver, new Bandwidth(), temp, shelf, recommendations: recommendations);
     window.Show();
     void Spin(int ms = 65)
     {
@@ -179,6 +181,11 @@ try
         // 基准图使用固定示例目录，避免带入当前用户的临时路径。
         foreach (var label in Visible<TextBlock>().Where(t => t.Text?.Contains(dir.FullName) == true))
             label.Text = label.Text!.Replace(dir.FullName, @"D:\课程分类");
+        foreach (var label in window.GetVisualDescendants().OfType<TextBlock>())
+            if (label.Text?.Contains(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) == true)
+                label.Text = @"D:\学习";
+            else if (label.Text?.StartsWith("可用 ") == true && label.Text.EndsWith("GB"))
+                label.Text = "可用 186.4 GB";
         Spin();
         using var frame = window.CaptureRenderedFrame() ?? throw new Exception("渲染失败");
         frame.Save(Path.Combine(output, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
@@ -214,7 +221,7 @@ try
     Click("切换主题");
     Screen("manifest-reader-light");
     Click("切换主题");
-    Click("编辑副本");
+    Click("编辑");
     Click("数学基础");
     Check(Field("原版链接").Text == nodes[0].Url && Field("大陆链接").Text == nodes[0].MainlandUrl, "章节编辑显示两条链接");
     Field("大陆链接").Text = "https://www.bilibili.com/video/BV1xx411c7mD?p=2";
@@ -236,7 +243,7 @@ try
     Click("撤销");
     Check(Field("标题").Text == "质量守恒", "表单撤销");
     Click("重做");
-    Click("预览与导出");
+    Click("预览与保存");
     Screen("manifest-preview");
     Click("返回编辑");
     window.Width = 900;
@@ -249,11 +256,11 @@ try
     Click("大纲");
     Click("添加内容");
     Click("资源入口");
-    Click("预览与导出");
+    Click("预览与保存");
     Click("查看问题 1");
     Click("定位");
     Field("原版链接").Text = "https://example.org/new";
-    Click("预览与导出");
+    Click("预览与保存");
     Click("大陆优先");
     Click("展开 数学基础");
     Check(!Visible<Button>().Any(b => AutomationProperties.GetName(b)?.StartsWith("下载列表 ") == true), "草稿预览不启动下载");
@@ -267,8 +274,36 @@ try
     Click("历史记录");
     Click("资源库");
     Click("继续编辑");
-    Check(shelf.Entries.First().Document.Outline().Count() == 10 && queue.Jobs.Count == 0, "批量粘贴跳过坏行、保留重复、导航恢复且无任务");
-    Click("大纲");
+    Check(shelf.Entries.Single().Working!.Document.Outline().Count() == 10 && queue.Jobs.Count == 0, "批量粘贴后恢复同一行编辑且无任务");
+    Click("保存");
+    Check(shelf.Entries.Single().Working == null && ManifestFormat.Parse(File.ReadAllBytes(file)).Outline().Count() == 10, "原文件保存未创建新行");
+    Click("资源库");
+    Click("推荐课程库");
+    Screen("courses-compact");
+    Click("下载清单");
+    Check(shelf.Entries.Count == 2 && queue.Jobs.Count == 0, "只安装清单一次，不下载课程");
+    window.Width = 1280;
+    window.Height = 850;
+    Click("切换主题");
+    demo.Number++;
+    Click("检查更新");
+    Screen("courses-list");
+    Click("版本历史");
+    Screen("courses-history");
+    Click("关闭");
+    Click("全部更新（1）");
+    Check(recommendations.Find("books")!.Document.Revision == "2", "批量更新按已安装版本核对");
+    Click("打开");
+    Click("编辑");
+    Click("清单信息");
+    Field("标题").Text = "本地书单";
+    Click("保存");
+    Click("推荐课程库");
+    demo.Number++;
+    Click("检查更新");
+    Click("查看差异");
+    Click("确认更新");
+    Check(recommendations.Find("books")!.Document is { Title: "本地书单", Revision: "3" }, "新版保留本地编辑");
     Click("资源库");
     Click("新建清单");
     Click("添加章节");
@@ -301,4 +336,24 @@ sealed class Books : ISite, IManifestFileSource
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken token) => Task.FromResult(new Availability());
     public Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
         CancellationToken token) => throw new NotSupportedException();
+}
+
+sealed class DemoPublication : IPublicationSource
+{
+    public int Number = 1;
+    public string Key => "books";
+    private static byte[] Data(int n) => ManifestFormat.Export(new Manifest
+    {
+        SchemaVersion = 1, Id = "books", Title = "数学经典著作选读", Revision = n.ToString(),
+        Items = [new ManifestNode { Type = "link", Title = "课程目录", Id = "contents", Url = "https://example.org/books" }]
+    });
+    private static Edition Version(int n) => new($"abcd000{n}", n.ToString(), Data(n).Length, $"2026-12-0{n}", "更新阅读目录");
+    public Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct) =>
+        Task.FromResult(new PublicationIndex(Number.ToString(), null, DateTimeOffset.Parse("2026-12-21T09:30:00+08:00"),
+            [new Recommendation("books", "数学经典著作选读", "开放学习小组", "按年代编排  ·  文献与导读", Version(Number))]));
+    public Task<Edition[]> History(string id, Edition current, CancellationToken ct) =>
+        Task.FromResult(Enumerable.Range(1, Number).Reverse().Select(Version).ToArray());
+    public Task<Edition> Resolve(string id, Edition edition, CancellationToken ct) => Task.FromResult(edition);
+    public Task<byte[]> Fetch(string id, Edition version, CancellationToken ct) => Task.FromResult(Data(int.Parse(version.ContentId)));
+    public Task<bool> IsForward(string id, Edition installed, Edition next, CancellationToken ct) => Task.FromResult(true);
 }

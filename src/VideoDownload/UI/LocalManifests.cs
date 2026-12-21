@@ -27,6 +27,8 @@ public partial class MainWindow
         draftTimer.Tick += (_, _) => SaveDraft();
         try { manifests.Load(); }
         catch (Exception ex) when (ManifestLibrary.FileProblem(ex)) { libraryError = "无法加载本地清单目录。"; }
+        try { recommendations?.Load(); }
+        catch (Exception ex) when (ManifestLibrary.FileProblem(ex)) { courseNotice = "推荐目录缓存不可用，请检查更新。"; }
     }
 
     private void FillManifests()
@@ -48,12 +50,17 @@ public partial class MainWindow
                     actions.Children.Add(B("继续编辑", () => EditManifest(entry), "arrow", "soft"));
                 else
                 {
+                    if (entry.Working != null)
+                        actions.Children.Add(B("继续编辑", () => EditManifest(entry.Working), "arrow", "soft"));
+                    else if (entry.Previous != null)
+                        actions.Children.Add(B("", () => _ = RestorePrevious(entry), "history", "muted", "恢复上次保存前的版本"));
                     actions.Children.Add(B("阅读", () => ReadManifest(entry), "lib", "soft"));
                     actions.Children.Add(B("刷新", () => { manifests.Refresh(entry); UpdateList(); }, "retry", "muted"));
                     actions.Children.Add(B("重新定位", () => _ = OpenManifest(entry), "folder", "muted"));
                 }
                 actions.Children.Add(B("", async () =>
                 {
+                    if (entry.Working != null) { await Tell("还有未保存的编辑", "请先继续编辑并保存，或放弃编辑。"); return; }
                     if (!await Tell(entry.IsDraft ? "删除草稿？" : "移除关联？",
                         entry.IsDraft ? "本地草稿将被删除，已导出的文件将保留。" : "保留磁盘上的 JSON 文件和独立草稿。", "移除")) return;
                     try { manifests.Remove(entry); UpdateList(); }
@@ -62,6 +69,9 @@ public partial class MainWindow
                 var info = V(6, T(string.IsNullOrWhiteSpace(doc.Title) ? "未命名清单" : doc.Title, 17, "Text", true),
                     T($"{doc.Outline().Count()} 个条目   ·   " + (entry.Source ??
                         (entry.Changed ? "有尚未导出的修改" : "已导出")), 13, "SecondaryText"));
+                if (entry.Installed is { } installed)
+                    info.Children.Add(T("推荐清单   ·   " + ShortVersion(installed.Version) +
+                        (entry.Modified ? "   ·   本地已修改" : "") + (installed.Pinned ? "   ·   已恢复历史版" : ""), 13, "Accent"));
                 if (entry.Error != null) info.Children.Add(T(entry.Error, 13, "Error"));
                 list.Add(Line(Pad(Col("*,Auto", info, actions), 0, 16)));
             }
@@ -148,16 +158,65 @@ public partial class MainWindow
         return !pendingSave;
     }
 
-    private static string SaveLabel(ShelfEntry entry) => entry.Error ?? (entry.IsDraft
+    private static string SaveLabel(ShelfEntry entry) => entry.Error ?? (entry.IsDraft && entry.OriginalPath != null
+        ? (entry.Changed ? "编辑进度已暂存，尚未写回原文件" : "编辑原文件") + "   ·   " + entry.OriginalPath
+        : entry.IsDraft
         ? "草稿已保存   ·   " + (entry.Changed ? "尚未导出" : "已导出")
         : "本地文件   ·   " + entry.Source);
 
     private Control ManifestFooter()
     {
         draftStatus = T(SaveLabel(openedManifest!), 13, openedManifest!.Error == null ? "SecondaryText" : "Error");
-        return Line(Pad(Col("*,Auto", draftStatus, editor == null ? T("只读", 13, "SecondaryText") :
+        return Line(Pad(Col("*,Auto", draftStatus, editor == null ? T("阅读", 13, "SecondaryText") :
+            editor.Draft.OriginalPath != null ?
+            H(5, B("放弃编辑", () => _ = DiscardChanges(), "", "muted"),
+                B("另存为", () => _ = ExportManifest(), "", "muted"),
+                B("保存", () => _ = SaveOriginal(), "", "accent")) :
             H(5, B("保存草稿", () => { pendingSave = true; SaveDraft(); }, "", "muted"),
                 B("另存草稿", () => _ = ExportManifest(true), "", "muted"))), 32), true);
+    }
+
+    private async Task SaveOriginal()
+    {
+        if (editor is not { } session) return;
+        if (ManifestFormat.Issues(session.Document).Any()) { ShowProblems(session); return; }
+        try
+        {
+            draftTimer.Stop();
+            var saved = manifests.SaveOriginal(session.Draft);
+            pendingSave = false;
+            editor = null;
+            preview = false;
+            ReadManifest(saved, false);
+        }
+        catch (Exception ex) when (ManifestLibrary.FileProblem(ex))
+        {
+            pendingSave = true;
+            SaveDraft();
+            await Tell("未能保存到原文件", LocalData.Reason(ex));
+        }
+    }
+
+    private async Task DiscardChanges()
+    {
+        if (editor is not { } session || !await Tell("放弃本次编辑？", "保留磁盘上的清单。", "放弃编辑")) return;
+        try
+        {
+            var owner = manifests.Entries.Single(e => e.Key == session.Draft.Key);
+            manifests.Discard(owner);
+            pendingSave = false;
+            editor = null;
+            preview = false;
+            ReadManifest(owner);
+        }
+        catch (Exception ex) when (ManifestLibrary.FileProblem(ex)) { await Tell("操作失败", LocalData.Reason(ex)); }
+    }
+
+    private async Task RestorePrevious(ShelfEntry entry)
+    {
+        if (!await Tell("恢复上次保存前的版本？", "将替换当前文件，当前内容会保留为下一次可恢复版本。", "恢复")) return;
+        try { manifests.Restore(entry); Draw(); }
+        catch (Exception ex) when (ManifestLibrary.FileProblem(ex)) { await Tell("无法恢复", LocalData.Reason(ex)); }
     }
 
     private bool LeaveManifest()
@@ -206,6 +265,12 @@ public partial class MainWindow
                 FileTypeChoices = [JsonFile]
             });
             if (selected?.TryGetLocalPath() is not { } path || session != editor) return;
+            if (draft.OriginalPath != null && !backup &&
+                string.Equals(path, draft.OriginalPath, StringComparison.OrdinalIgnoreCase))
+            {
+                await SaveOriginal();
+                return;
+            }
             if (backup)
             {
                 manifests.Backup(draft, path);
@@ -225,6 +290,14 @@ public partial class MainWindow
             }
             if (old != null && !await Tell("确认覆盖清单？", $"将替换 {path}。若需保留旧版，请取消并另存。", "确认覆盖")) return;
             manifests.Export(draft, path, old);
+            if (draft.OriginalPath != null)
+            {
+                draft.Changed = true;
+                pendingSave = true;
+                SaveDraft();
+                await Tell("已另存为", path + "。当前编辑仍关联原文件。");
+                return;
+            }
             pendingSave = true;
             SaveDraft();
             Draw();

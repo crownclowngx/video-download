@@ -12,7 +12,9 @@
 
 ## 离线整理课程
 
-在「资源库」点击「新建清单」，或者用「打开清单」选择[流体力学示例](docs/subscriptions/fluids.json)，再点「编辑副本」。可以调整章节顺序、添加说明和排期、批量粘贴链接。草稿自动保存在本机。通过「预览与导出」生成可独立打开的 JSON 文件。此流程只检查本地数据，不访问链接。详见[清单使用说明](docs/subscriptions/local-manifest-plan.md)。
+在「资源库 → 推荐课程库」点击「下载清单」即可获取 [PIRSA 双语课程](https://gitee.com/crownclowngx/download-resource/blob/master/PIRSA.json)。不用安装 Git 或登录。清单可离线阅读，视频和课件在课程目录中另选。「检查更新」只检查版本与文件目录，点击时钟图标可查看最近的提交和恢复历史版本。详见[推荐课程库](docs/subscriptions/recommended.md)。
+
+也可以「新建清单」或打开[流体力学示例](docs/subscriptions/fluids.json)。已有清单点「编辑」后，按 Ctrl+S 保存到原文件，资源库仍是一行。未完成的编辑自动暂存，重启后可以继续。需要独立文件时用「另存为」。详见[清单使用说明](docs/subscriptions/local-manifest-plan.md)。
 
 ## 站点支持
 

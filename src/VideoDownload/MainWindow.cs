@@ -54,9 +54,10 @@ public partial class MainWindow : Window
 
     public MainWindow(Sites sites, DownloadQueue queue, IUserWorkspace workspace, MediaTools mediaTools,
         InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary, ManifestLibrary manifests,
-        IExtractionManagement? extraction = null)
+        IExtractionManagement? extraction = null, Recommendations? recommendations = null)
     {
         this.manifests = manifests;
+        this.recommendations = recommendations;
         this.sites = sites;
         this.inputs = inputs;
         this.queue = queue;
@@ -178,6 +179,8 @@ public partial class MainWindow : Window
                 Back();
             else if (openedManifest != null)
                 ManifestBack();
+            else if (showRecommended)
+                Navigate(2);
             else
                 return;
             e.Handled = true;
@@ -188,8 +191,8 @@ public partial class MainWindow : Window
         {
             if (e.Key == Key.S)
             {
-                pendingSave = true;
-                SaveDraft();
+                if (active.Draft.OriginalPath != null) _ = SaveOriginal();
+                else { pendingSave = true; SaveDraft(); }
             }
             else EditStep(() => active.Undo(e.Key == Key.Y || e.KeyModifiers.HasFlag(KeyModifiers.Shift)));
             e.Handled = true;
@@ -207,6 +210,8 @@ public partial class MainWindow : Window
             manifestSearch?.Focus();
             e.Handled = true;
         }
+        else if (e.Key == Key.F && showRecommended && selection == null)
+            courseSearch?.Focus();
         else if (e.Key == Key.F && selection == null)
         {
             Search();
@@ -219,6 +224,7 @@ public partial class MainWindow : Window
         if (busy != null || !LeaveManifest())
             return;
         page = target;
+        showRecommended = false;
         selection = null;
         message = "";
         searchText = "";
@@ -250,6 +256,8 @@ public partial class MainWindow : Window
             Body.Content = Picker(selection);
         else if (openedManifest != null)
             Body.Content = editor != null && !preview ? EditorPage(editor) : ReaderPage(openedManifest);
+        else if (showRecommended)
+            Body.Content = RecommendedPage();
         else
             Body.Content = page == 0 ? QueueView() : Archive();
     }

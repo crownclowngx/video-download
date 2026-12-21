@@ -152,6 +152,10 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 
 ### 本地清单与下载的边界
 
+[推荐课程库](subscriptions/recommended.md)通过清单模块的 IPublicationSource 查询版本、判断更新方向和获取指定版本，IPublicationStore 保存目录缓存并分配安装路径。只有 [Gitee 来源](../src/VideoDownload/Infrastructure/Network/GiteeCourses.cs) 解释提交号、文件对象和跳转。来源由 App 注入，网络读取使用共享预算。检查目录不读取课程站点，不使用本机 Git 或站点登录信息。
+
+已关联文件的编辑进度保存在原 ShelfEntry 的 Working 中。保存、更新和恢复前校验磁盘摘要，写入前登记 Pending，成功后保存上一份文档和对应发布基准。启动时按文件摘要完成或撤回中断的写入。合并用发布原文、本地文档、目标原文，不能取混合结果作为发布基准。运行 [Publication](../tests/Publication.cs)、[Manifests](../tests/Manifests.cs) 和联网的 [RecommendedPublic](../tests/RecommendedPublic.cs) 核对中断恢复、编辑及发布流程。
+
 资源库并列展示站点收藏、本地清单和草稿。清单不需要公共下载流程做新判断，因而不修改 Core、站点契约、Workspace 或队列快照。[Manifests](../src/VideoDownload/Manifests/) 在边界构建时只引用 .NET，独立检查协议、编辑会话、文件关联和冲突判断。[ManifestFiles](../src/VideoDownload/Infrastructure/Storage/ManifestFiles.cs) 实现清单模块声明的 IManifestFiles，由 App 注入。每个关联或草稿保存到独立私有文件。外部 JSON 不能指定客户端读写路径。
 
 阅读和草稿预览默认收起分组，展开和搜索不联网。已关联清单提供「下载列表」和「下载」，草稿预览和排期没有下载操作。搜索只改变展示，下载列表仍定位整个分组的资源条目。返回清单保留展开状态、搜索和来源选择。

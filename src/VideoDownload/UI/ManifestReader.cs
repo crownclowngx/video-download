@@ -49,16 +49,21 @@ public partial class MainWindow
         {
             var issues = ManifestFormat.Issues(doc).ToArray();
             if (issues.Length > 0) actions.Children.Add(B($"查看问题 {issues.Length}", () => ShowProblems(session), "alert", "error"));
-            actions.Children.Add(B("导出清单文件", () => _ = ExportManifest(), "file", "primary"));
+            if (session.Draft.OriginalPath != null)
+            {
+                actions.Children.Add(B("另存为", () => _ = ExportManifest(), "file", "outline"));
+                actions.Children.Add(B("保存到原文件", () => _ = SaveOriginal(), "ok", "primary"));
+            }
+            else actions.Children.Add(B("导出清单文件", () => _ = ExportManifest(), "file", "primary"));
         }
         else if (doc.CanEdit)
-            actions.Children.Add(B("编辑副本", () =>
+            actions.Children.Add(B(entry.Working == null ? "编辑" : "继续编辑", () =>
             {
-                try { EditManifest(manifests.Create(entry)); }
-                catch (Exception ex) when (ManifestLibrary.FileProblem(ex)) { _ = Tell("无法创建副本", LocalData.Reason(ex)); }
+                try { EditManifest(manifests.Edit(entry)); }
+                catch (Exception ex) when (ManifestLibrary.FileProblem(ex)) { _ = Tell("无法编辑", LocalData.Reason(ex)); }
             }, "plus", "primary"));
         else actions.Children.Add(T("包含未知字段或节点，仅可阅读", 13, "SecondaryText"));
-        var header = Col("Auto,*,Auto", B(preview ? "返回编辑" : "资源库", ManifestBack, "back", "muted"),
+        var header = Col("Auto,*,Auto", B(preview ? "返回编辑" : showRecommended ? "推荐课程库" : "资源库", ManifestBack, "back", "muted"),
             Pad(T(Caption(doc), 22, "Text", true), 14), actions);
 
         var counts = new Dictionary<ManifestNode, int>();

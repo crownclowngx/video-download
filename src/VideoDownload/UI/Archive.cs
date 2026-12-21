@@ -22,11 +22,14 @@ public partial class MainWindow
         );
         if (page == 2)
         {
+            if (recommendations != null)
+                tools.Children.Add(B("推荐课程库", () => _ = ShowRecommendations(), "lib", "soft"));
             tools.Children.Add(B("添加资源", () => _ = AddResource(), "link", "muted"));
             tools.Children.Add(B("打开清单", () => _ = OpenManifest(), "folder", "outline"));
             tools.Children.Add(B("新建清单", () => EditManifest(manifests.Create()), "plus", "primary"));
         }
-        var header = Col("*,Auto", T(titles[page], 24, "Text", true), tools);
+        var heading = T(titles[page], 24, "Text", true);
+        var header = narrow && searchOpen && page == 2 ? Col("0,*", heading, tools) : Col("*,Auto", heading, tools);
         var list = NewList();
         UpdateList();
         return Rows("90,Auto,*", Line(header), Notice(), list);

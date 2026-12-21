@@ -328,6 +328,63 @@ button.expander:hover{color:var(--lime);background:var(--track)}
 @media(max-height:880px){#review aside{padding-block:12px}#review aside label{min-height:35px}#review aside hr{margin:11px 0}}
 
 
+/* 推荐课程库 */
+.rec-head{min-height:104px;flex:none;border-bottom:1px solid var(--line);gap:14px}
+.rec-head h1{margin-bottom:5px}
+.rec-head .icon{margin-left:-9px}
+#recommended .tools{gap:6px}
+#recommended .tools .tab span{margin-left:7px;font-size:12px}
+#recommended button:disabled,#recInfo button:disabled{opacity:.6;cursor:default}
+body:has(#recommended:target) main{height:calc(100dvh - 66px)}
+body:has(#recommended:target) footer{display:none}
+.rec-record{display:grid;grid-template-columns:136px minmax(0,1fr) 150px 120px;gap:24px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line)}
+.rec-record .name{font-size:17px}
+.rec-record .meta{gap:10px;margin-top:8px}
+.rec-record .meta span{overflow:hidden;text-overflow:ellipsis}
+.rec-cover{border-radius:8px;overflow:hidden;isolation:isolate}
+.rec-cover .art{border-radius:0;aspect-ratio:180/102;transition:transform .2s}
+.rec-cover:hover .art{transform:scale(1.055)}
+.rec-version{text-align:right;font-size:13px}
+.rec-version .row{justify-content:end;gap:5px;margin-bottom:4px}
+.rec-version button{margin-left:auto}
+.rec-version button:hover{text-decoration:underline}
+.rec-install{color:var(--lime);border-color:transparent;background:var(--soft);font-weight:600}
+.rec-install:hover{border-color:var(--lime)}
+.rec-status{border-top:1px solid var(--line);min-height:48px;flex:none;color:var(--sub);font-size:13px;background:var(--top);margin-inline:calc(-1 * clamp(24px,4vw,68px));padding-inline:clamp(24px,4vw,68px)}
+.rec-status button,.rec-library-link{color:var(--lime)}
+.rec-status button:hover,.rec-library-link:hover{text-decoration:underline}
+#recList .rec-record:last-child{border-bottom:0}
+#recList .rec-empty{text-align:center;padding:9vh 0}
+#recList .rec-empty p{margin:8px 0 16px}
+#recList .rec-empty button{margin:auto}
+#recInfo{width:min(540px,90vw);border:1px solid var(--border);border-radius:14px;padding:22px 26px;background:var(--box);color:var(--ink);box-shadow:0 18px 90px #0004}
+#recInfo::backdrop{background:#01050699}
+#recInfo p{line-height:1.75;margin:6px 0 16px}
+#recInfo .rec-note{border-top:1px solid var(--border);padding-top:16px;margin-top:16px}
+#recInfo .row:last-child{margin-top:24px}
+#recReader summary{padding:18px 10px;font-weight:600}
+#recReader details{border-bottom:1px solid var(--line)}
+#recReader details .row{margin:0 10px 12px 35px}
+#recReader .sub{line-height:1.7}
+#recShelf .hist{min-height:70px}
+#recShelf .art{width:80px}
+@media(max-width:1020px),(max-height:750px){
+ .rec-record{grid-template-columns:100px minmax(0,1fr) 119px 108px;gap:15px;padding:10px 0}
+ .rec-record .meta .rec-source{display:none}
+ .rec-record .name{font-size:16px}
+ .rec-record .meta{gap:6px}
+ .rec-head{min-height:86px;gap:9px}
+ .rec-head .btn{padding-inline:13px}
+ .rec-status{min-height:42px}
+ #recommended .tools{min-height:58px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .rec-install:disabled .i,#recCheck:disabled .i{animation:rec-spin 1s linear infinite}
+ #recInfo[open]{animation:rec-pop .16s ease-out}
+ @keyframes rec-spin{to{transform:rotate(360deg)}}
+ @keyframes rec-pop{from{opacity:0;transform:translateY(6px)}}
+}
+
 /* Site account UI samples. All state is local to this preview. */
 #accounts{width:min(564px,90vw);max-height:90vh;padding:24px 26px;background:var(--box);border:1px solid var(--border);border-radius:14px;color:var(--ink);box-shadow:0 22px 90px #0004}
 #accounts::backdrop{background:#01050699}
@@ -530,9 +587,10 @@ body[data-from="queue"]:has(#review:target) .nq:after{background:var(--lime)}
 <section id="history" class="page wrap"><div class="titlebar"><h1>历史记录</h1><input class="field end" type="search" placeholder="搜索标题或文件名" aria-label="搜索历史记录"><select style="margin-left:0" aria-label="来源"><option>全部来源</option><option>哔哩哔哩</option><option>中国大学 MOOC</option><option>论文精选</option></select></div>
 <div class="day">今天</div><div class="row hist"><svg class="art" aria-hidden="true" viewBox="0 0 180 102"><use href="#art1"/></svg><div class="grow"><h3>城市摄影 · 光影构图</h3><p class="sub">哔哩哔哩　·　7 个文件　·　1.24 GB</p></div><time>14:36</time><button class="btn" popovertarget="folder"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>打开目录</button><a class="btn" href="#bili"><svg class="i retry" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-retry"/></svg>再次下载</a></div><div class="row hist"><svg class="art" aria-hidden="true" viewBox="0 0 180 102"><use href="#art0"/></svg><div class="grow"><h3>计算机网络基础</h3><p class="sub">中国大学 MOOC　·　9 个文件　·　2.65 GB</p></div><time>10:12</time><button class="btn" popovertarget="folder"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>打开目录</button><a class="btn" href="#mooc"><svg class="i retry" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-retry"/></svg>再次下载</a></div><div class="day">昨天</div><div class="row hist"><svg class="art" aria-hidden="true" viewBox="0 0 180 102"><use href="#art2"/></svg><div class="grow"><h3>深度学习经典论文选读</h3><p class="sub">论文精选　·　6 个文件　·　19.95 MB</p></div><time>21:25</time><button class="btn" popovertarget="folder"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>打开目录</button><a class="btn" href="#sl"><svg class="i retry" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-retry"/></svg>再次下载</a></div><div class="row hist"><svg class="art" aria-hidden="true" viewBox="0 0 180 102"><use href="#art1"/></svg><div class="grow"><h3>旅行摄影 · 风光篇</h3><p class="sub">哔哩哔哩　·　2 个文件　·　840 MB</p></div><time>16:08</time><span class="bad">文件已移走</span><a class="btn" href="#bili"><svg class="i retry" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-retry"/></svg>再次下载</a></div>
 </section>
-<section id="library" class="page wrap"><div class="titlebar"><h1>资源库</h1><button popovertarget="source" class="btn end"><svg class="i plus" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-plus"/></svg>添加订阅</button></div>
+<section id="library" class="page wrap"><div class="titlebar"><h1>资源库</h1><a href="#recommended" class="btn end rec-install" id="recEntry">推荐课程库</a><button popovertarget="source" class="btn"><svg class="i plus" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-plus"/></svg>添加订阅</button></div>
 <div class="day">本地清单</div>
 <div class="row"><a class="btn" href="#local-reader">打开清单</a><a class="btn" href="#local-editor">新建清单</a></div>
+<div id="recShelf"></div>
 <div class="day">订阅的资源库</div>
 <a href="#slmath" class="feature"><div><div class="eyebrow">数学 · 学术会议</div><h2>SLMath 学术档案</h2><p>按年份浏览研讨会、暑期学校和学术报告</p></div><div class="icon"><svg class="i" width="20" height="20" viewBox="0 0 24 24"><use href="#i-arrow"/></svg></div></a>
 <div class="day">专题与课程</div>
@@ -540,13 +598,28 @@ body[data-from="queue"]:has(#review:target) .nq:after{background:var(--lime)}
 <div class="day">我的订阅</div>
 <div class="row hist"><svg class="i lib" width="22" height="22" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-lib"/></svg><div class="grow"><h3>学术资料精选</h3><p class="sub">Gitee　/　SLMath　·　今天 09:30 更新</p></div><button popovertarget="source" class="btn">管理订阅</button></div>
 </section>
+<section class="page wrap catalog" id="recommended">
+ <div class="row rec-head">
+  <a class="icon" aria-label="返回资源库" href="#library"><svg class="i" width="20" height="20" viewBox="0 0 24 24"><use href="#i-back"/></svg></a>
+  <div class="grow"><h1>推荐课程库</h1><p class="sub">下载清单后可离线浏览，视频和课件按需下载。</p></div>
+  <button class="btn" id="recCheck"></button><button class="btn primary" id="recAll"></button>
+ </div>
+ <div class="tools">
+  <div class="row" id="recTabs" role="group" aria-label="按清单状态筛选"></div>
+  <label class="row searchbox end"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><use href="#i-search"/></svg><input id="recSearch" type="search" placeholder="搜索课程、主题或来源" aria-label="搜索课程、主题或来源"></label>
+ </div>
+ <div id="recList" class="scroller"></div>
+ <div class="row rec-status"><span id="recMessage" role="status"></span><button hidden id="recRetry">重试</button><a class="end rec-library-link" href="#library">返回资源库</a></div>
+</section>
+<section class="page wrap catalog" id="recReader"></section>
+<dialog id="recInfo" aria-labelledby="recInfoTitle"></dialog>
 <section id="local-editor" class="page wrap catalog">
-<div class="titlebar"><a href="#library">← 资源库</a><h1>流体力学学习路线</h1><a class="btn end" href="#local-reader">预览与导出</a></div>
+<div class="titlebar"><a href="#library">← 资源库</a><h1>流体力学学习路线</h1><a class="btn end" href="#local-reader">预览与保存</a></div>
 <div class="row"><div class="grow"><h2>课程目录</h2><p class="accent">数学基础</p><p>　向量分析复习</p><p>守恒律</p><p>　质量守恒</p></div>
 <div class="grow"><h2>编辑章节</h2><p>标题　<input value="数学基础"></p><p>原版链接　<input value="https://example.org/fluids/basics"></p><p>大陆链接　<input value="https://www.bilibili.com/video/BV1xx411c7mD"></p><p class="sub">可为整门课填写一个链接，下载时再选择分集。</p></div></div>
-<div class="day">本地草稿已保存</div></section>
+<div class="day">编辑进度已暂存，保存时写回原文件</div></section>
 <section id="local-reader" class="page wrap catalog">
-<div class="titlebar"><a href="#library">← 资源库</a><h1>流体力学学习路线</h1><a class="btn end" href="#local-editor">编辑副本</a></div>
+<div class="titlebar"><a href="#library">← 资源库</a><h1>流体力学学习路线</h1><a class="btn end" href="#local-editor">编辑</a></div>
 <p class="sub">本地清单 · 3 个资源 · 未联网检查</p>
 <div class="row"><details class="grow"><summary>数学基础</summary><p>原版链接　https://example.org/fluids/basics</p><p>大陆链接　https://www.bilibili.com/video/BV1xx411c7mD　<a class="btn" href="#bili">从链接下载</a></p><p>向量分析复习　<a class="btn" href="#bili">下载</a></p><p>偏微分方程系列　<a class="btn" href="#youtube">下载</a></p></details><a class="btn" href="#local-selection">下载列表</a></div>
 <div class="row"><details class="grow"><summary>连续介质与守恒律</summary><p>质量守恒　<a class="btn" href="#youtube">下载</a></p><p class="sub">守恒律推导 · 排期</p></details><a class="btn" href="#local-laws">下载列表</a></div></section>
@@ -1159,6 +1232,190 @@ $('submitDemo').onclick=()=>{
  requestSites('files',selection(),gateFiles)
 }
 window.addEventListener('hashchange',()=>{if(accountBox.open)accountBox.close()})
+
+// 推荐课程库离线样例。目录索引与已下载版本分开，刷新页面恢复场景。
+function recommendedLibrary(){
+ const params=new URLSearchParams(location.search)
+ const samples=[
+  {id:'pirsa',title:'PIRSA 物理课程',source:'Perimeter Institute',size:'5.54 MB',version:'2026-12-21',art:'orbit',
+   stats:'469 门课程 · 6,060 讲',kind:'中英双语',note:'收录 2005–2026 年的物理课程，按主题、开课年份、课程和讲次整理。部分讲次提供 PDF 课件。',
+   chapters:[['数学物理 / Mathematical Physics','2026 · 热带量子场论 / Tropical quantum field theory'],['量子信息 / Quantum Information','量子信息导论 / Introduction to quantum information'],['量子引力 / Quantum Gravity','量子引力 / Quantum gravity']]},
+  {id:'bimsa',title:'BIMSA 数学讲座',source:'北京雁栖湖应用数学研究院',size:'860 KB',version:'2026-12-20',local:'2026-11-18',art:'art3',
+   stats:'32 个系列 · 418 讲',kind:'中英双语',note:'新增 2 个系列、16 场讲座，补齐代数几何研讨班的 4 份讲义。',
+   chapters:[['代数几何','代数曲线与模空间'],['数论','椭圆曲线与模形式']]},
+  {id:'papers',title:'深度学习经典论文选读',source:'拾流精选',size:'96 KB',version:'2026-12-15',local:'2026-12-15',art:'art2',
+   stats:'8 个专题 · 42 篇论文',kind:'英文原文',note:'按研究方向编排论文、补充材料和公开解读。最近补充了注意力机制专题的阅读顺序。',
+   chapters:[['计算机视觉','深度残差学习'],['注意力机制','Attention Is All You Need']]},
+  {id:'fluids',title:'流体力学学习路线',source:'拾流精选',size:'128 KB',version:'2026-12-12',local:'2026-10-25',art:'stream',
+   stats:'6 章 · 36 讲',kind:'中英双语',note:'新增边界层理论的 6 讲视频，为质量守恒和动量守恒两节补充大陆链接。',
+   chapters:[['数学基础','向量分析复习'],['连续介质与守恒律','质量守恒']]},
+  {id:'network',title:'计算机网络基础',source:'中国大学 MOOC',size:'72 KB',version:'2026-12-08',art:'art0',
+   stats:'8 章 · 48 讲',kind:'中文',note:'从网络分层到应用协议，按章收录视频、课件和复习资料。',
+   chapters:[['网络体系结构','网络分层模型'],['应用层','域名系统与 HTTP']]}
+ ]
+ if(params.has('first'))samples.forEach(c=>delete c.local)
+ const info=$('recInfo'), list=$('recList'), search=$('recSearch')
+ const pending=c=>!!c.local&&c.local!==c.version
+ const tabs=[['全部',()=>true],['已下载',c=>c.local],['可更新',pending]]
+ const busy=new Set()
+ let tab=0,checking=false,last='今天 09:30',fail=params.has('offline'),broken=params.has('broken')
+ const art=c=>{
+  if(c.art==='orbit')return `<svg class="art" viewBox="0 0 180 102" aria-hidden="true">
+   <rect width="180" height="102" fill="#112d48"/>
+   <g transform="translate(90 51) rotate(-23)" fill="none" stroke="#77e1ed">
+    ${Array.from({length:18},(_,i)=>`<ellipse rx="${51+i*1.7}" ry="${10+i*1.15}" transform="rotate(${i*7-61})" opacity="${.35+i*.035}"/>`).join('')}
+   </g><circle cx="90" cy="51" r="8" fill="#e1ffae"/><circle cx="143" cy="34" r="3" fill="white"/></svg>`
+  if(c.art==='stream')return `<svg class="art" viewBox="0 0 180 102" aria-hidden="true">
+   <rect width="180" height="102" fill="#a84330"/><circle fill="#ffce87" cx="73" cy="50" r="19"/>
+   <g fill="none" stroke="#ffdcaa">${Array.from({length:22},(_,i)=>{
+    const y=4.7*i,d=i<11?-1:1
+    return `<path d="M0 ${y} C48 ${y} 46 ${y+d*39} 81 ${y+d*28} S132 ${y-d*21} 182 ${y}"/>`
+   }).join('')}</g></svg>`
+  return `<svg class="art" aria-hidden="true" viewBox="0 0 180 102"><use href="#${c.art}"/></svg>`
+ }
+ function message(text,retry){
+  $('recMessage').textContent=text
+  $('recMessage').classList.toggle('bad',!!retry)
+  $('recRetry').hidden=!retry
+  $('recRetry').onclick=retry||null
+ }
+ function counts(){
+  const n=samples.filter(pending).length
+  message(`上次检查　${last}　·　${n?n+' 份清单可更新':'已下载的清单均为最新'}`)
+ }
+ function render(){
+  const active=document.activeElement,offset=list.scrollTop
+  const filter=search.value.trim().toLowerCase()
+  const found=samples.filter(c=>[c.title,c.kind,c.source,c.note,...c.chapters.flat()].join(' ').toLowerCase().includes(filter))
+  const visible=found.filter(tabs[tab][1])
+  const updates=samples.filter(pending).length
+  $('recTabs').innerHTML=tabs.map(([name,match],i)=>`<button class="tab" data-tab="${i}" aria-pressed="${i===tab}">${name}<span>${found.filter(match).length}</span></button>`).join('')
+  $('recCheck').innerHTML=icon('retry')+(checking?'正在检查…':'检查更新')
+  $('recCheck').disabled=checking||busy.size>0
+  $('recCheck').classList.toggle('primary',!updates)
+  $('recAll').hidden=!updates
+  $('recAll').disabled=checking||busy.size>0
+  $('recAll').textContent=`全部更新（${updates}）`
+  list.innerHTML=visible.map(c=>{
+   const newer=pending(c), running=busy.has(c)
+   const status=newer?`<button class="accent row" data-info="${c.id}">有更新 ${icon('chev',13)}</button>`:
+     c.local?`<span class="row">${icon('ok',15)}已是最新</span>`:'<span class="row">未下载</span>'
+   const action=running?icon('retry')+(c.local?'更新中':'下载中'):newer?icon('retry')+'更新清单':c.local?icon('lib')+'打开':icon('queue')+'下载清单'
+   return `<article class="rec-record" data-id="${c.id}">
+    <button class="rec-cover" tabindex="-1" aria-label="查看${c.title}详情" data-info="${c.id}">${art(c)}</button>
+    <div class="grow"><button class="name" data-info="${c.id}">${c.title}</button>
+    <div class="meta"><span class="rec-source">${c.source}</span><i class="rec-source"></i><span>${c.stats}</span><i></i>${c.kind}<i></i>${c.size}</div></div>
+    <div class="rec-version">${status}<time class="sub">${c.version}</time></div>
+    <button class="btn ${newer||!c.local?'rec-install':''}" data-action="${c.id}" ${running||checking&&(!c.local||newer)?'disabled':''}>${action}</button></article>`
+  }).join('')||`<div class="rec-empty"><h2>${filter?'没有匹配的清单':tab===2?'暂无可用更新':'还没有下载清单'}</h2><p class="sub">${filter?'换个课程名或来源试试。':'可在全部清单中浏览其他课程。'}</p><button class="btn" data-reset>查看全部</button></div>`
+  list.scrollTop=offset
+  const installed=samples.filter(c=>c.local)
+  $('recShelf').innerHTML=installed.length?'<div class="day">已下载的推荐清单</div>'+installed.map(c=>`<div class="row hist">${art(c)}<div class="grow"><button class="name" data-read="${c.id}">${c.title}</button><p class="sub">本地版本　${c.local}</p></div>${pending(c)?'<a class="rec-library-link" href="#recommended">有更新</a>':''}<button class="btn" data-read="${c.id}">打开</button></div>`).join(''):''
+  $('recEntry').textContent=updates?`推荐课程库 · ${updates} 份可更新`:'推荐课程库'
+  if(active?.dataset.tab)$('recTabs').children[Number(active.dataset.tab)].focus({preventScroll:true})
+  if(active?.dataset.action)list.querySelector(`[data-action="${active.dataset.action}"]`)?.focus({preventScroll:true})
+ }
+ function check(){
+  if(checking||busy.size)return
+  checking=true
+  message('正在检查推荐目录与已下载的版本…')
+  render()
+  setTimeout(()=>{
+   checking=false
+   if(fail){
+    fail=false
+    message('无法连接推荐目录，仍可打开已下载的清单。',check)
+   }else{
+    // 首次检查发现一份新版本，之后按已安装的版本比对。
+    const papers=samples.find(c=>c.id==='papers')
+    papers.version='2026-12-21'
+    papers.note='修正两篇论文的补充材料链接，增加视觉识别专题导读。'
+    last='刚刚'
+    counts()
+   }
+   render()
+  },950)
+ }
+ function install(items){
+  if(checking||items.some(c=>busy.has(c)))return
+  items.forEach(c=>busy.add(c))
+  message(items.length===1?`正在获取《${items[0].title}》…`:`正在更新 ${items.length} 份清单…`)
+  render()
+  let failed
+  items.forEach((c,i)=>setTimeout(()=>{
+   const had=!!c.local
+   if(broken){broken=false;failed=c}
+   else c.local=c.version
+   busy.delete(c)
+   render()
+   if(i===items.length-1){
+    if(failed)message(`《${failed.title}》校验失败，${failed.local?'保留原版本':'未添加'}。`,()=>install([failed]))
+    else message(items.length===1?`《${c.title}》已${had?'更新':'下载到资源库'}。`:`已更新 ${items.length} 份清单，需确认的清单已跳过。`)
+   }
+  },850+i*400))
+ }
+ function detail(c){
+  const updating=pending(c)
+  info.innerHTML=`<div class="row"><h2 id="recInfoTitle">${c.title}</h2><button class="icon end" data-dismiss aria-label="关闭">${icon('close')}</button></div>
+   <p class="sub">${c.source}　·　${c.kind}　·　${c.size}</p>
+   <strong>${updating?'更新内容':'清单简介'}</strong><p>${c.note}</p>
+   <div class="row sub">发布版本 <span class="end">${c.version}</span></div>
+   ${c.local?`<div class="row sub">本地版本 <span class="end">${c.local}</span></div>`:''}
+   <p class="rec-note sub">只下载课程清单。有本地修改时先核对差异，保存后仍在原清单中。</p>
+   <div class="row">${c.local?'<button class="sub" data-remove>移除清单</button>':''}
+   ${updating?'<button class="btn end" data-open>打开当前版</button>':''}
+   <button class="btn primary ${updating?'':'end'}" data-confirm>${updating?'更新清单':c.local?'打开清单':'下载清单'}</button></div>`
+  info.querySelector('[data-dismiss]').onclick=()=>info.close()
+  const open=()=>{info.close();read(c)}
+  const locked=checking||busy.has(c)
+  info.querySelector('[data-confirm]').disabled=locked&&(!c.local||updating)
+  info.querySelector('[data-confirm]').onclick=()=>{info.close();act(c)}
+  if(updating)info.querySelector('[data-open]').onclick=open
+  if(c.local){
+   const remove=info.querySelector('[data-remove]')
+   remove.disabled=locked
+   remove.onclick=()=>{
+    info.innerHTML=`<h2 id="recInfoTitle">移除《${c.title}》？</h2><p>只解除关联，保留本地清单和已下载的视频与课件。</p><div class="row"><button class="btn end">取消</button><button class="btn bad">确认移除</button></div>`
+    info.querySelector('button').onclick=()=>info.close()
+    info.querySelector('button').focus()
+    info.querySelector('.bad').onclick=()=>{delete c.local;info.close();render();message('已移除清单，可随时重新下载。')}
+   }
+  }
+  info.showModal()
+ }
+ function read(c){
+  const from=location.hash==='#library'?'library':'recommended'
+  $('recReader').innerHTML=`<div class="titlebar"><a class="sub" href="#${from}">← ${from==='library'?'资源库':'推荐课程库'}</a><h1>${c.title}</h1><button class="btn end" popovertarget="demo">编辑</button></div>
+   <div class="sub">推荐清单　·　${c.local}　·　离线可读　·　目录节选</div>
+   <div class="scroller">${c.chapters.map(([title,item])=>`<details><summary>${icon('chev')}${title}</summary><div class="row">${item}<button class="btn end" popovertarget="demo">下载列表</button></div></details>`).join('')}</div>`
+  location.hash='recReader'
+ }
+ const act=c=>c.local&&!pending(c)?read(c):install([c])
+ const find=id=>samples.find(c=>c.id===id)
+ $('recTabs').onclick=e=>{
+  const btn=e.target.closest('button')
+  if(btn){tab=Number(btn.dataset.tab);list.scrollTop=0;render()}
+ }
+ $('recCheck').onclick=check
+ $('recAll').onclick=()=>install(samples.filter(pending))
+ search.oninput=()=>{list.scrollTop=0;render()}
+ list.onclick=e=>{
+  const btn=e.target.closest('button')
+  if(!btn)return
+  if(btn.dataset.action)act(find(btn.dataset.action))
+  else if(btn.dataset.info)detail(find(btn.dataset.info))
+  else if(btn.hasAttribute('data-reset')){search.value='';tab=0;render()}
+ }
+ $('recShelf').onclick=e=>{
+  const btn=e.target.closest('[data-read]')
+  if(btn)read(find(btn.dataset.read))
+ }
+ window.addEventListener('hashchange',()=>{if(info.open)info.close()})
+ if(location.hash==='#recReader')location.replace('#recommended')
+ render()
+ counts()
+}
+recommendedLibrary()
 
 window.addEventListener('hashchange',visit)
 visit()
