@@ -32,7 +32,7 @@ public sealed class ManifestFiles(LocalData local) : IManifestFiles
     {
         CheckPath(path);
         using var stream = File.OpenRead(path);
-        if (stream.Length > ManifestFormat.MaxBytes) throw new InvalidDataException("清单超过 2 MiB。");
+        ManifestFormat.CheckSize(stream.Length);
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
         return bytes;

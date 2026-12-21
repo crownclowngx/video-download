@@ -224,9 +224,10 @@ public partial class MainWindow
             var seen = session.Document.Outline().Select(p => p.Node.Url).ToHashSet();
             var lines = (input.Text ?? "").Split('\n').Select((s, i) => (Url: s.Trim(), Line: i + 1))
                 .Where(x => x.Url.Length > 0).ToArray();
-            if (lines.Length == 0 || lines.Length > ManifestFormat.MaxNodes)
+            const int pasteLimit = 2000;
+            if (lines.Length == 0 || lines.Length > pasteLimit)
             {
-                await Tell("请调整内容", "请粘贴 1 至 2000 行链接。");
+                await Tell("请调整内容", $"请粘贴 1 至 {pasteLimit} 行链接。");
                 continue;
             }
             var candidates = lines.Select(x => (x.Url, x.Line, Valid: ManifestFormat.ValidUrl(x.Url), Duplicate: !seen.Add(x.Url))).ToList();

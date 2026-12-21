@@ -24,7 +24,7 @@
     },
     "items": {
       "type": "array",
-      "maxItems": 2000,
+      "maxItems": 25000,
       "items": { "$ref": "#/$defs/node" }
     },
     "url": { "type": "string", "format": "uri", "pattern": "^https?://" },

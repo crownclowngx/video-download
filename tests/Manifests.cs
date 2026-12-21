@@ -49,6 +49,17 @@ try
         sample.Replace("2027-01-08", "2027-02-30"), sample.Replace("https://example.org", "file:///C:/Users")
     }) Reject(() => ManifestFormat.Parse(Encoding.UTF8.GetBytes(bad)), "拒绝损坏清单");
     Reject(() => ManifestFormat.Parse(new byte[ManifestFormat.MaxBytes + 1]), "限制文件大小");
+    var large = Manifest.Create();
+    for (int i = 0; i < ManifestFormat.MaxNodes; ++i)
+        large.Items.Add(new() { Id = $"book-{i}", Type = "source", Title = $"文献 {i}",
+            Url = $"https://example.org/books/{i}" });
+    var books = local.Location("books.json");
+    File.WriteAllBytes(books, ManifestFormat.Export(large));
+    var booksEntry = library.Open(books);
+    Check(booksEntry.Document.Items.Count == ManifestFormat.MaxNodes, "大清单导出并从磁盘加载到节点上限");
+    library.Remove(booksEntry);
+    large.Items.Add(new() { Id = "extra", Type = "group", Title = "附录", Children = [] });
+    Reject(() => ManifestFormat.Export(large), "超过节点上限仍拒绝导出");
     var unknown = ManifestFormat.Parse(Encoding.UTF8.GetBytes(sample.Replace("\"scheduled\"", "\"future\"")));
     Check(!unknown.CanEdit && !unknown.Items.Last().Children!.Last().Known, "未知节点只读");
     Reject(() => ManifestFormat.Export(unknown), "禁止丢失未知数据");

@@ -73,7 +73,13 @@ public record Problem(string? NodeId, string Field, string Message);
 /// <summary>外部清单和编辑器共用同一读写规则。草稿只检查结构，允许字段尚未完成。</summary>
 public static class ManifestFormat
 {
-    public const int MaxBytes = 2 * 1024 * 1024, MaxDepth = 16, MaxNodes = 2000;
+    public const int MaxBytes = 8 * 1024 * 1024, MaxDepth = 16, MaxNodes = 25000;
+
+    public static void CheckSize(long bytes)
+    {
+        if (bytes > MaxBytes) throw new InvalidDataException($"清单超过 {MaxBytes / (1024 * 1024)} MiB。");
+    }
+
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.General)
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -86,7 +92,7 @@ public static class ManifestFormat
 
     public static Manifest Parse(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length > MaxBytes) throw new InvalidDataException("清单超过 2 MiB。");
+        CheckSize(bytes.Length);
         if (bytes.StartsWith(new byte[] { 239, 187, 191 })) bytes = bytes[3..];
         var document = JsonSerializer.Deserialize<Manifest>(bytes, Json)
             ?? throw new InvalidDataException("缺少清单根对象。");
@@ -112,7 +118,7 @@ public static class ManifestFormat
             foreach (var n in nodes)
             {
                 if (depth > MaxDepth || ids.Count >= MaxNodes)
-                    throw new InvalidDataException("最多支持 16 层、2000 个条目。");
+                    throw new InvalidDataException($"最多支持 {MaxDepth} 层、{MaxNodes} 个条目。");
                 if (n == null || string.IsNullOrWhiteSpace(n.Id) || string.IsNullOrWhiteSpace(n.Type) || n.Title == null)
                     throw new InvalidDataException("条目缺少编号、类型或标题。");
                 if (!ids.Add(n.Id)) throw new InvalidDataException("存在重复的条目 ID。");
@@ -170,7 +176,7 @@ public static class ManifestFormat
         if (!doc.CanEdit) throw new InvalidDataException("含未知节点或扩展字段，仅可阅读。");
         if (Issues(doc).FirstOrDefault() is { } problem) throw new InvalidDataException(problem.Message);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(doc, Pretty);
-        if (bytes.Length > MaxBytes) throw new InvalidDataException("导出清单超过 2 MiB。");
+        CheckSize(bytes.Length);
         return bytes;
     }
 }
