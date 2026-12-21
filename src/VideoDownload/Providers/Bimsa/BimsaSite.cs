@@ -52,6 +52,7 @@ public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite
 {
     public string Id => "bimsa";
     public string Name => "BIMSA";
+    public bool SupportsParallelDownloads => true;
     public bool StableOutputs => true;
 
     private static Uri? Address(string input) =>

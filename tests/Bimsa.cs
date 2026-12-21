@@ -216,6 +216,40 @@ try
         "确认后完整重下，真实 FFprobe 校验，原字节不变");
     handler.Video = handler.Video[..24];
     await Fails<InvalidDataException>(() => Download(true), "仅有文件头不能通过媒体校验");
+
+    // 同一任务的独立文件按处理方声明并行传输。
+    var parallelRoot = Directory.CreateDirectory(Path.Combine(folder.FullName, "parallel")).FullName;
+    var parallelData = new LocalData(Directory.CreateDirectory(Path.Combine(folder.FullName, "parallel-state")).FullName);
+    var parallelWorkspace = new Workspace(new WorkspaceFile(parallelData), new OutputStorage());
+    parallelWorkspace.Data.Parallel = 1;
+    parallelWorkspace.Data.FilesPerJob = 2;
+    var parallelBudget = new Bandwidth();
+    parallelBudget.Configure(2, 0, 2);
+    var parallelHandler = new ParallelResponses();
+    using var parallelClient = new BimsaClient(parallelBudget, parallelHandler);
+    var parallelSite = new BimsaSite(parallelClient, new MediaTools(data, workspace.Preferences));
+    var parallelSites = new Sites([parallelSite], []);
+    var parallelEntries = new[]
+    {
+        new Entry(new(new("bimsa", "v1:note:52716.pdf"), Path.Combine(parallelRoot, "a.pdf"), new())),
+        new Entry(new(new("bimsa", "v1:note:52717.pdf"), Path.Combine(parallelRoot, "b.pdf"), new()))
+    };
+    var parallelJob = new Job { Title = "并发", Source = "https://bimsa.net/doc/notes/52716.pdf",
+        Site = "bimsa", Directory = parallelRoot, Files = [.. parallelEntries] };
+    parallelWorkspace.Data.Jobs.Add(parallelJob);
+    var parallelQueue = new DownloadQueue(parallelSites, parallelWorkspace,
+        new TemporaryCleanup(parallelWorkspace, new TemporaryDirectory()));
+    parallelQueue.Pump();
+    await parallelHandler.Both.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    Check(parallelJob.Files.Count(f => f.State == Status.Running) == 2 && parallelHandler.Peak == 2,
+        "同一 BIMSA 任务按配置并发下载两个文件");
+    parallelHandler.Release.TrySetResult();
+    var parallelWait = Stopwatch.StartNew();
+    while ((!parallelQueue.Idle || parallelJob.Finished == null) && parallelWait.Elapsed < TimeSpan.FromSeconds(10))
+        await Task.Delay(20);
+    Check(parallelJob.Finished != null
+        && parallelJob.Files.All(f => f.State == Status.Completed && File.Exists(f.Output.Path)),
+        "并发文件分别校验、发布并完成清理");
 }
 finally { folder.Delete(true); }
 
@@ -242,6 +276,32 @@ sealed class Budget : ITransferBudget, IDisposable
         return Task.CompletedTask;
     }
     public void Dispose() => Busy = false;
+}
+
+sealed class ParallelResponses : HttpMessageHandler
+{
+    private int active;
+    public int Peak;
+    public TaskCompletionSource Both { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        if (!request.RequestUri!.AbsoluteUri.StartsWith("https://bimsa.net/doc/notes/"))
+            throw new Exception("出现未预期的地址");
+        int now = Interlocked.Increment(ref active);
+        lock (this) Peak = Math.Max(Peak, now);
+        if (now >= 2) Both.TrySetResult();
+        try
+        {
+            await Release.Task.WaitAsync(ct);
+            var bytes = "%PDF-1.7\nsample\n%%EOF\n"u8.ToArray();
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+            response.Content.Headers.ContentType = new("application/pdf");
+            response.Content.Headers.ContentLength = bytes.Length;
+            return response;
+        }
+        finally { Interlocked.Decrement(ref active); }
+    }
 }
 
 sealed class Responses : HttpMessageHandler
