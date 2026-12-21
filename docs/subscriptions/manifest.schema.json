@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "拾流课程清单 v1",
+  "type": "object",
+  "allOf": [{ "$ref": "#/$defs/description" }],
+  "required": ["schemaVersion", "items"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "author": { "type": "string" },
+    "revision": { "type": "string" },
+    "items": { "$ref": "#/$defs/items" }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "description": {
+      "type": "object",
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/$defs/text" },
+        "title": { "$ref": "#/$defs/text" },
+        "description": { "type": "string" },
+        "tags": { "type": "array", "items": { "$ref": "#/$defs/text" } }
+      }
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": { "$ref": "#/$defs/node" }
+    },
+    "url": { "type": "string", "format": "uri", "pattern": "^https?://" },
+    "node": {
+      "allOf": [{ "$ref": "#/$defs/description" }],
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["group", "source", "link", "scheduled"] },
+        "children": { "$ref": "#/$defs/items" },
+        "url": { "$ref": "#/$defs/url" },
+        "mainlandUrl": { "anyOf": [{ "$ref": "#/$defs/url" }, { "type": "null" }, { "type": "string", "pattern": "^\\s*$" }] },
+        "date": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
+      },
+      "oneOf": [
+        { "properties": { "type": { "const": "group" }, "url": false, "mainlandUrl": false, "date": false }, "required": ["children"] },
+        { "properties": { "type": { "const": "source" }, "children": false, "date": false }, "required": ["url"] },
+        { "properties": { "type": { "const": "link" }, "children": false, "mainlandUrl": false, "date": false }, "required": ["url"] },
+        { "properties": { "type": { "const": "scheduled" }, "children": false, "url": false, "mainlandUrl": false }, "required": ["date"] }
+      ]
+    }
+  }
+}

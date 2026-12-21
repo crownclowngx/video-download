@@ -24,7 +24,7 @@ var sites = new Sites([], [campus]);
 var storage = new TemporaryCleanup(workspace, new TemporaryDirectory());
 var queue = new DownloadQueue(sites, workspace, storage);
 var window = new MainWindow(sites, queue, workspace, new MediaTools(local, workspace.Preferences),
-    new InputResolver(sites), new Bandwidth(), storage);
+    new InputResolver(sites), new Bandwidth(), storage, new(new ManifestFiles(local)));
 IEnumerable<T> Visible<T>() where T : Control => window.GetVisualDescendants().OfType<T>()
     .Where(c => c.IsEffectivelyVisible);
 void Wait(Func<bool> done)

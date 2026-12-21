@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
+using VideoDownload.Manifests;
 using static VideoDownload.Ui;
 
 namespace VideoDownload;
@@ -52,8 +53,10 @@ public partial class MainWindow : Window
     private readonly string[] icons = ["queue", "history", "lib"];
 
     public MainWindow(Sites sites, DownloadQueue queue, IUserWorkspace workspace, MediaTools mediaTools,
-        InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary, IExtractionManagement? extraction = null)
+        InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary, ManifestLibrary manifests,
+        IExtractionManagement? extraction = null)
     {
+        this.manifests = manifests;
         this.sites = sites;
         this.inputs = inputs;
         this.queue = queue;
@@ -77,6 +80,7 @@ public partial class MainWindow : Window
         Opened += (_, _) =>
         {
             ready = true;
+            LoadManifests();
             Draw();
             timer.Start();
             if (extraction != null) _ = MonitorUpdates(extraction, lifetime.Token);
@@ -119,6 +123,11 @@ public partial class MainWindow : Window
             if (closing)
             {
                 args.Cancel = !queue.Idle;
+                return;
+            }
+            if (!LeaveManifest())
+            {
+                args.Cancel = true;
                 return;
             }
             closing = true;
@@ -167,12 +176,25 @@ public partial class MainWindow : Window
                 busy.Cancel();
             else if (selection != null)
                 Back();
+            else if (openedManifest != null)
+                ManifestBack();
             else
                 return;
             e.Handled = true;
         }
         if (dismiss != null || busy != null || !e.KeyModifiers.HasFlag(KeyModifiers.Control))
             return;
+        if (editor is { } active && !preview && e.Key is Key.S or Key.Z or Key.Y)
+        {
+            if (e.Key == Key.S)
+            {
+                pendingSave = true;
+                SaveDraft();
+            }
+            else EditStep(() => active.Undo(e.Key == Key.Y || e.KeyModifiers.HasFlag(KeyModifiers.Shift)));
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.L)
         {
             Navigate(0);
@@ -180,7 +202,12 @@ public partial class MainWindow : Window
             address?.SelectAll();
             e.Handled = true;
         }
-        if (e.Key == Key.F && selection == null)
+        if (e.Key == Key.F && openedManifest != null)
+        {
+            manifestSearch?.Focus();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.F && selection == null)
         {
             Search();
             e.Handled = true;
@@ -189,7 +216,7 @@ public partial class MainWindow : Window
 
     private void Navigate(int target)
     {
-        if (busy != null)
+        if (busy != null || !LeaveManifest())
             return;
         page = target;
         selection = null;
@@ -217,8 +244,10 @@ public partial class MainWindow : Window
         Background = C("Canvas");
         Foreground = C("Text");
         Header.Content = Top();
-        Footer.Content = Bottom();
-        if (selection != null)
+        Footer.Content = openedManifest != null ? ManifestFooter() : Bottom();
+        if (openedManifest != null)
+            Body.Content = editor != null && !preview ? EditorPage(editor) : ReaderPage(openedManifest);
+        else if (selection != null)
             Body.Content = Picker(selection);
         else
             Body.Content = page == 0 ? QueueView() : Archive();

@@ -374,7 +374,7 @@ try
     {
         AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions
             { UseHeadlessDrawing = false }).SetupWithoutStarting();
-        var window = new MainWindow(sites, queue, workspace, media, resolver, bandwidth, temp)
+        var window = new MainWindow(sites, queue, workspace, media, resolver, bandwidth, temp, new(new ManifestFiles(local)))
             { Width = 1280, Height = 850 };
         window.Show();
         IEnumerable<T> Controls<T>() where T : Control =>

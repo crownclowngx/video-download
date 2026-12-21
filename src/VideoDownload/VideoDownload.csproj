@@ -35,12 +35,17 @@
   <Target Name="CheckBoundaries" AfterTargets="Build" Condition="'$(CheckBoundaries)' == 'true'">
     <ItemGroup>
       <ContractSources Include="GlobalUsings.cs;$(GeneratedGlobalUsingsFile);Core/**/*.cs" />
-      <InfrastructureSources Include="@(ContractSources);Infrastructure/**/*.cs" />
+      <ManifestSources Include="$(GeneratedGlobalUsingsFile);Manifests/**/*.cs" />
+      <InfrastructureSources Include="@(ContractSources);Manifests/**/*.cs;Infrastructure/**/*.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)Manifests.Check.dll" />
       <DesktopSources Include="@(InfrastructureSources);MainWindow.cs;UI/**/*.cs" />
       <DesktopFiles Include="@(AdditionalFiles)" Exclude="App.axaml" />
       <FileWrites Include="$(IntermediateOutputPath)Core.Check.dll;$(IntermediateOutputPath)Infrastructure.Check.dll;$(IntermediateOutputPath)Desktop.Check.dll" />
       <FrameworkRefs Include="@(ReferencePath)" Condition="'%(ReferencePath.FrameworkReferenceName)' == 'Microsoft.NETCore.App'" />
     </ItemGroup>
+    <Csc Sources="@(ManifestSources)" References="@(FrameworkRefs)" TargetType="Library"
+         NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
+         OutputAssembly="$(IntermediateOutputPath)Manifests.Check.dll" />
     <Csc Sources="@(ContractSources)" References="@(FrameworkRefs)" TargetType="Library"
          NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
          OutputAssembly="$(IntermediateOutputPath)Core.Check.dll" />
@@ -51,6 +56,6 @@
          NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
          Analyzers="@(Analyzer)" AdditionalFiles="@(DesktopFiles)" AnalyzerConfigFiles="@(EditorConfigFiles)"
          OutputAssembly="$(IntermediateOutputPath)Desktop.Check.dll" />
-    <Message Importance="high" Text="依赖检查通过。Core 可独立编译，基础设施和界面可脱离具体站点编译。" />
+    <Message Importance="high" Text="依赖检查通过。Core 和 Manifests 可分别独立编译，基础设施和界面可脱离具体站点编译。" />
   </Target>
 </Project>

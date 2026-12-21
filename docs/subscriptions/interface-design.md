@@ -2,7 +2,7 @@
 
 [产品整体改造方案](../product-evolution.md) · [开放资源订阅实施方案](implementation-plan.md) · [现行设计基准](../../design/README.md)
 
-**评审稿**　面向 Avalonia 桌面单窗口。下列布局、文案和新增尺寸为设计建议。现有主题、效果图和原型保持原状。
+**评审稿**　面向 Avalonia 桌面单窗口。已实施的离线部分见[清单使用说明](local-manifest-plan.md)与[桌面实测](../../design/gallery.html#local-editor)。其余功能仍属设计建议。
 
 ## 1. 设计判断
 

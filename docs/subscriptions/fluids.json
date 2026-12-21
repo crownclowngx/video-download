@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "fluids",
+  "title": "流体力学学习路线",
+  "author": "开放学习小组",
+  "description": "先复习向量分析，再从控制体出发理解守恒律。示例地址仅用于离线演示。",
+  "revision": "1.0",
+  "tags": ["物理", "流体力学"],
+  "items": [
+    {
+      "id": "basics",
+      "type": "group",
+      "title": "数学基础",
+      "description": "建议先了解散度、旋度与通量。",
+      "children": [
+        {
+          "id": "vectors",
+          "type": "source",
+          "title": "向量分析复习",
+          "url": "https://www.bilibili.com/video/BV1xx411c7mD?p=2"
+        },
+        {
+          "id": "pde",
+          "type": "source",
+          "title": "偏微分方程系列",
+          "url": "https://www.youtube.com/playlist?list=PL00000000000000000000000000000000"
+        },
+        {
+          "id": "notes",
+          "type": "link",
+          "title": "课前自测与阅读材料",
+          "url": "https://example.org/fluids/notes"
+        }
+      ]
+    },
+    {
+      "id": "laws",
+      "type": "group",
+      "title": "连续介质与守恒律",
+      "children": [
+        {
+          "id": "mass",
+          "type": "source",
+          "title": "质量守恒",
+          "description": "思考控制体内质量的变化与边界通量的关系。",
+          "url": "https://www.youtube.com/watch?v=Example0001",
+          "mainlandUrl": "https://www.bilibili.com/video/BV1xx411c7mD?p=3",
+          "tags": ["控制体", "连续性方程"]
+        },
+        {
+          "id": "derivation",
+          "type": "scheduled",
+          "title": "守恒律推导",
+          "date": "2027-01-08"
+        }
+      ]
+    }
+  ]
+}

@@ -38,7 +38,8 @@ var sampleSite = new FixtureSite(partner: partner);
 var sites = new Sites([sampleSite, new FixtureSite("second"), new FixtureSite("storage", partner), bili], [auth, partner]);
 var queue = new DownloadQueue(sites, workspace, temporary);
 var toolFixture = new ToolFixture();
-var window = new MainWindow(sites, queue, workspace, mediaTools, new InputResolver(sites), bandwidth, temporary, toolFixture);
+var window = new MainWindow(sites, queue, workspace, mediaTools, new InputResolver(sites), bandwidth, temporary,
+    new(new ManifestFiles(local)), toolFixture);
 window.Show();
 void Spin(int ms = 100)
 {

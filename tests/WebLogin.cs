@@ -29,7 +29,7 @@ static class Program
         var sites = new Sites([], [auth]);
         var storage = new TemporaryCleanup(workspace, new TemporaryDirectory());
         var window = new MainWindow(sites, new DownloadQueue(sites,workspace,storage), workspace,
-            new MediaTools(local,workspace.Preferences),new InputResolver(sites), new Bandwidth(),storage)
+            new MediaTools(local,workspace.Preferences),new InputResolver(sites), new Bandwidth(),storage, new(new ManifestFiles(local)))
             { ShowActivated = false, ShowInTaskbar = false };
         window.Opened += async (_,_) =>
         {

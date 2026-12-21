@@ -10,6 +10,10 @@
 
 以上为 Avalonia 桌面应用使用测试数据生成的截图。点击可查看原图。
 
+## 离线整理课程
+
+在「资源库」点击「新建清单」，或者用「打开清单」选择[流体力学示例](docs/subscriptions/fluids.json)，再点「编辑副本」。可以调整章节顺序、添加说明和排期、批量粘贴链接。草稿自动保存在本机。通过「预览与导出」生成可独立打开的 JSON 文件。此流程只检查本地数据，不访问链接。详见[清单使用说明](docs/subscriptions/local-manifest-plan.md)。
+
 ## 站点支持
 
 桌面端目前开放 **5 个站点的下载入口**。其中 4 个由拾流独立适配，YouTube 使用 yt-dlp 深度适配。**通用网页解析尚未开放**，yt-dlp 支持的网站不会自动成为拾流的下载来源。
@@ -42,7 +46,7 @@
 | 更多国内慕课平台 | 以学堂在线等平台为候选，评估课程目录、课时视频、字幕和配套课件能否按章整理 | 候选调研 |
 | 钉钉 | 从培训或课堂回放链接定位场次，核对组织、账号和回放的保存权限 | 候选调研 |
 | 腾讯系平台 | 先评估腾讯会议云录制的分享链接、访问范围和下载权限，再评估其他教学视频来源 | 候选调研 |
-| BIMSA 学术讲座 | 探索可复用的离线课程清单 | 已支持直接解析官网活动页，清单协议待定 |
+| BIMSA 学术讲座 | 将活动页加入课程清单 | 已支持手动编排本地清单，由活动页自动生成清单仍待评估 |
 | 已支持的平台 | 补充网易课程附件和已购课程入口，继续验证 YouTube 大列表、账号切换与中断恢复 | 见[网易双站计划](docs/study163-open163/implementation-plan.md)和[解析进度](docs/media-extraction/progress.md) |
 
 通用解析开放前，还需完善解析进程的网络隔离、嵌入页面深度和请求总量限制，再用不同来源验证成功下载与失败提示。需要独立登录、课程目录或特殊输出规则的平台，将继续采用专属适配。详见[多站点解析设计](docs/media-extraction/design.md)和[分阶段计划](docs/media-extraction/plan.md)。
@@ -138,6 +142,7 @@ dotnet run --file tests/Regression.cs
 dotnet run --file tests/Protocols.cs
 dotnet run --file tests/QueueWorkspace.cs
 dotnet run --file tests/Desktop.cs
+dotnet run --file tests/Manifests.cs -c Release
 dotnet run --file tests/PhaseC.cs
 ```
 

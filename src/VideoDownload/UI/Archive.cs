@@ -21,7 +21,11 @@ public partial class MainWindow
             B("", Search, searchOpen ? "close" : "search", "muted", "搜索")
         );
         if (page == 2)
-            tools.Children.Add(B("添加资源", () => _ = AddResource(), "plus", "primary"));
+        {
+            tools.Children.Add(B("添加资源", () => _ = AddResource(), "link", "muted"));
+            tools.Children.Add(B("打开清单", () => _ = OpenManifest(), "folder", "outline"));
+            tools.Children.Add(B("新建清单", () => EditManifest(manifests.Create()), "plus", "primary"));
+        }
         var header = Col("*,Auto", T(titles[page], 24, "Text", true), tools);
         var list = NewList();
         UpdateList();
@@ -146,6 +150,7 @@ public partial class MainWindow
         }
         else
         {
+            FillManifests();
             foreach (
                 var b in workspaceRef.Library.Items.Where(b =>
                     (b.Title + b.Source).Contains(searchText, StringComparison.OrdinalIgnoreCase)

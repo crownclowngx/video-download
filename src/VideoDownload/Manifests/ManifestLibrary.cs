@@ -1,0 +1,179 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace VideoDownload.Manifests;
+
+public interface IManifestFiles
+{
+    IEnumerable<Guid> Entries();
+    byte[] Load(Guid key);
+    void Save(Guid key, byte[] data);
+    void Delete(Guid key);
+    byte[] Read(string path);
+    void Write(string path, byte[] data, string? expectedHash);
+}
+
+public sealed class ShelfEntry
+{
+    public Guid Key { get; init; } = Guid.NewGuid();
+    public required Manifest Document { get; set; }
+    public string? Source { get; init; }
+    public string? Focus { get; set; }
+    public bool Changed { get; set; }
+    public string? LastPath { get; set; }
+    public string? LastHash { get; set; }
+    public string? OriginalPath { get; init; }
+    public string? OriginalHash { get; set; }
+    [JsonIgnore] public bool IsDraft => Source == null;
+    [JsonIgnore] public string? Error { get; set; }
+}
+
+public sealed class ManifestLibrary(IManifestFiles files)
+{
+    private readonly List<ShelfEntry> entries = [];
+    public IReadOnlyList<ShelfEntry> Entries => entries;
+    public int Unreadable { get; private set; }
+
+    public void Load()
+    {
+        entries.Clear();
+        Unreadable = 0;
+        foreach (var key in files.Entries())
+        {
+            try
+            {
+                var entry = JsonSerializer.Deserialize<ShelfEntry>(files.Load(key), ManifestFormat.Json);
+                if (entry?.Key != key || entry.Document == null) throw new InvalidDataException();
+                ManifestFormat.CheckStructure(entry.Document);
+                if (entry.IsDraft && !entry.Document.CanEdit) throw new InvalidDataException();
+                entries.Add(entry);
+                if (!entry.IsDraft) Refresh(entry);
+            }
+            catch (Exception ex) when (FileProblem(ex)) { Unreadable++; }
+        }
+    }
+
+    public static bool FileProblem(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException or NotSupportedException;
+
+    private static bool Same(string? left, string right) => string.Equals(left, right,
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    public ShelfEntry Open(string path, ShelfEntry? relocate = null)
+    {
+        var existing = entries.Find(e => Same(e.Source, path));
+        if (relocate != null && existing != null && relocate != existing)
+            throw new InvalidDataException("此文件已在资源库中。");
+        var previous = relocate ?? existing;
+        var bytes = files.Read(path);
+        if (relocate == null && path.EndsWith(".draft.json", StringComparison.OrdinalIgnoreCase))
+        {
+            var backup = JsonSerializer.Deserialize<Recovery>(bytes, ManifestFormat.Json);
+            if (backup?.LocalDraft is { } document)
+            {
+                ManifestFormat.CheckStructure(document);
+                if (!document.CanEdit) throw new InvalidDataException("草稿中有无法编辑的字段。");
+                var recovered = new ShelfEntry { Document = document, Focus = backup.Focus, Changed = true };
+                entries.Insert(0, recovered);
+                return recovered;
+            }
+        }
+        var entry = new ShelfEntry
+        {
+            Key = previous?.Key ?? Guid.NewGuid(), Source = path,
+            Document = ManifestFormat.Parse(bytes), LastHash = Hash(bytes)
+        };
+        Save(entry);
+        if (previous != null) entries[entries.IndexOf(previous)] = entry;
+        else entries.Insert(0, entry);
+        return entry;
+    }
+
+    public void Refresh(ShelfEntry entry)
+    {
+        if (entry.Source == null) return;
+        try
+        {
+            var bytes = files.Read(entry.Source);
+            var hash = Hash(bytes);
+            if (hash != entry.LastHash)
+            {
+                var document = ManifestFormat.Parse(bytes);
+                Save(new() { Key = entry.Key, Document = document, Source = entry.Source, LastHash = hash });
+                entry.Document = document;
+                entry.LastHash = hash;
+            }
+            entry.Error = null;
+        }
+        catch (Exception ex) when (FileProblem(ex))
+        {
+            entry.Error = (ex is InvalidDataException ? ex.Message :
+                ex is JsonException ? "JSON 格式错误。" : "无法读取文件或保存更新。") + " 显示上次有效版本。";
+        }
+    }
+
+    public ShelfEntry Create(ShelfEntry? original = null)
+    {
+        var draft = new ShelfEntry
+        {
+            Document = original == null ? Manifest.Create() : CopyDocument(original.Document),
+            Changed = true, OriginalPath = original?.Source, OriginalHash = original?.LastHash
+        };
+        entries.Insert(0, draft);
+        return draft;
+    }
+
+    private static Manifest CopyDocument(Manifest document)
+    {
+        if (!document.CanEdit) throw new InvalidDataException("含未知节点或扩展字段，仅可阅读。");
+        var data = JsonSerializer.SerializeToUtf8Bytes(document, ManifestFormat.Json);
+        return JsonSerializer.Deserialize<Manifest>(data, ManifestFormat.Json)!;
+    }
+
+    public void Save(ShelfEntry entry) =>
+        files.Save(entry.Key, JsonSerializer.SerializeToUtf8Bytes(entry, ManifestFormat.Json));
+
+    // 恢复文件仅保存编辑内容，禁止从用户提供的 JSON 恢复路径、文件关联或存储键。
+    private sealed record Recovery(Manifest? LocalDraft, string? Focus);
+
+    public void Backup(ShelfEntry draft, string path)
+    {
+        if (!path.EndsWith(".draft.json", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("请以 .draft.json 结尾保存恢复文件。");
+        var data = JsonSerializer.SerializeToUtf8Bytes(new Recovery(draft.Document, draft.Focus), ManifestFormat.Json);
+        if (data.Length > ManifestFormat.MaxBytes) throw new InvalidDataException("草稿过大，请缩减内容。");
+        files.Write(path, data, null);
+    }
+
+    public void Remove(ShelfEntry entry)
+    {
+        files.Delete(entry.Key);
+        entries.Remove(entry);
+    }
+
+    public static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+
+    public void Export(ShelfEntry draft, string path, string? confirmedHash)
+    {
+        if (!draft.IsDraft) throw new InvalidOperationException();
+        if (HasConflict(draft, path, confirmedHash))
+            throw new IOException("目标文件已在外部修改或移除，请另存副本。");
+        var bytes = ManifestFormat.Export(draft.Document);
+        files.Write(path, bytes, confirmedHash);
+        draft.LastPath = path;
+        draft.LastHash = Hash(bytes);
+        if (Same(draft.OriginalPath, path)) draft.OriginalHash = draft.LastHash;
+        draft.Changed = false;
+    }
+
+    public static bool HasConflict(ShelfEntry draft, string path, string? hash) =>
+        Same(draft.LastPath, path) && draft.LastHash != hash ||
+        Same(draft.OriginalPath, path) && draft.OriginalHash != hash;
+
+    public string? ExistingHash(string path)
+    {
+        try { return Hash(files.Read(path)); }
+        catch (FileNotFoundException) { return null; }
+    }
+}

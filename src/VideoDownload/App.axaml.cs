@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Microsoft.Extensions.DependencyInjection;
+using VideoDownload.Manifests;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
@@ -33,6 +34,8 @@ public partial class App : Application
             var services = new ServiceCollection();
             services
                 .AddSingleton(LocalData.Default())
+                .AddSingleton<IManifestFiles, ManifestFiles>()
+                .AddSingleton<ManifestLibrary>()
                 .AddSingleton<IWorkspaceStore, WorkspaceFile>()
                 .AddSingleton<IOutputStorage, OutputStorage>()
                 .AddSingleton<Workspace>()

@@ -4,6 +4,10 @@
 
 **[打开全部效果图](gallery.html)　[体验交互原型](preview.html)　[回到项目首页](../README.md)**
 
+## 本地清单
+
+「资源库」新增打开与新建清单。[交互路径](preview.html#library)演示在阅读与编辑间切换。[桌面效果图](gallery.html#local-editor)由[清单专项测试](../tests/Manifests.cs)加载[流体力学示例](../docs/subscriptions/fluids.json)生成，覆盖 L01–L04。常规窗口并排显示大纲和表单，紧凑窗口按页切换。底栏显示本地保存与导出状态。沿用现有主题和控件。
+
 ![深色队列与五种任务状态](screens/queue.png)
 
 ## 外部工具
