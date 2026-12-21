@@ -1,0 +1,7 @@
+interface:
+  display_name: "PIRSA 课程更新"
+  short_description: "增量更新指定的双语课程清单，核对当年和上一年的新增课程与讲次"
+  default_prompt: "使用 $pirsa-update 增量更新我本次指定的 PIRSA JSON，保留已有课程和大陆链接。"
+
+policy:
+  allow_implicit_invocation: false
