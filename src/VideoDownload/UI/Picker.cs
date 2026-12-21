@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using VideoDownload.Infrastructure;
 using static VideoDownload.Ui;
 
 namespace VideoDownload;
@@ -99,9 +100,10 @@ public partial class MainWindow
     /// </summary>
     private async Task StartPicker(ResolvedInput result, CancellationToken ct)
     {
-        var catalog = result.Catalog;
+        var catalog = openedManifest != null && nativePath != null
+            ? ManifestDownloads.WithFolders(result.Catalog, nativePath) : result.Catalog;
         selection = new(catalog, workspaceRef.OutputPreferences);
-        showPickerRoot = false;
+        showPickerRoot = sites.All[catalog.Site] is ILibraryCatalog;
         if (result.Request.History is { } options && !selection.Restore(options))
             message = "历史中同一资源有多种输出规格，请重新确认。";
         editing.Clear();
@@ -124,6 +126,8 @@ public partial class MainWindow
             return childHit || catalog.Initial.Contains(node.Id) || node.Id == catalog.Focus;
         }
         Reveal(catalog.Root);
+        if (showPickerRoot && catalog.Focus != null)
+            selection.Expanded.Add(catalog.Focus);
         if (catalog.Root.CurrentChildren.Take(2).ToArray() is [var only])
             selection.Expanded.Add(only.Id);
         await Probe(selection, ct);
@@ -213,7 +217,7 @@ public partial class MainWindow
         var crumb = H(
             6,
             B("", Back, "back", "muted", "返回"),
-            B(titles[page], Back, "", "muted"),
+            B(openedManifest == null ? titles[page] : "返回清单", Back, "", "muted"),
             T("/", 14, "SecondaryText"),
             T("选择下载内容", 14, "Text", true)
         );
@@ -229,6 +233,7 @@ public partial class MainWindow
             saved ? "ok" : "plus",
             saved ? "accent" : "outline"
         );
+        store.IsVisible = site is not ILibraryCatalog;
         var head = Col("*,Auto", crumb, store);
         var focused = s.Nodes.FirstOrDefault(n => n.Id == catalog.Focus);
         var stats = Selection.Counts(s.Nodes.Where(n => n.File != null).Select(n => n.File!));

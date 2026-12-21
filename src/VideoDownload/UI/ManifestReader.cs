@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Platform.Storage;
+using VideoDownload.Infrastructure;
 using VideoDownload.Manifests;
 using static VideoDownload.Ui;
 
@@ -8,6 +10,29 @@ namespace VideoDownload;
 
 public partial class MainWindow
 {
+    private readonly HashSet<string> readerExpanded = [], searchCollapsed = [];
+    private List<ManifestNode>? nativePath;
+
+    private async Task DownloadFromReader(ShelfEntry entry, Position target, InputRequest? direct = null)
+    {
+        if (busy != null || entry.IsDraft || openedManifest != entry) return;
+        nativePath = null;
+        if (direct != null || target.Node.Type == "source")
+        {
+            InputRequest[] requests = direct != null ? [direct] : inputs.Prepare(target.Node.Address(mainland)!);
+            if (direct != null || requests is not [{ Source.Site: { } id }] || sites.All[id] is not IManifestFileSource)
+            {
+                var parents = entry.Document.Outline().ToDictionary(p => p.Node, p => p.Parent);
+                nativePath = [];
+                if (target.Node.Type == "group") nativePath.Add(target.Node);
+                for (var n = target.Parent; n != null; n = parents[n]) nativePath.Add(n);
+                await Parse(requests, false);
+                return;
+            }
+        }
+        await Parse([ManifestDownloads.Request(entry, target.Node, mainland)], false);
+    }
+
     private static string Kind(ManifestNode node) => node.Type switch
     {
         "group" => "章节", "source" => "资源", "scheduled" => "排期", "link" => "参考网页", _ => "暂不支持"
@@ -19,10 +44,10 @@ public partial class MainWindow
     {
         var doc = entry.Document;
         var positions = doc.Outline().ToArray();
-        var issues = ManifestFormat.Issues(doc).ToArray();
         var actions = H(8);
         if (editor is { } session)
         {
+            var issues = ManifestFormat.Issues(doc).ToArray();
             if (issues.Length > 0) actions.Children.Add(B($"查看问题 {issues.Length}", () => ShowProblems(session), "alert", "error"));
             actions.Children.Add(B("导出清单文件", () => _ = ExportManifest(), "file", "primary"));
         }
@@ -36,20 +61,60 @@ public partial class MainWindow
         var header = Col("Auto,*,Auto", B(preview ? "返回编辑" : "资源库", ManifestBack, "back", "muted"),
             Pad(T(Caption(doc), 22, "Text", true), 14), actions);
 
+        var counts = new Dictionary<ManifestNode, int>();
+        foreach (var p in positions.Reverse())
+        {
+            counts.TryAdd(p.Node, p.Node.Type == "source" ? 1 : 0);
+            if (p.Parent != null)
+                counts[p.Parent] = counts.GetValueOrDefault(p.Parent) + counts[p.Node];
+        }
         var list = new ItemsControl();
-        Virtualize<Position>(list, ReaderRow);
         var empty = T("没有匹配的条目", 14, "SecondaryText");
+        var details = V(7);
+        bool Open(ManifestNode n) => readerQuery.Length == 0
+            ? readerExpanded.Contains(n.Id) : !searchCollapsed.Contains(n.Id);
+        Virtualize<Position>(list, p => ReaderRow(entry, p, counts[p.Node], Open(p.Node), () =>
+        {
+            var set = readerQuery.Length == 0 ? readerExpanded : searchCollapsed;
+            if (!set.Add(p.Node.Id)) set.Remove(p.Node.Id);
+            Filter();
+        }));
         void Filter()
         {
-            var rows = positions.Where(p => p.Node.Matches(readerQuery) ||
-                p.Trail.Contains(readerQuery, StringComparison.OrdinalIgnoreCase)).ToArray();
+            details.IsVisible = readerQuery.Length == 0;
+            // 搜索临时展开命中路径，清空后恢复原来的浏览状态。
+            HashSet<ManifestNode>? hits = null;
+            if (readerQuery.Length > 0)
+            {
+                hits = [];
+                foreach (var p in positions)
+                    if (p.Node.Matches(readerQuery) || p.Parent != null && hits.Contains(p.Parent))
+                        hits.Add(p.Node);
+                foreach (var p in positions.Reverse())
+                    if (p.Parent != null && hits.Contains(p.Node)) hits.Add(p.Parent);
+            }
+            var rows = new List<Position>();
+            var hiddenBelow = int.MaxValue;
+            foreach (var p in positions)
+            {
+                if (p.Depth > hiddenBelow || hits != null && !hits.Contains(p.Node)) continue;
+                rows.Add(p);
+                hiddenBelow = Open(p.Node) ? int.MaxValue : p.Depth;
+            }
             list.ItemsSource = rows;
-            empty.IsVisible = rows.Length == 0;
+            empty.IsVisible = rows.Count == 0;
         }
         manifestSearch = new TextBox { Width = narrow ? 175 : 225, VerticalAlignment = VerticalAlignment.Center,
             PlaceholderText = "搜索章节、标签或导读", Text = readerQuery };
         var search = manifestSearch;
-        search.TextChanged += (_, _) => { if (manifestSearch == search) { readerQuery = search.Text ?? ""; Filter(); } };
+        search.TextChanged += (_, _) =>
+        {
+            if (manifestSearch != search || readerQuery == (search.Text ?? "")) return;
+            readerQuery = search.Text ?? "";
+            searchCollapsed.Clear();
+            Filter();
+            if (list.ItemCount != 0) list.ScrollIntoView(0);
+        };
         Filter();
         var source = H(3);
         foreach (var alternative in new[] { false, true })
@@ -60,12 +125,15 @@ public partial class MainWindow
             }, "", mainland == alternative ? "soft" : "muted"));
         var resourceCount = positions.Count(p => p.Node.Type == "source");
         var alternatives = positions.Count(p => p.Node.HasAlternative);
-        var summary = $"{resourceCount} 个资源   ·   {alternatives} 个大陆入口   ·   {positions.Count(p => p.Node.Type == "scheduled")} 个排期";
-        var details = V(7, T(string.Join("   ·   ", new[] { preview ? "读者预览" : "本地清单",
+        source.IsVisible = alternatives != 0;
+        var summary = $"{doc.Items.Count} 个顶层条目   ·   {resourceCount:N0} 个资源";
+        if (alternatives > 0) summary += $"   ·   {alternatives} 个大陆入口";
+        details.Children.Add(T(string.Join("   ·   ", new[] { preview ? "读者预览" : "本地清单",
             doc.Author, doc.Revision, doc.Tags == null ? null : string.Join("  ", doc.Tags), "未联网检查" }
             .Where(s => !string.IsNullOrWhiteSpace(s))), 13, "SecondaryText"));
         if (!string.IsNullOrWhiteSpace(doc.DescriptionText)) details.Children.Add(Wrap(doc.DescriptionText, "Text"));
-        var body = Rows("Auto,Auto,*", Pad(details, 0, 14), empty, list);
+        details.Margin = new Thickness(0, 14);
+        var body = Rows("Auto,Auto,*", details, empty, list);
         var scroll = Scroll(body);
         var offset = readingOffset;
         scroll.ScrollChanged += (_, _) =>
@@ -73,35 +141,95 @@ public partial class MainWindow
             if (manifestSearch == search) readingOffset = scroll.Offset;
         };
         Avalonia.Threading.Dispatcher.UIThread.Post(() => scroll.Offset = offset, Avalonia.Threading.DispatcherPriority.Loaded);
-        return Rows("76,60,*", Line(header), Line(Col("*,Auto,Auto", T(summary, 14, "Text", true), Pad(source, 12), search)), scroll);
+        return Rows("76,60,Auto,*", Line(header), Line(Col("*,Auto,Auto", T(summary, 14, "Text", true), Pad(source, 12), search)),
+            preview ? new Border() : Notice(), scroll);
     }
 
-    private Control ReaderRow(Position position)
+    private Control ReaderRow(ShelfEntry entry, Position position, int count, bool open, Action toggle)
     {
         var n = position.Node;
         var group = n.Type == "group";
-        var address = n.Address(mainland);
         var meta = n.Type switch
         {
             "scheduled" => "排期   ·   " + n.Date,
             "source" => mainland && n.HasAlternative ? "大陆入口" : "原版",
             _ => Kind(n)
         };
-        var row = V(5, Col("*,Auto", T(Caption(n), group ? 17 : 15, "Text", group),
-            T(meta, 13, group || mainland && n.HasAlternative ? "Accent" : "SecondaryText")));
-        if (readerQuery.Length > 0 && position.Parent != null)
-            row.Children.Add(T(position.Trail, 12, "SecondaryText"));
-        if (n.DescriptionText?.Length > 0) row.Children.Add(Wrap(n.DescriptionText));
-        if (n.Tags is { Count: > 0 }) row.Children.Add(T(string.Join("   ·   ", n.Tags), 13, "SecondaryText"));
-        if (address != null)
-            row.Children.Add(ManifestFormat.ValidUrl(address)
-                ? new SelectableTextBlock { Text = address, FontSize = 13, Foreground = C("SecondaryText"),
-                    TextWrapping = Avalonia.Media.TextWrapping.Wrap }
-                : T("链接待修正", 13, "Error"));
-        var block = Pad(row, 10, 12);
-        block.Margin = new Thickness((position.Depth - 1) * 18, 0, 0, 0);
+        var title = T(Caption(n), group ? 16 : 15, "Text", group);
+        ToolTip.SetTip(title, n.Title);
+        Control heading = title;
+        if (group)
+        {
+            var expand = B("", toggle, "", "flat", (open ? "收起 " : "展开 ") + Caption(n));
+            expand.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            expand.HorizontalAlignment = HorizontalAlignment.Stretch;
+            expand.Padding = new Thickness(0);
+            expand.Content = Col("Auto,Auto,*", Icon(open ? "down" : "chev", "SecondaryText", 15),
+                Pad(Icon("folder", "Accent"), 10), title);
+            heading = expand;
+        }
+        var actions = H(12);
+        actions.Margin = new Thickness(16, 0, 0, 0);
+        var linkCount = (n.Url == null ? 0 : 1) + (n.HasAlternative ? 1 : 0);
+        var groupMeta = linkCount > 0 ? $"{linkCount} 个链接   ·   {count:N0} 个资源" : $"{count:N0} 个资源";
+        actions.Children.Add(T(group ? groupMeta : meta, 13, "SecondaryText"));
+        if (!entry.IsDraft && count > 0 && (group || n.Type == "source"))
+        {
+            var label = !group ? "下载" : readerQuery.Length > 0 ? "下载完整列表" : "下载列表";
+            var button = B(label, () => _ = DownloadFromReader(entry, position), "queue", "soft");
+            Avalonia.Automation.AutomationProperties.SetName(button, label + " " + n.Title);
+            ToolTip.SetTip(button, group ? $"选择此目录下的全部 {count} 个资源或部分文件" : "选择下载内容");
+            actions.Children.Add(button);
+        }
+        var row = V(5, Col("*,Auto", heading, actions));
+        if (n.Type == "link" || group && open)
+        {
+            // 两条课程链接可分别打开，大陆优先只调整展示顺序，不改动章节内的文件。
+            foreach (var alternative in new[] { mainland, !mainland })
+            {
+                var url = alternative ? n.MainlandUrl : n.Url;
+                if (!string.IsNullOrWhiteSpace(url))
+                    row.Children.Add(ReaderLink(entry, position, alternative ? "大陆链接" : n.UrlLabel, url));
+            }
+        }
+        if (!group || open && readerQuery.Length == 0)
+        {
+            if (n.DescriptionText?.Length > 0) row.Children.Add(Wrap(n.DescriptionText));
+            if (n.Tags is { Count: > 0 }) row.Children.Add(T(string.Join("   ·   ", n.Tags), 13, "SecondaryText"));
+        }
+        if (n.Type == "source" && n.Address(mainland) is { } address)
+            row.Children.Add(LinkText(address));
+        var block = Pad(row, 12, group ? 8 : 10);
+        block.Margin = new Thickness((position.Depth - 1) * (narrow ? 14 : 22), 0, 0, 0);
         if (group) block.Background = C("Surface");
         return Line(block);
+    }
+
+    private static Control LinkText(string address) => ManifestFormat.ValidUrl(address)
+        ? new SelectableTextBlock { Text = address, FontSize = 13, Foreground = C("SecondaryText"),
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }
+        : T("链接待修正", 13, "Error");
+
+    private Control ReaderLink(ShelfEntry entry, Position position, string label, string url)
+    {
+        var actions = H(6);
+        if (!entry.IsDraft && ManifestFormat.ValidUrl(url))
+        {
+            actions.Children.Add(B("打开网页", async () =>
+            {
+                try { if (await Launcher.LaunchUriAsync(new Uri(url))) return; }
+                catch (Exception) { }
+                await Tell("无法打开网页", "请复制链接到浏览器中打开。");
+            }, "link", "muted"));
+            if (inputs.Prepare(url) is [{ Source.Site: not null } request])
+            {
+                var download = B("从链接下载", () => _ = DownloadFromReader(entry, position, request), "queue", "soft");
+                Avalonia.Automation.AutomationProperties.SetName(download, $"从{label}下载 {position.Node.Title}");
+                ToolTip.SetTip(download, "打开站点选择器，单独选择该链接的内容");
+                actions.Children.Add(download);
+            }
+        }
+        return Col("Auto,*,Auto", T(label, 13, "Accent"), Pad(LinkText(url), 12), actions);
     }
 
     private void ShowProblems(ManifestEditor session)

@@ -1,12 +1,13 @@
 using System.Text.RegularExpressions;
 using AngleSharp.Html.Parser;
+using VideoDownload.Infrastructure;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 
 namespace VideoDownload.Providers.Pirsa;
 
 public sealed class PirsaSite(ITransferBudget budget, MediaTools tools, HttpMessageHandler? handler = null)
-    : ISite, IDisposable
+    : ISite, IManifestFileSource, IDisposable
 {
     private readonly FixedFileHttp http = new("PIRSA", budget, handler);
     public string Id => "pirsa";
@@ -38,6 +39,9 @@ public sealed class PirsaSite(ITransferBudget budget, MediaTools tools, HttpMess
     }
 
     public bool Matches(string input) => Parse(input) != null;
+    public Resource? DescribeFile(string input) => Parse(input) is { } item ? Describe(item) : null;
+    private Resource Describe(Item item) =>
+        new(Id, item.Key, item.Label, item.Extension, item.Number, "讲", item.Kind);
     public IEnumerable<string> ExtractInputs(string text) => WebInputs.Candidates(text).Select(x => x.Input).Where(Matches);
 
     private async Task<(string Title, string Url)> Playback(Item item, CancellationToken token)
@@ -61,10 +65,7 @@ public sealed class PirsaSite(ITransferBudget budget, MediaTools tools, HttpMess
         token.ThrowIfCancellationRequested();
         var item = Parse(input) ?? throw new InvalidDataException("请使用 PIRSA 单讲或 PDF 课件链接。");
         var title = item.Video ? (await Playback(item, token)).Title : item.Number;
-        var root = new Node(item.Key, title)
-        {
-            File = new(Id, item.Key, item.Label, item.Extension, item.Number, "讲", item.Kind)
-        };
+        var root = new Node(item.Key, title) { File = Describe(item) };
         return new(Id, title, item.Source, null, root, root.Id, [root.Id], [new("当前" + item.Label, root.Id)], []);
     }
 

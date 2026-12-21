@@ -259,7 +259,7 @@ public partial class MainWindow
                 T("粘贴链接开始下载", 19, "Text", true),
                 T(
                     "支持 "
-                        + string.Join("、", sites.All.Values.Select(s => s.Name))
+                        + string.Join("、", sites.All.Values.Where(s => s is not Infrastructure.ILibraryCatalog).Select(s => s.Name))
                         + " 的视频和剧集链接",
                     14,
                     "SecondaryText"

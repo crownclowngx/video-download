@@ -154,7 +154,13 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 
 资源库并列展示站点收藏、本地清单和草稿。清单不需要公共下载流程做新判断，因而不修改 Core、站点契约、Workspace 或队列快照。[Manifests](../src/VideoDownload/Manifests/) 在边界构建时只引用 .NET，独立检查协议、编辑会话、文件关联和冲突判断。[ManifestFiles](../src/VideoDownload/Infrastructure/Storage/ManifestFiles.cs) 实现清单模块声明的 IManifestFiles，由 App 注入。每个关联或草稿保存到独立私有文件。外部 JSON 不能指定客户端读写路径。
 
-编辑器操作清单节点，阅读与预览共用同一页面。链接只作为元数据，不调用 InputResolver、账号、媒体工具或下载预检。运行 `dotnet run --file tests/Manifests.cs -c Release` 复验离线协议、两份数据目录间的文件交换、恢复与桌面操作。见[本地清单说明](subscriptions/local-manifest-plan.md)和[桌面用例](../design/acceptance.md#本地清单)。
+阅读和草稿预览默认收起分组，展开和搜索不联网。已关联清单提供「下载列表」和「下载」，草稿预览和排期没有下载操作。搜索只改变展示，下载列表仍定位整个分组的资源条目。返回清单保留展开状态、搜索和来源选择。
+
+章节和参考网页可并列展示原版和大陆链接。仅在本地唯一识别出站点时提供「从链接下载」，通过原站点选择器处理分集、播放列表和授权。章节自身链接保留该章节及祖先目录，参考网页链接保留祖先目录。两类链接均与列表分开选择，不推断分 P 和子节点的对应关系，不替换子条目的地址。用 `dotnet run --file tests/Desktop.cs -c Release` 验证指定 P 和整条视频。
+
+[ManifestDownloads](../src/VideoDownload/Infrastructure/ManifestDownloads.cs) 通过应用入口注册为内部目录，仅处理已绑定请求。列表按层级构造资源树和默认启用的目录规则，通过 InputResolver 确定处理方。IManifestFileSource 在地址唯一确定文件时提供离线引用，PIRSA 视频和 PDF 分别在预检和执行时核对。普通单文件来源可按需解析，复杂目录单独点击「下载」沿用原站点选择器。任务和历史保存本地关联编号、清单与目标摘要、来源选项和处理方摘要，文件按原站点稳定引用执行。清单变化后历史重开要求重新选择，已提交的文件独立于本地清单。
+
+运行 `dotnet run --file tests/Manifests.cs -c Release` 复验离线协议、恢复与桌面操作，运行 `dotnet run --file tests/Pirsa.cs -c Release` 核对列表范围、目录、失效课件、队列发布和历史。见[本地清单说明](subscriptions/local-manifest-plan.md)和[桌面用例](../design/acceptance.md#本地清单)。
 
 下表保留长期分工。远程订阅和组合下载见[开放资源订阅实施方案](subscriptions/implementation-plan.md)。
 

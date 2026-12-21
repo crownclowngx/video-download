@@ -95,6 +95,10 @@ public partial class MainWindow
     {
         if (refresh) manifests.Refresh(entry);
         openedManifest = entry;
+        readerExpanded.Clear();
+        searchCollapsed.Clear();
+        message = "";
+        parseErrors.Clear();
         readingOffset = default;
         readerQuery = entry.Document.Matches(searchText) ||
             entry.Document.Author?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true ? "" : searchText;
@@ -165,6 +169,9 @@ public partial class MainWindow
             return false;
         }
         openedManifest = null;
+        nativePath = null;
+        parseErrors.Clear();
+        message = "";
         editor = null;
         detailScroll = null;
         preview = mainland = showDetail = false;

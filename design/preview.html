@@ -542,13 +542,21 @@ body[data-from="queue"]:has(#review:target) .nq:after{background:var(--lime)}
 </section>
 <section id="local-editor" class="page wrap catalog">
 <div class="titlebar"><a href="#library">← 资源库</a><h1>流体力学学习路线</h1><a class="btn end" href="#local-reader">预览与导出</a></div>
-<div class="row"><div class="grow"><h2>课程目录</h2><p>数学基础</p><p>　向量分析复习</p><p>守恒律</p><p class="accent">　质量守恒</p></div>
-<div class="grow"><h2>资源入口</h2><p>标题　<input value="质量守恒"></p><p>原版链接　<input value="https://example.org/lecture"></p><p>大陆链接　<input placeholder="可选"></p></div></div>
+<div class="row"><div class="grow"><h2>课程目录</h2><p class="accent">数学基础</p><p>　向量分析复习</p><p>守恒律</p><p>　质量守恒</p></div>
+<div class="grow"><h2>编辑章节</h2><p>标题　<input value="数学基础"></p><p>原版链接　<input value="https://example.org/fluids/basics"></p><p>大陆链接　<input value="https://www.bilibili.com/video/BV1xx411c7mD"></p><p class="sub">可为整门课填写一个链接，下载时再选择分集。</p></div></div>
 <div class="day">本地草稿已保存</div></section>
 <section id="local-reader" class="page wrap catalog">
 <div class="titlebar"><a href="#library">← 资源库</a><h1>流体力学学习路线</h1><a class="btn end" href="#local-editor">编辑副本</a></div>
-<div class="day">数学基础</div><p>向量分析复习</p><div class="day">守恒律</div><p>质量守恒 · example.org</p>
-<p class="sub">离线预览 · 未联网检查</p></section>
+<p class="sub">本地清单 · 3 个资源 · 未联网检查</p>
+<div class="row"><details class="grow"><summary>数学基础</summary><p>原版链接　https://example.org/fluids/basics</p><p>大陆链接　https://www.bilibili.com/video/BV1xx411c7mD　<a class="btn" href="#bili">从链接下载</a></p><p>向量分析复习　<a class="btn" href="#bili">下载</a></p><p>偏微分方程系列　<a class="btn" href="#youtube">下载</a></p></details><a class="btn" href="#local-selection">下载列表</a></div>
+<div class="row"><details class="grow"><summary>连续介质与守恒律</summary><p>质量守恒　<a class="btn" href="#youtube">下载</a></p><p class="sub">守恒律推导 · 排期</p></details><a class="btn" href="#local-laws">下载列表</a></div></section>
+<section id="local-selection" class="page wrap catalog">
+<div class="titlebar"><a href="#local-reader">← 返回清单</a><h1>数学基础</h1></div>
+<p><label><input type="checkbox" checked> 向量分析复习</label></p><p><label><input type="checkbox" checked> 偏微分方程系列</label></p>
+<p><label><input type="checkbox" checked> 保留清单目录层级</label></p><a class="btn" href="#queue">加入队列</a></section>
+<section id="local-laws" class="page wrap catalog">
+<div class="titlebar"><a href="#local-reader">← 返回清单</a><h1>连续介质与守恒律</h1></div>
+<p><label><input type="checkbox" checked> 质量守恒</label></p><p><label><input type="checkbox" checked> 保留清单目录层级</label></p><a class="btn" href="#queue">加入队列</a></section>
 <section id="slmath" class="page wrap catalog">
 <div class="row crumbs"><a href="#library">资源库</a> / <strong>SLMath</strong><button class="btn end" popovertarget="source">管理订阅</button></div>
 <div class="hero"><div><div class="eyebrow">SLMath　/　数学科学</div><h1>会议与学术报告</h1><p>研讨会与暑期学校　·　目录节选　·　含演示专题</p></div></div>

@@ -58,6 +58,8 @@ public partial class MainWindow
             {
                 SaveDraft();
                 preview = true;
+                readerExpanded.Clear();
+                searchCollapsed.Clear();
                 readerQuery = "";
                 readingOffset = default;
                 mainland = false;
@@ -166,11 +168,15 @@ public partial class MainWindow
                     node.Date = null;
                 })), "link", "soft"));
             }
-            if (node.Type is "source" or "link")
-                Field(node.Type == "source" ? "原版链接" : "网页链接", node.Url, s => node.Url = s, "https://");
-            if (node.Type == "source")
-                Field("大陆链接", node.MainlandUrl, s => node.MainlandUrl = string.IsNullOrWhiteSpace(s) ? null : s,
-                    "可选，同一内容的另一个入口");
+            if (node.SupportsLinks)
+            {
+                Field(node.UrlLabel, node.Url, s => node.Url = string.IsNullOrWhiteSpace(s) ? null : s.Trim(),
+                    node.Type == "group" ? "可选，填写课程主页或合集地址" : "https://");
+                Field("大陆链接", node.MainlandUrl, s => node.MainlandUrl = string.IsNullOrWhiteSpace(s) ? null : s.Trim(),
+                    node.Type == "source" ? "可选，同一内容的另一个入口" : "可选，例如 B 站多分 P 视频或合集链接");
+                if (node.Type is "group" or "link")
+                    form.Children.Add(Wrap("可为整门课填写一个链接，下载时再选择分集。链接不会随子条目一起下载。", size: 13));
+            }
         }
         Field("导读与说明", target.DescriptionText, s => target.DescriptionText = s, "学习建议或推荐理由", true);
         Field("标签", string.Join("，", target.Tags ?? []), s => target.Tags =

@@ -11,6 +11,8 @@
       "id": "basics",
       "type": "group",
       "title": "数学基础",
+      "url": "https://example.org/fluids/basics",
+      "mainlandUrl": "https://www.bilibili.com/video/BV1xx411c7mD",
       "description": "建议先了解散度、旋度与通量。",
       "children": [
         {
@@ -29,7 +31,8 @@
           "id": "notes",
           "type": "link",
           "title": "课前自测与阅读材料",
-          "url": "https://example.org/fluids/notes"
+          "url": "https://example.org/fluids/notes",
+          "mainlandUrl": "https://www.bilibili.com/video/BV1xx411c7mD?p=2"
         }
       ]
     },

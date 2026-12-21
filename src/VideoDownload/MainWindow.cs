@@ -202,7 +202,7 @@ public partial class MainWindow : Window
             address?.SelectAll();
             e.Handled = true;
         }
-        if (e.Key == Key.F && openedManifest != null)
+        if (e.Key == Key.F && openedManifest != null && selection == null)
         {
             manifestSearch?.Focus();
             e.Handled = true;
@@ -230,6 +230,7 @@ public partial class MainWindow : Window
     private void Back()
     {
         selection = null;
+        if (openedManifest != null) parseErrors.Clear();
         message = "";
         Draw();
     }
@@ -244,11 +245,11 @@ public partial class MainWindow : Window
         Background = C("Canvas");
         Foreground = C("Text");
         Header.Content = Top();
-        Footer.Content = openedManifest != null ? ManifestFooter() : Bottom();
-        if (openedManifest != null)
-            Body.Content = editor != null && !preview ? EditorPage(editor) : ReaderPage(openedManifest);
-        else if (selection != null)
+        Footer.Content = openedManifest != null && selection == null ? ManifestFooter() : Bottom();
+        if (selection != null)
             Body.Content = Picker(selection);
+        else if (openedManifest != null)
+            Body.Content = editor != null && !preview ? EditorPage(editor) : ReaderPage(openedManifest);
         else
             Body.Content = page == 0 ? QueueView() : Archive();
     }

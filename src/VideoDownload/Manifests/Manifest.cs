@@ -62,9 +62,11 @@ public sealed class ManifestNode : Description
     public string? MainlandUrl { get; set; }
     public string? Date { get; set; }
     [JsonIgnore] public bool Known => Type is "group" or "link" or "scheduled" or "source";
-    [JsonIgnore] public bool HasAlternative => Type == "source" && !string.IsNullOrWhiteSpace(MainlandUrl);
-    public string? Address(bool mainland) => Type is "source" or "link"
-        ? mainland && HasAlternative ? MainlandUrl : Url
+    [JsonIgnore] public bool SupportsLinks => Type is "group" or "source" or "link";
+    [JsonIgnore] public bool HasAlternative => SupportsLinks && !string.IsNullOrWhiteSpace(MainlandUrl);
+    [JsonIgnore] public string UrlLabel => Type == "link" ? "网页链接" : "原版链接";
+    public string? Address(bool mainland) => SupportsLinks
+        ? HasAlternative && (mainland || Type == "group" && Url == null) ? MainlandUrl : Url
         : null;
 }
 
@@ -123,8 +125,8 @@ public static class ManifestFormat
                     throw new InvalidDataException("条目缺少编号、类型或标题。");
                 if (!ids.Add(n.Id)) throw new InvalidDataException("存在重复的条目 ID。");
                 if (n.Known && ((n.Type == "group") != (n.Children != null) ||
-                    n.Type is not ("source" or "link") && n.Url != null ||
-                    n.Type != "source" && n.MainlandUrl != null || n.Type != "scheduled" && n.Date != null))
+                    !n.SupportsLinks && (n.Url != null || n.MainlandUrl != null) ||
+                    n.Type != "scheduled" && n.Date != null))
                     throw new InvalidDataException("条目类型与字段不匹配。");
                 if (n.Children != null) Check(n.Children, depth + 1);
             }
@@ -149,8 +151,8 @@ public static class ManifestFormat
             if (item.Tags?.Any(Private) == true)
                 yield return new(id, "标签", "请移除本机路径、凭据或临时地址。");
             if (node == null) continue;
-            if (node.Type is "source" or "link" && !ValidUrl(node.Url))
-                yield return new(id, node.Type == "link" ? "网页链接" : "原版链接", "请填写有效的公开网页链接。");
+            if (node.SupportsLinks && (node.Type != "group" || node.Url != null) && !ValidUrl(node.Url))
+                yield return new(id, node.UrlLabel, "请填写有效的公开网页链接。");
             if (node.HasAlternative && !ValidUrl(node.MainlandUrl))
                 yield return new(id, "大陆链接", "大陆链接格式无效或含敏感参数。");
             if (node.Type == "scheduled" && !DateOnly.TryParseExact(node.Date, "yyyy-MM-dd",

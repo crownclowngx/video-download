@@ -3,6 +3,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using VideoDownload.Core;
+using VideoDownload.Manifests;
+using VideoDownload.Infrastructure;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Storage;
@@ -78,6 +80,63 @@ try
     Check(await resolver.Resolve(resolver.Prepare(page).Single(), default) is InputFailure { LoginSite: null },
         "已认领的失败不触发登录");
     await Reject<OperationCanceledException>(() => site.Resolve(pdf, new(true)), "本地入口尊重取消");
+
+    var shelf = new ManifestLibrary(new ManifestFiles(data));
+    var path = data.Location("course.json");
+    File.WriteAllText(path, """
+        {"schemaVersion":1,"id":"catalog","title":"物理","items":[
+          {"type":"group","id":"physics","title":"量子理论","children":[
+            {"type":"group","id":"year","title":"2005","children":[
+              {"type":"group","id":"course","title":"诠释","url":"https://pirsa.org/05010003","children":[
+                {"type":"link","id":"web","title":"介绍","url":"https://pirsa.org/c05001",
+                 "mainlandUrl":"https://www.bilibili.com/video/BV1xx411c7mD?p=2"},
+                {"type":"group","id":"talk","title":"第一讲","children":[
+                  {"type":"source","id":"video","title":"讲座","url":"https://pirsa.org/05010000"},
+                  {"type":"source","id":"pdf","title":"课件","url":"https://pdf.pirsa.org/files/05010000.pdf"}]},
+                {"type":"scheduled","id":"future","title":"待发布","date":"2027-01-01"}]},
+              {"type":"source","id":"sibling","title":"另一门","url":"https://pirsa.org/05010002"}]}]}]}
+        """);
+    var entry = shelf.Open(path);
+    var downloads = new ManifestDownloads(shelf, sites, resolver);
+    sites.All.Add(downloads.Id, downloads);
+    async Task<Catalog> Open(string id)
+    {
+        var target = entry.Document.Outline().Single(p => p.Node.Id == id).Node;
+        var request = ManifestDownloads.Request(entry, target, false);
+        return ((ResolvedInput)await resolver.Resolve(request, default)).Catalog;
+    }
+    var previous = budget.Hosts.Count;
+    var course = await Open("course");
+    var selected = new Selection(course);
+    var all = selected.Plan(folder.FullName);
+    var nested = Path.Combine(folder.FullName, "量子理论", "2005", "诠释", "第一讲");
+    Check(all.Count == 2 && all[0].Output.Path == Path.Combine(nested, "讲座.mp4") &&
+        all[1].Output.Path == Path.Combine(nested, "课件.pdf") &&
+        new Selection(await Open("pdf")).Plan(folder.FullName).Single().Output == all[1].Output &&
+        budget.Hosts.Count == previous, "列表与单文件离线选择保留完整清单路径，排除网页、排期与其他分支");
+    handler.Page = Responses.Html;
+    var partial = await Preflight.Check(selected, folder.FullName, sites, workspace, default);
+    Check(partial.Ready.Single().Output.File == file.Reference && partial.Problems.Count == 1, "课件缺失只影响该文件");
+    handler.Missing = false;
+    handler.Pdf = "%PDF-1.7 sample\n%%EOF"u8.ToArray();
+    selected.Enable(file.Kind, false);
+    var report = await Preflight.Check(selected, folder.FullName, sites, workspace, default);
+    var queue = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
+    Check(report.Ready.Count == 1 && queue.CommitSelection(selected, report, folder.FullName) == QueueResult.Applied,
+        "只选课件提交，一份清单对应一项任务");
+    var job = queue.Jobs.Single();
+    Check(job.Site == downloads.Id && job.Files.Single().Output.File.Site == site.Id &&
+        !job.Source.Contains("https") && !job.Source.Contains(folder.FullName), "清单入口与文件处理方独立");
+    queue.Pump();
+    for (var i = 0; i < 500 && !queue.Idle; i++) await Task.Delay(10);
+    Check(queue.Idle && File.ReadAllBytes(Path.Combine(nested, "课件.pdf")).SequenceEqual(handler.Pdf),
+        "课件通过队列校验并按清单层级发布");
+    shelf.Load();
+    var history = resolver.Prepare(job.Source, job.Site, job.Files.Select(f => f.Output)).Single();
+    Check(await resolver.Resolve(history, default) is ResolvedInput reopened && reopened.Catalog.Key == course.Key,
+        "重启后按清单稳定入口重开");
+    File.AppendAllText(path, " ");
+    Check(await resolver.Resolve(history, default) is InputFailure, "来源变化后停止重开并要求重新选择");
 }
 finally { folder.Delete(true); }
 

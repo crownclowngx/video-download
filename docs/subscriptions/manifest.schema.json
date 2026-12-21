@@ -40,9 +40,9 @@
         "date": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
       },
       "oneOf": [
-        { "properties": { "type": { "const": "group" }, "url": false, "mainlandUrl": false, "date": false }, "required": ["children"] },
+        { "properties": { "type": { "const": "group" }, "date": false }, "required": ["children"] },
         { "properties": { "type": { "const": "source" }, "children": false, "date": false }, "required": ["url"] },
-        { "properties": { "type": { "const": "link" }, "children": false, "mainlandUrl": false, "date": false }, "required": ["url"] },
+        { "properties": { "type": { "const": "link" }, "children": false, "date": false }, "required": ["url"] },
         { "properties": { "type": { "const": "scheduled" }, "children": false, "url": false, "mainlandUrl": false }, "required": ["date"] }
       ]
     }

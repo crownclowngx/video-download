@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using VideoDownload;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Storage;
@@ -42,6 +43,22 @@ try
     var nodes = doc.Outline().Select(p => p.Node).ToArray();
     Check(nodes.Length == 7 && nodes[5].Matches("控制体") && nodes[5].Address(true)!.EndsWith("p=3")
         && nodes[1].Address(true) == nodes[1].Url && nodes[6].Address(true) == null, "目录、标签、双地址、单地址和排期");
+    var linked = ManifestFormat.Parse(ManifestFormat.Export(doc));
+    var chapter = linked.Items[0];
+    var page = chapter.Children!.Single(n => n.Type == "link");
+    Check(chapter.Address(false) == "https://example.org/fluids/basics" &&
+        chapter.Address(true) == "https://www.bilibili.com/video/BV1xx411c7mD" &&
+        page.Address(true)!.EndsWith("?p=2") && page.Address(false)!.EndsWith("/notes"),
+        "章节和参考网页双链接导出重读，保留分 P 参数");
+    chapter.Url = null;
+    Check(ManifestFormat.Parse(ManifestFormat.Export(linked)).Items[0].Address(false) == chapter.MainlandUrl,
+        "章节可只填大陆链接");
+    chapter.Url = "file:///test";
+    page.MainlandUrl = "https://example.org/?token=test";
+    Check(ManifestFormat.Issues(linked).Select(p => p.Field).SequenceEqual(["原版链接","大陆链接"]),
+        "章节和参考网页都拒绝私有或敏感地址");
+    Reject(() => ManifestFormat.Parse(Encoding.UTF8.GetBytes(sample.Replace("\"date\":",
+        "\"mainlandUrl\":\"https://example.org\",\"date\":"))), "排期不能设置大陆链接");
     foreach (var bad in new[] {
         sample.Replace("\"schemaVersion\": 1", "\"schemaVersion\": 2"),
         sample.Replace("\"vectors\"", "\"mass\""), sample.Replace("\"items\"", "\"bad\""),
@@ -131,10 +148,13 @@ try
     shelf.Open(file);
     var workspace = new Workspace(new WorkspaceFile(ui), new OutputStorage());
     var temp = new TemporaryCleanup(workspace, new TemporaryDirectory());
-    var sites = new Sites([], []);
+    var sites = new Sites([new Books()], []);
+    var resolver = new InputResolver(sites);
+    var downloads = new ManifestDownloads(shelf, sites, resolver);
+    sites.All.Add(downloads.Id, downloads);
     var queue = new DownloadQueue(sites, workspace, temp);
     var window = new MainWindow(sites, queue, workspace, new MediaTools(ui, workspace.Preferences),
-        new InputResolver(sites), new Bandwidth(), temp, shelf);
+        resolver, new Bandwidth(), temp, shelf);
     window.Show();
     void Spin(int ms = 65)
     {
@@ -156,19 +176,57 @@ try
     {
         Spin(220);
         if (Environment.GetEnvironmentVariable("SHILIU_SCREENS") is not { Length: > 0 } output) return;
+        // 基准图使用固定示例目录，避免带入当前用户的临时路径。
+        foreach (var label in Visible<TextBlock>().Where(t => t.Text?.Contains(dir.FullName) == true))
+            label.Text = label.Text!.Replace(dir.FullName, @"D:\课程分类");
+        Spin();
         using var frame = window.CaptureRenderedFrame() ?? throw new Exception("渲染失败");
         frame.Save(Path.Combine(output, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
     }
     Click("资源库");
     Click("阅读");
+    Check(!Visible<SelectableTextBlock>().Any(), "首次阅读只显示顶层目录");
+    Screen("manifest-reader");
     Visible<TextBox>().Single().Text = "控制体";
     Spin();
     Check(Visible<SelectableTextBlock>().Count() == 1, "按导读和标签筛选");
     Visible<TextBox>().Single().Text = "";
     Spin();
+    Check(!Visible<SelectableTextBlock>().Any(), "清空搜索恢复折叠");
+    Click("展开 数学基础");
+    Check(Visible<Button>().Any(b => AutomationProperties.GetName(b) == "从大陆链接下载 数学基础") &&
+        Visible<Button>().Any(b => AutomationProperties.GetName(b) == "从大陆链接下载 课前自测与阅读材料"),
+        "章节和参考网页各自提供站点下载操作");
+    Screen("manifest-course-links");
+    Click("收起 数学基础");
+    Click("展开 连续介质与守恒律");
+    Click("收起 连续介质与守恒律");
+    Click("展开 连续介质与守恒律");
     Click("大陆优先");
     Check(Visible<SelectableTextBlock>().Any(t => t.Text!.EndsWith("p=3")), "实际阅读视图切换大陆入口");
+    Click("下载列表 连续介质与守恒律");
+    Check(Visible<TextBlock>().Any(t => t.Text == "质量守恒.pdf") && queue.Jobs.Count == 0,
+        "列表进入选择页，不自动提交");
+    Click("返回清单");
+    Check(Visible<SelectableTextBlock>().Any(t => t.Text!.EndsWith("p=3")), "返回保留目录展开与来源");
+    Click("下载 质量守恒");
+    Click("取消");
+    Click("切换主题");
+    Screen("manifest-reader-light");
+    Click("切换主题");
     Click("编辑副本");
+    Click("数学基础");
+    Check(Field("原版链接").Text == nodes[0].Url && Field("大陆链接").Text == nodes[0].MainlandUrl, "章节编辑显示两条链接");
+    Field("大陆链接").Text = "https://www.bilibili.com/video/BV1xx411c7mD?p=2";
+    Click("撤销");
+    Check(Field("大陆链接").Text == nodes[0].MainlandUrl, "撤销章节大陆链接修改");
+    Screen("manifest-chapter");
+    Click("课前自测与阅读材料");
+    Check(Field("网页链接").Text == nodes[3].Url && Field("大陆链接").Text == nodes[3].MainlandUrl,
+        "参考网页可编辑大陆链接");
+    Click("切换主题");
+    Screen("manifest-link");
+    Click("切换主题");
     Click("质量守恒");
     Screen("manifest-editor");
     Click("切换主题");
@@ -197,6 +255,8 @@ try
     Field("原版链接").Text = "https://example.org/new";
     Click("预览与导出");
     Click("大陆优先");
+    Click("展开 数学基础");
+    Check(!Visible<Button>().Any(b => AutomationProperties.GetName(b)?.StartsWith("下载列表 ") == true), "草稿预览不启动下载");
     Screen("manifest-reader-compact");
     Click("返回编辑");
     Click("大纲");
@@ -230,3 +290,15 @@ try
     Check(shelf.Entries.Any(e => e.Document.Items.Any(n => n.Title == "测试章节")), "新建草稿与保存");
 }
 finally { dir.Delete(true); }
+
+sealed class Books : ISite, IManifestFileSource
+{
+    public string Id => "books";
+    public string Name => "书库";
+    public bool Matches(string input) => input.StartsWith("https://www.bilibili.com/") || input.StartsWith("https://www.youtube.com/");
+    public Resource DescribeFile(string input) => new(Id, input, "文档", "pdf", input, "篇", "doc");
+    public Task<Catalog> Resolve(string input, CancellationToken token) => throw new NotSupportedException();
+    public Task<Availability> Inspect(Resource file, Options options, CancellationToken token) => Task.FromResult(new Availability());
+    public Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
+        CancellationToken token) => throw new NotSupportedException();
+}

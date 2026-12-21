@@ -88,7 +88,8 @@ public partial class MainWindow
             Line(Pad(T("全部站点与账号", 16, "Text", true), 0, 12), true)
         );
         data.Margin = new Thickness(0, 0, 12, 0);
-        foreach (var site in sites.All.Keys.Union(sites.Accounts.Keys))
+        var providers = sites.All.Values.Where(s => s is not Infrastructure.ILibraryCatalog);
+        foreach (var site in providers.Select(s => s.Id).Union(sites.Accounts.Keys))
         {
             var auth = sites.Accounts.GetValueOrDefault(site);
             var row = H(6);

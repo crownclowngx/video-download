@@ -38,8 +38,9 @@ var sampleSite = new FixtureSite(partner: partner);
 var sites = new Sites([sampleSite, new FixtureSite("second"), new FixtureSite("storage", partner), bili], [auth, partner]);
 var queue = new DownloadQueue(sites, workspace, temporary);
 var toolFixture = new ToolFixture();
+var shelf = new VideoDownload.Manifests.ManifestLibrary(new ManifestFiles(local));
 var window = new MainWindow(sites, queue, workspace, mediaTools, new InputResolver(sites), bandwidth, temporary,
-    new(new ManifestFiles(local)), toolFixture);
+    shelf, toolFixture);
 window.Show();
 void Spin(int ms = 100)
 {
@@ -712,6 +713,38 @@ Click("关闭");
 Click("返回");
 Console.WriteLine("PASS 快捷范围缺失时清单与预检一致，手动定位后解除提示");
 // 同一窗口切换到真实 B 站适配器，HTTP 固定响应，无需下载或授权。
+{
+    var file = local.Location("chapter.json");
+    File.WriteAllText(file, """
+        {"schemaVersion":1,"id":"course","title":"本地课程","items":[
+          {"id":"series","type":"group","title":"课程章节","url":"https://example.org/course",
+           "mainlandUrl":"https://www.bilibili.com/video/BV1xx411c7mD?p=2","children":[
+             {"id":"page","type":"link","title":"课程说明","url":"https://example.org/about",
+              "mainlandUrl":"https://www.bilibili.com/video/BV1xx411c7mD"}]}]}
+        """);
+    var chapter = shelf.Open(file);
+    Click("资源库");
+    Click("阅读");
+    Click("展开 课程章节");
+    Click("大陆优先");
+    Click("从大陆链接下载 课程章节");
+    Expect("1 P  ·  2 个文件");
+    Expect("02 第二节");
+    Click("整条视频");
+    Click("核对所选文件");
+    Expect("2 P  ·  4 个文件");
+    Click("全部文件");
+    Expect("课程章节" + Path.DirectorySeparatorChar);
+    Click("关闭");
+    Click("返回清单");
+    Click("从大陆链接下载 课程说明");
+    Click("核对所选文件");
+    Expect("2 P  ·  4 个文件");
+    Click("返回清单");
+    Click("下载队列");
+    shelf.Remove(chapter);
+    Console.WriteLine("PASS 章节与参考网页分别进入原站点选择器，定位指定 P 或整条视频，保留章节路径");
+}
 if (!string.IsNullOrWhiteSpace(phaseScreens))
     workspace.Data.Directory = Path.Combine(Path.GetPathRoot(dir)!, "视频资料");
 Controls<TextBox>().First().Text = "分享视频 https://m.bilibili.com/video/BV1xx411c7mD?p=2，\n无法解析";

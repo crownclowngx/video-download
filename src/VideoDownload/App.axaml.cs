@@ -3,6 +3,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Microsoft.Extensions.DependencyInjection;
 using VideoDownload.Manifests;
+using VideoDownload.Infrastructure;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
@@ -78,6 +79,7 @@ public partial class App : Application
                 .AddSingleton(new InputRouting(WebInputs.Candidates, Specialized: [YouTubeSite.SiteId]))
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()
+                .AddSingleton<ManifestDownloads>()
                 .AddSingleton<DownloadQueue>()
                 .AddSingleton<MainWindow>();
 
@@ -85,6 +87,9 @@ public partial class App : Application
             var provider = services.BuildServiceProvider(
                 new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }
             );
+            // 本地清单只接受已绑定的内部请求，不参与网址和分享文案的认领。
+            var local = provider.GetRequiredService<ManifestDownloads>();
+            provider.GetRequiredService<Sites>().All.Add(local.Id, local);
             desktop.Exit += (_, _) => provider.Dispose();
             desktop.MainWindow = provider.GetRequiredService<MainWindow>();
         }
