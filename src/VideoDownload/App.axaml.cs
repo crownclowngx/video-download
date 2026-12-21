@@ -11,6 +11,7 @@ using VideoDownload.Providers.Bilibili;
 using VideoDownload.Providers.Bimsa;
 using VideoDownload.Providers.NetEase;
 using VideoDownload.Providers.Open163;
+using VideoDownload.Providers.Pirsa;
 using VideoDownload.Providers.Study163;
 using VideoDownload.Providers.YouTube;
 using VideoDownload.Providers.Vimeo;
@@ -53,6 +54,7 @@ public partial class App : Application
                 .AddBilibili()
                 .AddSingleton<BimsaClient>()
                 .AddSingleton<ISite, BimsaSite>()
+                .AddSingleton<ISite, PirsaSite>()
                 .AddSingleton<CourseHttp>()
                 .AddSingleton<CourseTransfer>()
                 .AddSingleton<StudyAccount>()

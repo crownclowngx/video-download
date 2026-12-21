@@ -32,7 +32,7 @@ try {
     Invoke-ExtractionCheck '工具摘要' 'pwsh' @('-NoProfile','-File','tools/Extraction.ps1','Verify')
     Invoke-ExtractionCheck '元数据隔离' 'python' @('-I','-B','-S','tests/youtube/metadata_fixture.py') -RequirePass
     Invoke-SiteFixture 'Extraction' '--probe'
-    foreach ($test in 'InputRouting','Extraction','Protocols','QueueWorkspace','Regression','NetEase','Bimsa','PhaseC','Desktop',
+    foreach ($test in 'InputRouting','Extraction','Protocols','QueueWorkspace','Regression','NetEase','Bimsa','Pirsa','PhaseC','Desktop',
              'ExternalLogin','WebLogin','YouTube','Vimeo','GenericMedia','ExtractionRelease','ToolUpdates') {
         Invoke-SiteFixture $test
     }
@@ -41,6 +41,7 @@ try {
     Invoke-SiteFixture 'YouTubeLogin' '--browser'
     if ($Public) {
         Invoke-SiteFixture 'BimsaPublic'
+        Invoke-SiteFixture 'PirsaPublic'
         Invoke-SiteFixture 'Extraction' '--public'
         Invoke-SiteFixture 'YouTubePlaylist' '--public'
         Invoke-SiteFixture 'YouTube' '--public'

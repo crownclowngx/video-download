@@ -16,7 +16,7 @@
 
 ## 站点支持
 
-桌面端目前开放 **5 个站点的下载入口**。其中 4 个由拾流独立适配，YouTube 使用 yt-dlp 深度适配。**通用网页解析尚未开放**，yt-dlp 支持的网站不会自动成为拾流的下载来源。
+桌面端目前开放 **6 个站点的下载入口**。其中 5 个由拾流独立适配，YouTube 使用 yt-dlp 深度适配。**通用网页解析尚未开放**，yt-dlp 支持的网站不会自动成为拾流的下载来源。
 
 | 站点 | 接入方式 | 当前可以做什么 | 使用限制 |
 | --- | --- | --- | --- |
@@ -24,13 +24,14 @@
 | [网易云课堂](docs/study163-open163/verification.md) | 独立自研 | 展开普通课程，按课时选择视频，保存为 MP4 | 暂未接入已购课程列表、课件和字幕 |
 | [网易公开课](docs/study163-open163/verification.md) | 独立自研 | 从单集链接定位课程，选择需要的分集，保存为 MP4 | 目前只支持分集视频，真实账号下的访问权限仍待验证 |
 | [BIMSA](docs/bimsa/download-investigation.md) | 独立自研 | 粘贴[活动页](https://bimsa.net/activity/Modspaofvecbuncurcas/)选择综合 Markdown、视频和课件，也可粘贴[单讲](https://bimsa.net/bimsavideo.html?id=52716.mp4)或[课件](https://bimsa.net/doc/notes/52716.pdf)链接 | 访客访问公开 MP4、PDF、PPTX。仅排期的条目不可选，传输中断需确认重下 |
+| [PIRSA](src/VideoDownload/Providers/Pirsa/) | 独立自研 | 粘贴[单讲页](https://pirsa.org/26100122)下载 MP4，粘贴[课件直链](https://pdf.pirsa.org/files/26100122.pdf)下载 PDF。两条链接可分行输入 | 仅支持公开单讲与 PDF，中断后需确认重下 |
 | [YouTube](docs/media-extraction/progress.md) | yt-dlp 深度适配 | 识别观看页、短链、Shorts 和 PL、UU 播放列表，按画质上限选择视频并保存为 MP4 | 需要可校验的 H.264 视频轨和 AAC 音轨。单条已有成品实测，整表批量下载仍待完整在线验证 |
 | [Vimeo](src/VideoDownload/Providers/Vimeo/) | yt-dlp 专属适配验证中 | 设置中已提供独立网页登录，HLS、DASH 下载已做离线测试 | **尚未开放下载**，待真实授权样本验证 |
 | 其他网页 | yt-dlp 通用解析 | **暂无已开放站点** | 计划仅处理没有专属适配器认领的公开网页，默认使用访客身份 |
 
 ### 三种接入方式有什么区别
 
-- **独立自研的站点**由拾流直接识别链接、读取目录、核对权限并获取媒体。使用哔哩哔哩、网易双站和 BIMSA 无需安装 yt-dlp、Python 或 Node.js。网易双站支持 MP4 直链和未加密的合轨 HLS 点播（TS 分片）。
+- **独立自研的站点**由拾流直接识别链接、读取目录、核对权限并获取媒体。使用哔哩哔哩、网易双站、BIMSA 和 PIRSA 无需安装 yt-dlp、Python 或 Node.js。网易双站支持 MP4 直链和未加密的合轨 HLS 点播（TS 分片）。
 - **深度适配的站点**有专属的登录、目录和下载逻辑。以 YouTube 为例，yt-dlp 只负责解析列表和播放流。拾流负责定位当前视频、选轨、判重和下载，再由 FFmpeg 封装、FFprobe 校验。你只需选择内容和输出规格。
 - **通用解析**计划为其他公开网页提供访客入口。已由专属适配器处理的链接，即使解析失败、权限不足或没有可用流，也不会转交通用入口。通用入口不会借用其他站点的账号。
 
@@ -142,6 +143,7 @@ dotnet run --file tests/Regression.cs
 dotnet run --file tests/Protocols.cs
 dotnet run --file tests/QueueWorkspace.cs
 dotnet run --file tests/Desktop.cs
+dotnet run --file tests/Pirsa.cs -c Release
 dotnet run --file tests/Manifests.cs -c Release
 dotnet run --file tests/PhaseC.cs
 ```

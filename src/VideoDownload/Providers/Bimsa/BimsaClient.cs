@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Text.RegularExpressions;
 using VideoDownload.Infrastructure.Network;
 
@@ -9,68 +6,15 @@ namespace VideoDownload.Providers.Bimsa;
 public sealed class BimsaClient(ITransferBudget budget, HttpMessageHandler? handler = null) : IDisposable
 {
     private const string Playback = "/class/postVideo.php?id=";
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
-    private readonly HttpClient http = new(handler ?? new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false
-    }) { Timeout = Timeout };
+    private readonly FixedFileHttp http = new("BIMSA", budget, handler);
 
     public void Dispose() => http.Dispose();
 
-    // 仅请求已核对的官网路径，不跟随页面外链或重定向。
-    private async Task<T> Read<T>(string url, bool probe,
-        Func<HttpContentHeaders, Stream, Task<T>> consume, CancellationToken ct)
-    {
-        using var slot = await budget.Acquire("bimsa.net", ct);
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.AcceptEncoding.ParseAdd("identity");
-        if (probe)
-            request.Headers.Range = new(0, 11);
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            throw new InvalidOperationException("BIMSA 访客无权访问该资源。");
-        if (response.StatusCode != HttpStatusCode.OK && !(probe && response.StatusCode == HttpStatusCode.PartialContent))
-            throw new InvalidDataException($"BIMSA 请求失败（HTTP {(int)response.StatusCode}），请核对资源链接。");
-        var headers = response.Content.Headers;
-        if (response.StatusCode == HttpStatusCode.PartialContent
-            ? headers.ContentRange is not { Unit: "bytes", From: 0, To: 11, Length: > 12 } || headers.ContentLength != 12
-            : headers.ContentRange != null)
-            throw new InvalidDataException("BIMSA 返回的文件区间不完整。");
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        return await consume(headers, stream);
-    }
-
-    private async Task<int> Receive(Stream stream, Memory<byte> buffer, CancellationToken ct)
-    {
-        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        idle.CancelAfter(Timeout);
-        int count = await stream.ReadAsync(buffer, idle.Token);
-        if (count > 0)
-            await budget.Wait(count, ct);
-        return count;
-    }
-
     internal async Task<string> Title(BimsaItem item, CancellationToken ct) =>
-        ParsePage(await Page(item.Source, ct), item.Id);
+        ParsePage(await http.Page(item.Source, ct), item.Id);
 
     internal async Task<BimsaActivity> Activity(string folder, CancellationToken ct) =>
-        BimsaActivity.Parse(folder, await Page(BimsaActivity.Source(folder), ct));
-
-    private Task<string> Page(string url, CancellationToken ct) =>
-        Read(url, false, async (_, stream) =>
-        {
-            using var page = new MemoryStream();
-            var buffer = new byte[16384];
-            int count;
-            while ((count = await Receive(stream, buffer, ct)) > 0)
-            {
-                if (page.Length + count > 4 * 1024 * 1024)
-                    throw new InvalidDataException("BIMSA 页面过大。");
-                page.Write(buffer, 0, count);
-            }
-            return Encoding.UTF8.GetString(page.GetBuffer(), 0, (int)page.Length);
-        }, ct);
+        BimsaActivity.Parse(folder, await http.Page(BimsaActivity.Source(folder), ct));
 
     private static string ParsePage(string html, string id)
     {
@@ -123,49 +67,7 @@ public sealed class BimsaClient(ITransferBudget budget, HttpMessageHandler? hand
             await Title(item, ct);
             url = "https://bimsa.net" + Playback + item.FileName;
         }
-        return await Read(url, path == null, async (headers, stream) =>
-        {
-            long length = headers.ContentRange?.Length ?? headers.ContentLength ?? 0;
-            var name = headers.ContentDisposition?.FileNameStar ?? headers.ContentDisposition?.FileName;
-            if (length <= 12 || name != null && name.Trim('"') != item.FileName)
-                throw new InvalidDataException("BIMSA 文件名或长度异常。");
-
-            var buffer = new byte[64 * 1024];
-            int start = 0;
-            while (start < 12)
-            {
-                int n = await Receive(stream, buffer.AsMemory(start, 12 - start), ct);
-                if (n == 0) throw new InvalidDataException("BIMSA 文件头不完整。");
-                start += n;
-            }
-            if (!ValidHeader(item.Extension, headers.ContentType?.MediaType, buffer.AsSpan(0, start)))
-                throw new InvalidDataException("BIMSA 响应与原文件格式不符。");
-            if (path == null) return length;
-
-            // 只使用同一个完整响应，不拼接旧断点或预检字节。
-            var stage = item.Video ? "下载视频" : "下载课件";
-            await using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true);
-            await file.WriteAsync(buffer.AsMemory(0, start), ct);
-            progress?.Report(new(stage, start, length, Recovery.Restart));
-            var watch = Stopwatch.StartNew();
-            long previous = start;
-            int count;
-            while ((count = await Receive(stream, buffer, ct)) > 0)
-            {
-                if (count > length - file.Position)
-                    throw new InvalidDataException("BIMSA 文件超过预期长度。");
-                await file.WriteAsync(buffer.AsMemory(0, count), ct);
-                if (watch.ElapsedMilliseconds >= 250 || file.Position == length)
-                {
-                    progress?.Report(new(stage, file.Position, length, Recovery.Restart,
-                        (file.Position - previous) / watch.Elapsed.TotalSeconds));
-                    previous = file.Position;
-                    watch.Restart();
-                }
-            }
-            if (file.Position != length)
-                throw new InvalidDataException("BIMSA 文件下载不完整。");
-            return length;
-        }, ct);
+        return await http.Fetch(url, item.FileName, item.Video ? "下载视频" : "下载课件",
+            (mime, prefix) => ValidHeader(item.Extension, mime, prefix.Span), path, progress, ct);
     }
 }

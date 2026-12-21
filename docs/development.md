@@ -85,6 +85,10 @@
 
 **BIMSA 单文件。** [BimsaSite](../src/VideoDownload/Providers/Bimsa/BimsaSite.cs) 将官网播放器明确声明的公开合轨 MP4 作为本站唯一播放源直接保存。播放页与视频接口输入统一到规范播放页，预检和执行分别复查讲次。此特例不适用于其他站点和通用提取器，不猜测原文件或备用地址。公开 PDF、PPTX 使用独立课件链接，去掉随机查询参数，保留原后缀。两类资源均为访客固定文件，按类别区分稳定引用，中断后确认重下。详见[取址与验收](bimsa/download-investigation.md)。
 
+**PIRSA 单文件。** [PirsaSite](../src/VideoDownload/Providers/Pirsa/PirsaSite.cs) 识别八位讲次页与独立 PDF 直链，保留前导零。视频和课件各自默认选中一个文件，分别使用 `v1:video:编号` 和 `v1:pdf:编号`。视频解析、预检和执行都核对规范页及官网播放器声明的唯一同编号公开 MP4。仅为 PIRSA 的这一固定播放源开放直接保存，缺失、歧义或地址变化立即失败，不猜地址、不转交。PDF 预检与下载独立访问课件主机。课程目录与清单生成不在此次范围内。
+
+PIRSA 和 BIMSA 复用 [FixedFileHttp](../src/VideoDownload/Infrastructure/Network/FixedFileHttp.cs) 和 [PDF 尾标记校验](../src/VideoDownload/Providers/FixedFileValidation.cs)。各自限定可请求的地址与文件头，传输层禁用重定向和 Cookie，按实际主机申请共享预算。预检仅读取文件头，下载使用完整响应，中断后确认重下。视频交由 MediaTools 校验本地容器及音视频轨道。运行 [离线用例](../tests/Pirsa.cs) 或 `dotnet run --file tests/PirsaPublic.cs -c Release -- --download` 复查两个公开样例，后者需可用的媒体工具，省略 `-- --download` 只预检。
+
 ### 资源树与流程边界
 
 BIMSA 活动页复用现有目录、快捷范围、固定格式和预览能力。按活动标题建目录，综合 Markdown 放在根目录，视频和课件按组建子目录。单文件沿用原键，综合资料以活动目录、编号与 Markdown 内容摘要复查版本。只有排期的条目用无文件、无加载器的叶节点及原因展示，不能勾选，不生成任务。公开链接失效由逐项预检隔离。站点 HTML、讲次权限、日程与 Markdown 渲染仅在 [Providers/Bimsa](../src/VideoDownload/Providers/Bimsa/) 中处理。

@@ -135,23 +135,14 @@ public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite
         progress.Report(new("校验文件", bytes, bytes, Recovery.Restart));
         if (session != null)
             await session.Validate(output.Path, output.Path, new(), 0, new(new("mp4", "mp4")), token);
+        else if (item.Extension == "pdf")
+            await FixedFileValidation.Pdf(output.Path, token);
         else
-            await ValidateNote(output.Path, item.Extension, token);
+            ValidateSlides(output.Path);
     }
 
-    private static async Task ValidateNote(string path, string extension, CancellationToken token)
+    private static void ValidateSlides(string path)
     {
-        if (extension == "pdf")
-        {
-            await using var file = File.OpenRead(path);
-            var tail = new byte[Math.Min(1024, file.Length)];
-            file.Seek(-tail.Length, SeekOrigin.End);
-            await file.ReadExactlyAsync(tail, token);
-            if (tail.AsSpan().IndexOf("%%EOF"u8) < 0)
-                throw new InvalidDataException("BIMSA PDF 缺少结束标记。");
-            return;
-        }
-
         using var slides = ZipFile.OpenRead(path);
         if (slides.GetEntry("[Content_Types].xml") is not { Length: > 0 }
             || slides.GetEntry("ppt/presentation.xml") is not { Length: > 0 })
