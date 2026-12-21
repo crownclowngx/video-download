@@ -45,6 +45,7 @@ try
     var catalog = await site.Resolve(page, default);
     Check((await site.Resolve(direct, default)).Key == catalog.Key && catalog.Source == page
         && (await site.Resolve(page[..^4], default)).Key == catalog.Key
+        && (await site.Resolve(page.Replace(".mp4", ".MP4"), default)).Key == catalog.Key
         && catalog.Title == "2025-06-20 当前讲次", "三种入口规范化，精确匹配 cid");
     var selection = new Selection(catalog);
     var file = catalog.Root.File!;
@@ -123,6 +124,11 @@ try
     var workshop = await site.Resolve(activity, default);
     Check(new Selection(workshop).Plan(work).Skip(1).Select(x => x.Output.File.Key)
         .SequenceEqual(["v1:video:2", "v1:note:1.pdf"]), "会议按每场报告分别核对公开标志");
+    handler.Activity = Responses.Course.Replace("\"52716.mp4\"", "\"52716.MP4\"");
+    var upperCourse = await site.Resolve(activity, default);
+    var upperEntries = new Selection(upperCourse).Plan(work);
+    Check(upperEntries.Count == 3 && upperCourse.Root.Walk().All(n => n.Note != "暂不支持 MP4")
+        && upperEntries.Any(x => x.Output.File == output.File), "活动页大写 MP4 标识按视频识别");
     handler.Activity = Responses.Course;
 
     const string note = "https://bimsa.net/doc/notes/52716.pdf";
@@ -169,6 +175,10 @@ try
     await Fails<InvalidDataException>(() => site.Resolve(page, default), "拒绝重复讲次标识");
     handler.Page = Responses.Html.Replace("\"52716.mp4\"", "\"52716.mp4\",\"Video Public\":\"0\"");
     await Fails<InvalidDataException>(() => site.Resolve(page, default), "拒绝明确标为非公开的视频");
+    handler.Page = Responses.Html;
+    handler.Page = Responses.Html.Replace("\"Video\":\"52716.mp4\"", "\"Video\":\"52716.MP4\"");
+    Check(await site.Inspect(file, new(), default) is { Access: Access.Allowed },
+        "播放页大写 Video 标识与当前讲次匹配");
     handler.Page = Responses.Html;
     handler.WrongRange = true;
     await Fails<InvalidDataException>(() => site.Inspect(file, new(), default), "预检拒绝起点不匹配的区间");

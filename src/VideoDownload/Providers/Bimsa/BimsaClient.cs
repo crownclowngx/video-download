@@ -35,7 +35,7 @@ public sealed class BimsaClient(ITransferBudget budget, HttpMessageHandler? hand
             var item = items[0];
             string Field(string name) => item.TryGetProperty(name, out var value)
                 && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : "";
-            if (Field("Video") != id + ".mp4"
+            if (BimsaItem.FromFile(Field("Video"), true) is not { } video || video.Id != id
                 || item.TryGetProperty("Video Public", out var access) && access.ToString() != "1")
                 throw new InvalidDataException("该讲次没有匹配的公开 MP4 视频。");
 

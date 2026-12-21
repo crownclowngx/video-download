@@ -50,7 +50,7 @@ dotnet run --file tests/BimsaPublic.cs -c Release -- 'https://bimsa.net/activity
 | [带随机参数的 PDF](https://bimsa.net/doc/notes/52716.pdf?id=0.8247698998705896) | `https://bimsa.net/doc/notes/52716.pdf` | `v1:note:52716.pdf` |
 | [PPTX](https://bimsa.net/doc/notes/29250.pptx) | `https://bimsa.net/doc/notes/29250.pptx` | `v1:note:29250.pptx` |
 
-**视频。** 本站特例仅允许播放器明确声明的公开合轨 MP4。与[多站点解析设计](../media-extraction/design.md)中的通用提取器隔离。解析、预检和执行分别核对官网播放页的播放路径、当前讲次和唯一的文件标识。标题含日期，原画质保存，不转码。没有匹配项、受限或播放方式改变时停止，不查找原文件、备份或其他平台。
+**视频。** 本站特例仅允许播放器明确声明的公开合轨 MP4。官网个别视频标识或播放页字段使用大写后缀（如 `48309.MP4`），按大小写不敏感识别并规范化为小写，直链与小写后缀等价。与[多站点解析设计](../media-extraction/design.md)中的通用提取器隔离。解析、预检和执行分别核对官网播放页的播放路径、当前讲次和唯一的文件标识。标题含日期，原画质保存，不转码。没有匹配项、受限或播放方式改变时停止，不查找原文件、备份或其他平台。
 
 **课件。** 只接受 `/doc/notes/{数字}.pdf` 和 `/doc/notes/{数字}.pptx`，去掉网页附带的随机 `?id=...`。单独以编号命名，保留原后缀。无须访问播放页或准备媒体工具。
 

@@ -20,7 +20,7 @@ internal sealed record BimsaItem(string Id, string Extension)
     {
         if (uri.AbsolutePath is "/bimsavideo.html" or "/class/postVideo.php")
         {
-            var video = Regex.Match(uri.Query, @"^\?id=" + Number + @"(?:\.mp4)?$");
+            var video = Regex.Match(uri.Query, @"^\?id=" + Number + @"(?:\.mp4)?$", RegexOptions.IgnoreCase);
             return video.Success ? new(video.Groups[1].Value, "mp4") : null;
         }
         // 官网对同一份公开课件附加随机 id，不能将它用作资源身份或重试地址。
@@ -31,7 +31,8 @@ internal sealed record BimsaItem(string Id, string Extension)
 
     internal static BimsaItem? FromFile(string name, bool video)
     {
-        var match = Regex.Match(name, video ? @"\A" + Number + @"\.mp4\z" : @"\A" + Note + @"\z");
+        var match = Regex.Match(name, video ? @"\A" + Number + @"\.mp4\z" : @"\A" + Note + @"\z",
+            video ? RegexOptions.IgnoreCase : RegexOptions.None);
         return match.Success ? new(match.Groups[1].Value, video ? "mp4" : match.Groups[2].Value) : null;
     }
 
