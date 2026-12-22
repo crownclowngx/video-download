@@ -32,6 +32,9 @@ public partial class MainWindow
     private static string ClipDuration(double seconds) =>
         TimeSpan.FromSeconds(seconds).ToString(seconds < 3600 ? @"mm\:ss" : seconds < 86400 ? @"hh\:mm\:ss" : @"d\.hh\:mm\:ss");
 
+    private static string EstimatedTime(double seconds) =>
+        seconds < 1 ? "不到 1 秒" : seconds > TimeSpan.MaxValue.TotalSeconds / 2 ? "超出估算范围" : ClipDuration(Math.Ceiling(seconds));
+
     private void OptimizationChanged()
     {
         if (page == 3 && !closing && clipDraft == null && busy == null)
@@ -71,7 +74,9 @@ public partial class MainWindow
     {
         if (optimizations == null) return new Border();
         var processor = optimizations.Processor;
-        var path = Wrap(processor.DirectoryPath, size: 13);
+        var path = Wrap("", size: 13);
+        try { path.Text = processor.DirectoryPath; }
+        catch (Exception ex) { path.Text = LocalData.Reason(ex); }
         var status = Wrap("", size: 13);
         var buttons = H(6);
         async Task Configure(string? dir, bool save)
@@ -88,7 +93,7 @@ public partial class MainWindow
                 engine = await processor.Inspect(null, lifetime.Token);
                 path.Text = engine.Directory;
                 deviceError = null;
-                status.Text = $"Video2X {engine.Version} · " + string.Join(" / ", engine.Devices);
+                status.Text = $"Video2X {engine.Version} · " + string.Join(" / ", engine.Devices.Select(d => d.Label));
                 OptimizationChanged();
             }
             catch (Exception ex) { status.Text = LocalData.Reason(ex); }
@@ -106,7 +111,7 @@ public partial class MainWindow
             }, "folder", "outline"),
             B("检查设备", () => _ = Configure(null, false), "gauge", "outline"),
             B("恢复内置版", () => _ = Configure(null, true), "", "muted"),
-            B("打开目录", () => Open(processor.DirectoryPath), "", "muted")
+            B("打开目录", () => { if (Directory.Exists(path.Text)) Open(path.Text); }, "", "muted")
         ]);
         return V(6, Line(T("视频优化 · Video2X", 14, "Text", true), true), path, buttons, status);
     }
@@ -173,8 +178,7 @@ public partial class MainWindow
     {
         var chosen = service.Batches.FirstOrDefault(b => b.State() == ClipState.Running)?.Settings.Device ?? -1;
         var device = engine == null ? deviceError ?? "正在检测显卡…" :
-            chosen >= 0 && chosen < engine.Devices.Length ? engine.Devices[chosen] :
-            engine.Devices.FirstOrDefault(s => s.EndsWith(" · 独显")) ?? engine.Devices.First();
+            (engine.Devices.FirstOrDefault(d => d.Id == chosen) ?? engine.Pick(new Recipe())).Label;
         var hardware = B(device, () => _ = CheckEngine(), "gauge", deviceError == null ? "muted" : "error", "重新检测显卡");
         hardware.MaxWidth = 420;
         ToolTip.SetTip(hardware, device);
@@ -282,7 +286,7 @@ public partial class MainWindow
         Populate();
         if (revealBatch == null) Dispatcher.UIThread.Post(() => list.Offset = offset, DispatcherPriority.Loaded);
         Control notice = service.Error != null
-            ? Col("*,Auto", Wrap(service.Error, "Error"), B("重新保存", service.ResumeStorage, "retry", "outline"))
+            ? Col("*,Auto", Wrap(service.Error, "Error"), B("重试存储", service.ResumeStorage, "retry", "outline"))
             : message.Length > 0 ? Wrap(message, "Error") : new Border();
         return Rows("Auto,Auto,Auto,Auto,Auto,*", title, meter, drop, notice, Line(Col("*,Auto", tabs, search)), list);
     }
@@ -304,6 +308,8 @@ public partial class MainWindow
             Col("*,Auto", bar, Pad(percent, 8)));
         info.VerticalAlignment = VerticalAlignment.Center;
         var status = V(5, text, note);
+        var failure = batch.Files.FirstOrDefault(f => f.Failure != null && f.State != ClipState.Finished)?.Failure;
+        if (failure != null) ToolTip.SetTip(status, failure);
         status.VerticalAlignment = VerticalAlignment.Center;
         text.HorizontalAlignment = note.HorizontalAlignment = HorizontalAlignment.Right;
         double total = batch.Files.Sum(f => f.Input.Weight);
@@ -322,8 +328,8 @@ public partial class MainWindow
                 _ => "需处理"
             };
             note.Text = p?.Speed > 0 && batch.Files.All(f => f.Input.Fps > 0)
-                ? "剩余约 " + ClipDuration((total - count) / p.Speed)
-                : state == ClipState.Failed ? "失败或已中断" : p?.Stage;
+                ? "剩余约 " + EstimatedTime((total - count) / p.Speed)
+                : state == ClipState.Failed ? failure == null ? "失败或已中断" : "点击标题查看原因" : p?.Stage;
         }
         Refresh();
         if (state == ClipState.Running) clipTicks.Add(Refresh);
@@ -387,7 +393,7 @@ public partial class MainWindow
                     ClipState.Running when service.Progress is { } p => $"{p.Stage}  {p.Fraction:P0}  {p.Speed:F1} FPS",
                     ClipState.Failed => f.Failure ?? "处理失败",
                     ClipState.Finished => "已完成",
-                    ClipState.Interrupted => "已中断，重试将从头处理",
+                    ClipState.Interrupted => f.Failure ?? "已中断，重试将从头处理",
                     _ => "等待中"
                 };
                 label.MaxWidth = 285;
@@ -403,7 +409,7 @@ public partial class MainWindow
         }
         var running = batch.State() == ClipState.Running;
         var r = batch.Settings;
-        var content = V(12, Wrap($"{ClipModes[(int)r.Mode]} · {r.Scale} 倍 · {ClipQuality[r.Quality]} · {(r.Hevc ? "H.265" : "H.264")}"), summary, scroller,
+        var content = V(12, Wrap($"{ClipModes[(int)r.Mode]} · {r.Scale} 倍 · {ClipQuality[r.Quality]} · {(r.Hevc ? "H.265" : "H.264")} · {(r.Hardware ? "硬件" : "软件")}编码"), summary, scroller,
             H(8, B("定位当前", Locate, "gauge", "muted"), B("打开目录", () => Open(Path.GetDirectoryName(batch.Files[0].Target)!), "folder", "muted")));
         detailsTick = Refresh;
         Locate();

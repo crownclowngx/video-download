@@ -3,13 +3,18 @@ namespace VideoDownload.Infrastructure.Storage;
 /// <summary>只从已登记的成品路径与文件 ID 推导私有目录。工作区不接受任意待删除目录。</summary>
 public sealed class TemporaryDirectory : ITemporaryFiles
 {
+    private const string Prefix = ".shiliu-";
+    internal static bool IsPrivate(string name) =>
+        name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) && name.Length == Prefix.Length + 32 &&
+        Guid.TryParseExact(name.AsSpan(Prefix.Length), "N", out _);
+
     public string PathFor(TemporaryOutput output)
     {
         var target = output.Target;
         if (output.Id == Guid.Empty || string.IsNullOrWhiteSpace(target) || !Path.IsPathFullyQualified(target)
             || Path.GetDirectoryName(Path.GetFullPath(target)) is not { } folder)
             throw new IOException("暂存记录无法验证。");
-        return Path.Combine(folder, ".shiliu-" + output.Id.ToString("N"));
+        return Path.Combine(folder, Prefix + output.Id.ToString("N"));
     }
 
     private static bool CheckPath(string path)

@@ -1,15 +1,41 @@
 using System.Globalization;
 using VideoDownload.Infrastructure.Media;
+using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Optimization;
 
 namespace VideoDownload.Infrastructure.Video2X;
 
-public sealed class ClipProcessor(IVideoEngine host, MediaTools media) : IClipProcessor
+public sealed class ClipProcessor(IVideoEngine host, MediaTools media, ClipScratch scratch) : IClipProcessor
 {
     private readonly SemaphoreSlim gpu = new(1, 1);
     public string DirectoryPath => host.DirectoryPath;
-    public Task<Engine> Inspect(string? directory, CancellationToken ct) => host.Inspect(directory, ct);
-    public Task<string> Fingerprint(Recipe recipe, CancellationToken ct) => host.Fingerprint(recipe, ct);
+    public async Task<Engine> Inspect(string? directory, CancellationToken ct)
+    {
+        var engine = await host.Inspect(directory, ct);
+        if (!MediaTools.HasPair(media.CurrentDirectory))
+            throw new EnvironmentFailure("缺少 FFmpeg 或 FFprobe，请检查外部工具目录。");
+        await media.Ensure(new Progress<Transfer>(), ct);
+        return engine;
+    }
+
+    public async Task<Binding> Prepare(Recipe recipe, CancellationToken ct)
+    {
+        try
+        {
+            await media.Ensure(new Progress<Transfer>(), ct);
+            return await host.Prepare(recipe, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        { throw new EnvironmentFailure(LocalData.Reason(ex)); }
+    }
+
+    private async Task<Binding> Verify(Recipe recipe, string key, CancellationToken ct)
+    {
+        var binding = await Prepare(recipe, ct);
+        if (binding.Key != key)
+            throw new EnvironmentFailure("工具、显卡、驱动或模型已变化，请恢复原配置或重新创建任务。");
+        return binding;
+    }
     public Task SelectDirectory(string? directory, CancellationToken ct) => host.Select(directory ?? EngineHost.Default, ct);
 
     private static readonly HashSet<string> Types = new(StringComparer.OrdinalIgnoreCase)
@@ -31,11 +57,7 @@ public sealed class ClipProcessor(IVideoEngine host, MediaTools media) : IClipPr
                 if (!seen.Add(path)) continue;
                 try
                 {
-                    if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                    {
-                        result.Issues.Add("跳过链接 · " + path);
-                        continue;
-                    }
+                    LocalOutputs.CheckPath(path);
                     if (Directory.Exists(path))
                     {
                         if (path != root && path.EndsWith("-优化", StringComparison.Ordinal))
@@ -46,13 +68,14 @@ public sealed class ClipProcessor(IVideoEngine host, MediaTools media) : IClipPr
                         foreach (var child in Directory.EnumerateFileSystemEntries(path)) pending.Push(child);
                         continue;
                     }
-                    if (!Types.Contains(Path.GetExtension(path)) || path.EndsWith(".part.mp4", StringComparison.OrdinalIgnoreCase))
+                    if (!Types.Contains(Path.GetExtension(path)))
                         continue;
                     progress.Report($"已发现 {result.Files.Count} 个视频 · {Path.GetFileName(path)}");
                     var input = await Probe(tools, path, directory ? Path.GetRelativePath(root, path) : Path.GetFileName(path), ct);
                     input.Check();
                     result.Files.Add(input);
                 }
+                catch (IOException ex) { result.Issues.Add(ex.Message); }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     result.Issues.Add("无法读取 · " + path);
@@ -90,77 +113,148 @@ public sealed class ClipProcessor(IVideoEngine host, MediaTools media) : IClipPr
         return new(path, relative, file.Length, modified, width, height, seconds, fps, audio.Length, convertAudio, subtitles);
     }
 
-    public async Task Process(Clip clip, Recipe recipe, string staging, IProgress<Reading> progress, CancellationToken ct)
+    public async Task Process(Clip clip, Recipe recipe, string engineKey, string staging, IProgress<Reading> progress, CancellationToken ct)
     {
         await gpu.WaitAsync(ct);
         var video = staging + ".video.part.mp4";
         try
         {
+            LocalOutputs.CheckPath(clip.Source);
             clip.Check();
-            var engine = await Inspect(null, ct);
+            var engine = await Verify(recipe, engineKey, ct);
             var tools = await media.Ensure(new Progress<Transfer>(), ct);
-            await host.Encode(engine, recipe, clip.Source, video, progress, ct);
+            LocalOutputs.CheckPath(clip.Source);
+            LocalOutputs.CheckPath(Path.GetDirectoryName(staging)!);
+            clip.Check();
+            await Guard(staging, async token =>
+            {
+                await host.Encode(engine, recipe, clip.Source, video, progress, token);
+                Space(staging, new FileInfo(video).Length + Capacity.Margin);
+            }, ct);
             progress.Report(new("封装与校验", .999));
             List<string> args = ["-nostdin","-v","error","-n","-i",video,"-protocol_whitelist","file","-i",clip.Source,
                 "-map","0:v:0","-map","1:a?","-map_chapters","1","-c:v","copy","-c:a",
                 clip.ConvertAudio ? "aac" : "copy","-movflags","+faststart",staging];
-            await tools.Run("ffmpeg", args, ct);
+            await Guard(staging, token => tools.Run("ffmpeg", args, token), ct);
             var result = await Probe(tools, staging, "", ct);
             if (result.Width != clip.Width * recipe.Scale || result.Height != clip.Height * recipe.Scale ||
                 result.AudioTracks != clip.AudioTracks || Math.Abs(result.Seconds - clip.Seconds) > Math.Max(.25, 3 / Math.Max(1,clip.Fps)))
                 throw new InvalidDataException("成品分辨率、时长或音轨校验未通过。");
         }
-        finally
-        {
-            gpu.Release();
-            try { File.Delete(video); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
+        finally { gpu.Release(); }
     }
 
     public async Task<byte[]> Still(Clip clip, double start, CancellationToken ct)
     {
+        LocalOutputs.CheckPath(clip.Source);
+        clip.Check();
         var tools = await media.Ensure(new Progress<Transfer>(), ct);
-        var path = Path.Combine(Path.GetTempPath(), $"shiliu-preview-{Guid.NewGuid():N}.jpg");
-        try
-        {
-            await tools.Run("ffmpeg", ["-nostdin", "-v", "error", "-ss", Num(start), "-protocol_whitelist", "file",
-                "-i", clip.Source, "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=720:-2", "-q:v", "2", path], ct);
-            return await File.ReadAllBytesAsync(path, ct);
-        }
-        finally { File.Delete(path); }
+        using var temp = scratch.Begin();
+        var path = Path.Combine(temp.Path, "still.jpg");
+        await tools.Run("ffmpeg", ["-nostdin", "-v", "error", "-ss", Num(start), "-protocol_whitelist", "file",
+            "-i", clip.Source, "-map", "0:V:0", "-frames:v", "1", "-vf", "scale=720:-2", "-q:v", "2", path], ct);
+        return await File.ReadAllBytesAsync(path, ct);
     }
 
     // 两侧由同一个 FFmpeg 滤镜按时间戳合成一帧，播放和缩放共享时间轴，无需再引入播放器。
-    public async Task<Comparison> Compare(Clip clip, Recipe recipe, double start, IProgress<Reading> progress, CancellationToken ct)
+    public async Task<Comparison> Compare(Clip clip, Recipe recipe, string engineKey, double start, IProgress<Reading> progress, CancellationToken ct)
     {
         progress.Report(new("等待显卡空闲"));
         await gpu.WaitAsync(ct);
-        string? temp = null;
+        Scratch? temp = null;
         try
         {
             clip.Check();
-            var engine = await Inspect(null, ct);
+            var engine = await Verify(recipe, engineKey, ct);
             var tools = await media.Ensure(new Progress<Transfer>(), ct);
-            temp = Directory.CreateTempSubdirectory("shiliu-preview-").FullName;
-            string source = Path.Combine(temp, "source.mkv"), result = Path.Combine(temp, "result.mp4");
+            LocalOutputs.CheckPath(clip.Source);
+            temp = scratch.Begin();
+            double duration = Math.Min(10, clip.Seconds);
+            var frames = duration * (clip.Fps > 0 ? clip.Fps : 30);
+            Space(temp.Path, checked((long)(frames * clip.Width * clip.Height * 3) + Capacity.Margin));
+            string source = Path.Combine(temp.Path, "source.mkv"), result = Path.Combine(temp.Path, "result.mp4");
             progress.Report(new("截取原片"));
-            await tools.Run("ffmpeg", ["-nostdin","-v","error","-ss", Num(Math.Clamp(start,0,Math.Max(0,clip.Seconds-10))),
-                "-protocol_whitelist","file","-i",clip.Source,"-t","10","-map","0:V:0","-c:v","ffv1","-an",source],ct);
-            double speed = await host.Encode(engine, recipe, source, result, progress, ct);
+            await Guard(source, token => tools.Run("ffmpeg", ["-nostdin","-v","error","-ss", Num(Math.Clamp(start,0,Math.Max(0,clip.Seconds-10))),
+                "-protocol_whitelist","file","-i",clip.Source,"-t","10","-map","0:V:0","-c:v","ffv1","-an",source],token),ct);
+            var timer = Stopwatch.StartNew();
+            await Guard(result, token => host.Encode(engine, recipe, source, result, progress, token), ct);
+            var speed = clip.Fps > 0 ? duration * clip.Fps / timer.Elapsed.TotalSeconds : 0;
+            var output = await Probe(tools, result, "", ct);
+            if (output.Width != clip.Width * recipe.Scale || output.Height != clip.Height * recipe.Scale ||
+                Math.Abs(output.Seconds - duration) > Math.Max(.25, 3 / Math.Max(1, clip.Fps)))
+                throw new EnvironmentFailure("试片输出尺寸或时长异常，请核对显卡和编码设置。");
             progress.Report(new("正在生成同步对比"));
             const string scale = "setpts=PTS-STARTPTS,fps=10,scale=960:540:force_original_aspect_ratio=decrease,pad=960:540:(ow-iw)/2:(oh-ih)/2,setsar=1";
-            await tools.Run("ffmpeg", ["-nostdin","-v","error","-i",source,"-i",result,"-filter_complex",
-                $"[0:v]{scale}[a];[1:v]{scale}[b];[a][b]hstack=shortest=1","-frames:v","100","-q:v","2",Path.Combine(temp,"%03d.jpg")],ct);
-            int count = Directory.GetFiles(temp, "*.jpg").Length;
+            await Guard(result, token => tools.Run("ffmpeg", ["-nostdin","-v","error","-i",source,"-i",result,"-filter_complex",
+                $"[0:v]{scale}[a];[1:v]{scale}[b];[a][b]hstack=shortest=1","-frames:v","100","-q:v","2",Path.Combine(temp.Path,"%03d.jpg")],token),ct);
+            int count = Directory.GetFiles(temp.Path, "*.jpg").Length;
             if (count < 1) throw new InvalidDataException("没有可供对照的画面。");
             clip.Check();
-            return new(temp, count, speed);
+            return new(temp, count, new(clip, recipe, engineKey, output.Seconds, output.Bytes, speed));
         }
         catch
         {
-            if (temp != null) new Comparison(temp, 0, 0).Dispose();
+            temp?.Dispose();
             throw;
         }
         finally { gpu.Release(); }
+    }
+
+    private static void Space(string path, long required)
+    {
+        var root = Path.GetPathRoot(path)!;
+        Capacity.Check(new DriveInfo(root).AvailableFreeSpace, required, root);
+    }
+
+    private static async Task Guard(string path, Func<CancellationToken, Task> work, CancellationToken ct)
+    {
+        Space(path, Capacity.Margin);
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var task = work(source.Token);
+        try
+        {
+            while (await Task.WhenAny(task, Task.Delay(1500, source.Token)) != task)
+            {
+                ct.ThrowIfCancellationRequested();
+                Space(path, Capacity.Margin);
+            }
+            await task;
+        }
+        catch (InvalidDataException ex) when (ex.Message.Contains("no space left", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new EnvironmentFailure("磁盘空间不足，请释放空间后重试。");
+        }
+        catch (Exception) when (!task.IsCompleted || ct.IsCancellationRequested)
+        {
+            source.Cancel();
+            try { await task; } catch (Exception) { }
+            throw;
+        }
+    }
+
+    public async Task<byte[]> Detail(Comparison preview, int frame, double x, double y, CancellationToken ct)
+    {
+        var sample = preview.Sample;
+        var scale = sample.Settings.Scale;
+        var clip = sample.Source;
+        // 鼠标坐标来自带黑边的全景。换算回实际画面，在缩小之前截取同一片像素。
+        double ratio = Math.Min(1d / clip.Width, 9d / (16 * clip.Height));
+        int w = Math.Min(clip.Width, 480 / scale) & ~1;
+        int h = Math.Min(clip.Height, 270 / scale) & ~1;
+        int left = Math.Clamp((int)((x - .5) / ratio + (clip.Width - w) / 2d), 0, clip.Width - w) & ~1;
+        int top = Math.Clamp((int)((y - .5) * 9 / 16 / ratio + (clip.Height - h) / 2d), 0, clip.Height - h) & ~1;
+        string Crop(int n) => $"crop={w*n}:{h*n}:{left*n}:{top*n},setpts=PTS-STARTPTS,fps=10,select=eq(n\\,{frame})," +
+            $"scale={w*scale}:{h*scale}:flags=lanczos,pad=480:270:(ow-iw)/2:(oh-ih)/2,setsar=1";
+        var tools = await media.Ensure(new Progress<Transfer>(), ct);
+        string FileIn(string name) => Path.Combine(preview.Folder, name);
+        var image = FileIn($"{Guid.NewGuid():N}.png");
+        try
+        {
+            await tools.Run("ffmpeg", ["-nostdin", "-v", "error", "-i", FileIn("source.mkv"), "-i", FileIn("result.mp4"),
+                "-filter_complex", $"[0:v]{Crop(1)}[a];[1:v]{Crop(scale)}[b];[a][b]hstack=shortest=1",
+                "-frames:v", "1", image], ct);
+            return await File.ReadAllBytesAsync(image, ct);
+        }
+        finally { File.Delete(image); }
     }
 }

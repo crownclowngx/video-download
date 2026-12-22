@@ -1,8 +1,8 @@
 namespace VideoDownload.Infrastructure.Storage;
 
-public sealed class OutputStorage : IOutputStorage
+public sealed class OutputStorage(OutputReservations? reservations = null) : IOutputStorage
 {
-    public bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+    public bool Exists(string path) => File.Exists(path) || Directory.Exists(path) || reservations?.Contains(path) == true;
 
     public (long Length, DateTime WriteUtc)? Inspect(string path)
     {

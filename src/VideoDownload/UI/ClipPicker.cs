@@ -20,6 +20,7 @@ public partial class MainWindow
         public bool Find, Advanced;
         public string Query = "";
         public Vector TreeOffset, OptionsOffset;
+        public TrialSample? Sample;
         public Clip? Trial;
         public double Start;
     }
@@ -68,14 +69,14 @@ public partial class MainWindow
             if (scan.Files.Count == 0) throw new InvalidDataException("未找到可读取的视频，请检查视频格式、旋转方向或目录权限。");
             var previous = optimizations.Batches.LastOrDefault()?.Settings ?? new Recipe();
             if (previous.Location == Destination.Custom) previous = previous with { Location = Destination.Original, Folder = "" };
-            if (engine == null || previous.Device >= engine.Devices.Length) previous = previous with { Device = -1 };
+            previous = previous with { Device = -1, Hardware = false };
             var known = optimizations.Batches.SelectMany(b => b.Files).Select(f => f.Target).ToHashSet(StringComparer.OrdinalIgnoreCase);
             bool folder = Directory.Exists(paths[0]);
             string name = folder ? Path.GetFileName(scan.Root) : scan.Files.Count == 1 ? scan.Files[0].Name : $"{scan.Files[0].Name} 等 {scan.Files.Count} 个视频";
             var draft = new ClipDraft(scan, name == "" ? scan.Root : name, previous);
             foreach (var file in scan.Files)
             {
-                if (folder && (known.Contains(file.Source) || Path.GetFileNameWithoutExtension(file.Name).EndsWith("-优化", StringComparison.Ordinal)))
+                if (folder && (known.Contains(file.Source) || System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(file.Name), @"-优化( \(\d+\))?$")))
                     scan.Issues.Add("疑似优化成品，默认不勾选 · " + file.Relative);
                 else draft.Selection.Add(file);
             }
@@ -131,6 +132,14 @@ public partial class MainWindow
             {
                 var path = first == null ? "" : d.Options.Target(first, source.Root);
                 sample.Text = first == null ? "请先勾选视频" : $"输出示例   {first.Height}p → {first.Height * d.Options.Scale}p\n{Path.GetFileName(path)}";
+                if (first != null)
+                {
+                    var estimate = selected.Sum(f => Capacity.Estimate(f, d.Options, d.Sample?.EngineKey ?? "", d.Sample));
+                    sample.Text += $"\n预计成品共 {Bytes(estimate)}";
+                    if (d.Sample is { Speed: > 0 } trial && selected.All(f => trial.Matches(f, d.Options, trial.EngineKey)))
+                        sample.Text += " · 约 " + EstimatedTime(selected.Sum(f => f.Weight) / trial.Speed);
+                    if (selected.Any(f => Capacity.Large(f, d.Options))) sample.Text += "\n超过 4K，建议先试片检查显存";
+                }
                 ToolTip.SetTip(sample, path);
                 submit.IsEnabled = first != null && d.Options.Valid;
                 sample.Foreground = C("SecondaryText");
@@ -260,11 +269,17 @@ public partial class MainWindow
             d.Options = d.Options with { Mode = (Preset)i, Scale = i == 2 ? 4 : 2 };
             Scale(); update();
         }, width);
-        var quality = ChooseIndex(ClipQuality, opt.Quality, i => d.Options = d.Options with { Quality = i }, width);
-        string[] devices = ["自动选择 · 优先独显", .. engine?.Devices ?? []];
-        var device = ChooseIndex(devices, Math.Clamp(opt.Device + 1, 0, devices.Length - 1), i => d.Options = d.Options with { Device = i - 1 }, width);
-        var codec = ChooseIndex(["H.264", "H.265"], opt.Hevc ? 1 : 0, i => d.Options = d.Options with { Hevc = i == 1 }, width);
-        var advanced = V(7, Field("处理设备", device), Field("视频编码", codec), Wrap("MP4 · 保持帧率，优先保留原始音频", size: 13));
+        var quality = ChooseIndex(ClipQuality, opt.Quality, i => { d.Options = d.Options with { Quality = i }; update(); }, width);
+        var cards = engine?.Devices ?? [];
+        string[] devices = ["自动选择 · 优先独显", .. cards.Select(c => c.Label)];
+        var device = ChooseIndex(devices, Array.FindIndex(cards, c => c.Id == opt.Device) + 1,
+            i => { d.Options = d.Options with { Device = i == 0 ? -1 : cards[i - 1].Id }; update(); }, width);
+        var codec = ChooseIndex(["H.264", "H.265"], opt.Hevc ? 1 : 0,
+            i => { d.Options = d.Options with { Hevc = i == 1 }; update(); }, width);
+        var encoder = ChooseIndex(["软件编码", "硬件编码 · 先试片"], opt.Hardware ? 1 : 0,
+            i => { d.Options = d.Options with { Hardware = i == 1 }; update(); }, width);
+        var advanced = V(7, Field("处理设备", device), Field("视频编码", codec), Field("编码方式", encoder),
+            Wrap("MP4 · 保持帧率，优先保留原始音频", size: 13));
         advanced.IsVisible = d.Advanced;
         var toggle = B("更多优化参数", () => { d.Advanced = !d.Advanced; advanced.IsVisible = d.Advanced; }, "down", "muted");
         toggle.HorizontalAlignment = HorizontalAlignment.Left;
@@ -294,62 +309,79 @@ public partial class MainWindow
             new Border { Child = sample, Padding = new Thickness(10), Background = C("Bar"), CornerRadius = new CornerRadius(7) });
     }
 
-    private IEnumerable<string> DownloadTargets() => queue.Jobs.Where(j => j.Finished == null)
-        .SelectMany(j => j.Files).Where(f => !f.Done).Select(f => f.Output.Path);
+    private async Task<Binding> CheckBinding(Recipe recipe, CancellationToken ct)
+    {
+        var current = await optimizations!.Processor.Prepare(recipe, ct);
+        var previous = engine;
+        engine = current.Engine;
+        if (previous != null && previous.Pick(recipe).Identity != current.Device.Identity)
+            throw new EnvironmentFailure("显卡或驱动已变化，请重新核对处理设备。");
+        return current;
+    }
 
     private async Task SubmitClips(ClipDraft d)
     {
         var service = optimizations!;
         var options = d.Options;
         var chosen = d.Source.Files.Where(d.Selection.Contains).ToList();
-        string? key = null;
+        Binding? binding = null;
         List<WorkItem> plan = [];
         int conflicts = 0;
-        var occupied = service.Reservations.Concat(DownloadTargets()).ToArray();
+        var occupied = service.Occupied();
         bool verified = false;
         await Run("正在核对视频和设备", async ct =>
         {
-            key = await service.Processor.Fingerprint(options, ct);
-            plan = await Task.Run(() => Planning.Prepare(d.Source.Root, chosen, options, occupied, false, out conflicts), ct);
+            binding = await CheckBinding(options, ct);
+            if (options.Hardware && (d.Sample == null || d.Sample.EngineKey != binding.Key))
+                throw new EnvironmentFailure("请先用当前显卡和硬件编码参数试优化 10 秒，或改用软件编码。");
+            plan = await Task.Run(() => Planning.Prepare(d.Source.Root, chosen, options, service.Storage, occupied, false, out conflicts), ct);
+            foreach (var f in plan) f.EstimatedBytes = Capacity.Estimate(f.Input, options, binding.Key, d.Sample);
             ct.ThrowIfCancellationRequested();
             verified = true;
         });
         if (closing || clipDraft != d) return;
         if (message != "") { await Tell("无法加入队列", message); return; }
-        if (!verified || key == null || plan.Count == 0) return;
+        if (!verified || binding == null || plan.Count == 0) return;
+        var estimate = Wrap("", "SecondaryText", 13);
         var skip = Check("跳过重名文件", false, _ => { });
         skip.IsVisible = conflicts > 0;
         var paths = Wrap("", size: 13);
         var lines = Scroll(paths);
-        lines.MaxHeight = 260;
+        lines.MaxHeight = compact ? 130 : 215;
         List<WorkItem> confirmed = plan;
         void Review()
         {
             confirmed = skip.IsChecked == true ? plan.Where(f => f.Target == options.Target(f.Input, d.Source.Root)).ToList() : plan;
-            paths.Text = string.Join("\n", confirmed.Select(f => f.Target + (f.Input.ConvertAudio ? " · 音轨转为 AAC" : "") + (f.Input.Subtitles ? " · 不输出内嵌字幕" : "")));
+            var high = confirmed.Count(f => Capacity.Large(f.Input, options));
+            var time = d.Sample is { Speed: > 0 } trial && confirmed.All(f => trial.Matches(f.Input, options, binding.Key))
+                ? " · 约 " + EstimatedTime(confirmed.Sum(f => f.Input.Weight) / trial.Speed) : "";
+            string volumes;
+            try
+            {
+                volumes = string.Join("  ", service.Volumes(confirmed).Select(v =>
+                    $"{v.Root} 需 {Bytes(v.Required)}，可用 {Bytes(v.Available)}"));
+            }
+            catch (Exception ex) { volumes = LocalData.Reason(ex); }
+            estimate.Text = $"{binding.Device.Label} · {binding.Encoder}\n预计成品 {Bytes(confirmed.Sum(f => f.EstimatedBytes))}{time} · 含队列、暂存及余量\n{volumes}" +
+                (high > 0 ? $"\n{high} 个视频超过 4K，显存不足可能失败，建议减小倍率或先试片。" : "");
+            paths.Text = string.Join("\n", confirmed.Select(f => $"{f.Input.Width * options.Scale} × {f.Input.Height * options.Scale} · " + f.Target + (f.Input.ConvertAudio ? " · 音轨转为 AAC" : "") + (f.Input.Subtitles ? " · 不输出内嵌字幕" : "")));
         }
         skip.Click += (_, _) => Review();
         Review();
         var warning = conflicts > 0 ? $"{conflicts} 个路径重名，默认追加序号。" : "保留原文件。";
-        if (!await Dialog("核对优化清单", V(9, Wrap($"{plan.Count} 个视频 · {options.Scale} 倍放大。{warning}"), skip, lines),
+        if (!await Dialog("核对优化清单", V(9, Wrap($"{plan.Count} 个视频 · {options.Scale} 倍放大。{warning}"), estimate, skip, lines),
             "确认加入", "返回修改", 680) || closing) return;
         try
         {
             if (confirmed.Count == 0) { await Tell("已跳过全部文件", "没有新增优化任务。"); return; }
-            foreach (var group in confirmed.GroupBy(f => Path.GetPathRoot(f.Target)!))
-            {
-                if (new DriveInfo(group.Key).AvailableFreeSpace < group.Max(f => f.Input.Bytes))
-                    throw new IOException("目标磁盘余量小于单个源文件大小，请更换目录。");
-            }
             foreach (var dir in confirmed.Select(f => Path.GetDirectoryName(f.Target)!).Distinct(StringComparer.OrdinalIgnoreCase))
             {
+                service.Storage.Check(dir);
                 Directory.CreateDirectory(dir);
                 using var check = new FileStream(Path.Combine(dir, Path.GetRandomFileName()), FileMode.CreateNew,
                     FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
             }
-            if (confirmed.Any(f => DownloadTargets().Contains(f.Target, StringComparer.OrdinalIgnoreCase)))
-                throw new IOException("下载队列已占用目标路径。");
-            var batch = new Batch(d.Title, options, key, confirmed);
+            var batch = new Batch(d.Title, options, binding.Key, confirmed);
             service.Add(batch);
             revealBatch = batch.Id;
             clipFilter = 0; clipQuery = ""; clipSearch = false;

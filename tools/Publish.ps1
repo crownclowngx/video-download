@@ -86,9 +86,16 @@ $bundleFile = Get-VerifiedFile 'video2x-full.zip' $sourceUrl $archiveHash
 Expand-Archive -LiteralPath $bundleFile -DestinationPath $v2x
 $license = Get-VerifiedFile 'video2x-LICENSE' 'https://raw.githubusercontent.com/k4yt3x/video2x/6.4.0/LICENSE' '0D96A4FF68AD6D4B6F1F30F713B18D5184912BA8DD389F86AA7710DB079ABCB0'
 Copy-Item -LiteralPath $license -Destination "$v2x/LICENSE"
-foreach ($item in 'video2x.exe','libvideo2x.dll','ncnn.dll','models/realesrgan/realesr-animevideov3-x2.bin','models/realcugan/models-se/up2x-no-denoise.bin') {
-    if (!(Test-Path -LiteralPath "$v2x/$item" -PathType Leaf)) { throw "Video2X 缺少 $item" }
+$required = @('video2x.exe','libvideo2x.dll','ncnn.dll','avcodec-61.dll','librealcugan-ncnn-vulkan.dll','librealesrgan-ncnn-vulkan.dll')
+$models = @('realesrgan/realesrgan-plus-x4')
+foreach ($scale in 2,3,4) {
+    $models += "realesrgan/realesr-animevideov3-x$scale", "realcugan/models-se/up${scale}x-no-denoise"
 }
+foreach ($stem in $models) { $required += "models/$stem.bin", "models/$stem.param" }
+foreach ($item in $required) {
+    if ((Get-Item -LiteralPath "$v2x/$item").Length -le 0) { throw "Video2X 文件为空 $item" }
+}
+Copy-Item -LiteralPath "$root/docs/video-optimization.md" -Destination "$Destination/视频优化说明.md"
 [ordered]@{ version='6.4.0'; platform='win-x64'; archive=$sourceUrl; sha256=$archiveHash; source='https://github.com/k4yt3x/video2x/tree/6.4.0' } |
     ConvertTo-Json | Set-Content -Encoding utf8 "$v2x/manifest.json"
 Write-Output "发布完成 $Destination"

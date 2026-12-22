@@ -49,6 +49,9 @@ public partial class App : Application
                 .AddSingleton<RecommendedCourses>()
                 .AddSingleton<Subscriptions>()
                 .AddSingleton<IWorkspaceStore, WorkspaceFile>()
+                .AddSingleton<ClipScratch>()
+                .AddSingleton<OutputReservations>()
+                .AddSingleton<IClipStorage, LocalOutputs>()
                 .AddSingleton<IOutputStorage, OutputStorage>()
                 .AddSingleton<Workspace>()
                 .AddSingleton<IUserWorkspace>(p => p.GetRequiredService<Workspace>())
@@ -106,6 +109,8 @@ public partial class App : Application
             // 本地清单只接受已绑定的内部请求，不参与网址和分享文案的认领。
             var local = provider.GetRequiredService<ManifestDownloads>();
             provider.GetRequiredService<Sites>().All.Add(local.Id, local);
+            var scratch = provider.GetRequiredService<ClipScratch>();
+            _ = Task.Run(scratch.Recover);
             desktop.Exit += (_, _) => provider.Dispose();
             desktop.MainWindow = provider.GetRequiredService<MainWindow>();
         }

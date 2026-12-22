@@ -50,7 +50,8 @@ try
         catch (JsonException) { Console.WriteLine($"PASS {list} 缺失绑定入口时拒绝重新路由"); }
     }
     File.WriteAllText(path, "{broken");
-    var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
+    var reservations = new OutputReservations();
+    var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage(reservations));
     Check(workspace.Data.Jobs.Count == 0 && File.ReadAllText(dir.GetFiles("workspace.json.*.bak").Single().FullName)
         == "{broken", "损坏快照原样备份");
     Entry FileAt(string key, Status state) => new(new(new("docs", key), local.Location(key + ".pdf"), new()))
@@ -142,6 +143,11 @@ try
     Check(Commit(expired) == QueueResult.Stale, "换号后原清单失效，即使输出路径保持不变");
     var report = await CheckPlan();
     var target = report.Ready.Single().Output.Path;
+    reservations.Replace([target]);
+    var renamed = await CheckPlan();
+    Check(Commit(report) == QueueResult.Stale && renamed.Renamed.Count == 1 && renamed.Ready.Single().Output.Path != target,
+        "外部占用使原确认失效，独立文档预检按规则另存");
+    reservations.Replace([]);
     File.WriteAllText(target, "other");
     Check(Commit(report) == QueueResult.Stale && File.ReadAllText(target) == "other", "确认期间新增文件不能静默改名");
     report = await CheckPlan();

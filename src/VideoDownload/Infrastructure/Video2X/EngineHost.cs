@@ -8,19 +8,20 @@ namespace VideoDownload.Infrastructure.Video2X;
 
 public sealed class OptimizationStore(LocalData local) : IOptimizationStore
 {
-    private readonly string path = local.Location("optimization.json");
+    private string path => local.Location("optimization.json");
     public List<Batch> Read()
     {
-        if (!File.Exists(path)) return [];
         try
         {
             var jobs = JsonSerializer.Deserialize<List<Batch>>(File.ReadAllBytes(path),
                 new JsonSerializerOptions { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true });
             if (jobs == null || jobs.Any(b => b == null || b.Files.Count == 0 || !b.Settings.Valid ||
                 b.Files.Any(f => f == null || !Path.IsPathFullyQualified(f.Target) ||
-                    !Path.IsPathFullyQualified(f.Input.Source) || f.Input.Seconds <= 0))) throw new JsonException();
+                    !Path.IsPathFullyQualified(f.Input.Source) || f.Input.Seconds <= 0 || !Enum.IsDefined(f.State) ||
+                    f.Input.Width <= 0 || f.Input.Height <= 0 || f.Input.Seconds > 31536000 || f.Input.Fps < 0))) throw new JsonException();
             return jobs;
         }
+        catch (FileNotFoundException) { return []; }
         catch (JsonException)
         {
             File.Move(path, path + "." + DateTime.UtcNow.Ticks + ".bak");
@@ -36,8 +37,8 @@ public interface IVideoEngine
     string DirectoryPath { get; }
     Task<Engine> Inspect(string? directory, CancellationToken ct);
     Task Select(string path, CancellationToken ct);
-    Task<string> Fingerprint(Recipe r, CancellationToken ct);
-    Task<double> Encode(Engine engine, Recipe recipe, string input, string output,
+    Task<Binding> Prepare(Recipe r, CancellationToken ct);
+    Task<double> Encode(Binding binding, Recipe recipe, string input, string output,
         IProgress<Reading> progress, CancellationToken ct);
 }
 
@@ -46,20 +47,53 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
 {
     private static readonly Regex Frame = new(@"frame=\s*(\d+)/(\d+).*?fps=\s*([\d.]+)", RegexOptions.CultureInvariant);
     private static readonly Regex Device = new(@"(?m)^(\d+)\.\s+([^\r\n]+)\r?\n\s*Type:\s*([^\r\n]+)");
-    private readonly string config = data.Location("video2x-directory.txt");
+    private string config => data.Location("video2x-directory.txt");
     public string DirectoryPath => File.Exists(config) ? File.ReadAllText(config) : Default;
     public static string Default => Path.Combine(AppContext.BaseDirectory, "tools", "video2x");
 
     public async Task<Engine> Inspect(string? directory, CancellationToken ct)
     {
-        var path = directory ?? DirectoryPath;
+        var engine = await Detect(directory, ct);
+        foreach (var mode in Enum.GetValues<Preset>())
+        foreach (var scale in new[] {2, 3, 4})
+        {
+            if (mode == Preset.Camera && scale != 4) continue;
+            var stem = Stem(new Recipe(mode, scale));
+            Require(engine.Directory, "models/" + stem + ".bin");
+            Require(engine.Directory, "models/" + stem + ".param");
+        }
+        return engine;
+    }
+
+    private static string Require(string directory, string name)
+    {
+        var path = Path.Combine(directory, name);
+        if (!File.Exists(path) || new FileInfo(path).Length == 0)
+            throw new EnvironmentFailure("工具不完整，缺少或损坏 " + name);
+        return path;
+    }
+
+    private async Task<Engine> Detect(string? directory, CancellationToken ct)
+    {
+        var path = Path.GetFullPath(directory ?? DirectoryPath);
+        if (!File.Exists(Path.Combine(path, "video2x.exe")))
+            throw new EnvironmentFailure("缺少 video2x.exe，请在设置 → 外部工具中选择完整目录。");
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var dll in new[] { "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" })
+                if (!File.Exists(Path.Combine(Environment.SystemDirectory, dll)) && !File.Exists(Path.Combine(path, dll)))
+                    throw new EnvironmentFailure("缺少 " + dll + "，请安装 Microsoft Visual C++ v14 x64 运行库。");
+            if (!File.Exists(Path.Combine(Environment.SystemDirectory, "vulkan-1.dll")))
+                throw new EnvironmentFailure("缺少 Vulkan 运行环境，请安装显卡厂商提供的完整驱动。");
+        }
+        foreach (var name in new[] { "libvideo2x.dll", "avcodec-61.dll", "ncnn.dll",
+            "librealcugan-ncnn-vulkan.dll", "librealesrgan-ncnn-vulkan.dll" })
+            Require(path, name);
         var version = (await Invoke(path, ["-V"], null, ct)).Trim();
         if (!version.Equals("Video2X version 6.4.0", StringComparison.Ordinal))
             throw new InvalidDataException("请使用 Video2X 6.4.0 命令行版。");
         var list = await Invoke(path, ["-l"], null, ct);
-        var devices = Device.Matches(list).Select(m =>
-            $"{m.Groups[1].Value}. {m.Groups[2].Value.Trim()}" +
-            (m.Groups[3].Value.StartsWith("Discrete", StringComparison.OrdinalIgnoreCase) ? " · 独显" : "")).ToArray();
+        var devices = ParseDevices(list);
         if (devices.Length == 0) throw new InvalidOperationException("没有找到 Vulkan 设备，请检查显卡和驱动。");
         return new(path, "6.4.0", devices);
     }
@@ -70,13 +104,22 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
         LocalData.Atomic(config, Encoding.UTF8.GetBytes(path));
     }
 
-    public static int DeviceIndex(Engine engine, Recipe options)
+    public static Adapter[] ParseDevices(string list)
     {
-        int index = options.Device < 0
-            ? Math.Max(0, Array.FindIndex(engine.Devices, s => s.EndsWith(" · 独显", StringComparison.Ordinal)))
-            : options.Device;
-        if (index >= engine.Devices.Length) throw new InvalidOperationException("找不到指定的显卡，请重新选择。");
-        return index;
+        var matches = Device.Matches(list);
+        return matches.Select((m, i) => new Adapter(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture),
+            m.Groups[2].Value.Trim(), m.Groups[3].Value.StartsWith("Discrete", StringComparison.OrdinalIgnoreCase),
+            list[m.Index..(i + 1 == matches.Count ? list.Length : matches[i + 1].Index)].Trim())).ToArray();
+    }
+
+    public static string Encoder(Adapter device, Recipe recipe)
+    {
+        if (!recipe.Hardware) return recipe.Hevc ? "libx265" : "libx264";
+        var name = device.Name.ToUpperInvariant();
+        var vendor = name.Contains("NVIDIA") ? "nvenc" :
+            name.Contains("AMD") || name.Contains("RADEON") ? "amf" :
+            name.Contains("INTEL") ? "qsv" : throw new EnvironmentFailure("此设备无法确定硬件编码器，请选择软件编码。");
+        return (recipe.Hevc ? "hevc_" : "h264_") + vendor;
     }
 
     private static string Model(Recipe r) => r.Mode switch
@@ -87,37 +130,55 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
         _ => throw new InvalidDataException("当前模型不支持该倍率。")
     };
 
-    public async Task<string> Fingerprint(Recipe r, CancellationToken ct)
+    private static string Stem(Recipe r) => r.Mode == Preset.Board
+        ? $"realcugan/models-se/up{r.Scale}x-no-denoise"
+        : $"realesrgan/{Model(r)}-x{r.Scale}";
+
+    public async Task<Binding> Prepare(Recipe r, CancellationToken ct)
     {
-        var e = await Inspect(null, ct);
-        var stem = r.Mode == Preset.Board
-            ? $"realcugan/models-se/up{r.Scale}x-no-denoise"
-            : $"realesrgan/{Model(r)}-x{r.Scale}";
-        var hashes = new List<string> { e.Version, e.Directory, e.Devices[DeviceIndex(e, r)] };
-        foreach (var name in new[] { "video2x.exe", "libvideo2x.dll", "models/" + stem + ".bin", "models/" + stem + ".param" })
+        var e = await Detect(null, ct);
+        var stem = Stem(r);
+        var device = e.Pick(r);
+        var encoder = Encoder(device, r);
+        var hashes = new List<string> { e.Version, e.Directory, device.Identity, encoder, stem, r.Quality.ToString(CultureInfo.InvariantCulture) };
+        foreach (var name in new[] { "video2x.exe", "libvideo2x.dll", "avcodec-61.dll", "ncnn.dll",
+            r.Mode == Preset.Board ? "librealcugan-ncnn-vulkan.dll" : "librealesrgan-ncnn-vulkan.dll", "models/" + stem + ".bin", "models/" + stem + ".param" })
         {
-            var path = Path.Combine(e.Directory, name);
-            if (!File.Exists(path)) throw new InvalidOperationException("工具不完整，缺少 " + name);
+            var path = Require(e.Directory, name);
             await using var fs = File.OpenRead(path);
             hashes.Add(Convert.ToHexString(await SHA256.HashDataAsync(fs, ct)));
         }
-        return string.Join('|', hashes);
+        return new(e, device, encoder, string.Join('|', hashes));
     }
 
-    public async Task<double> Encode(Engine engine, Recipe recipe, string input, string output,
-        IProgress<Reading> progress, CancellationToken ct)
+    public static List<string> Arguments(Binding binding, Recipe recipe, string input, string output)
     {
-        var device = engine.Devices[DeviceIndex(engine, recipe)].Split('.')[0];
+        var device = binding.Device.Id.ToString(CultureInfo.InvariantCulture);
         var board = recipe.Mode == Preset.Board;
         var args = new List<string> { "-i", input, "-o", output, "-d", device,
             "-p", board ? "realcugan" : "realesrgan", board ? "--realcugan-model" : "--realesrgan-model",
-            Model(recipe), "-s", recipe.Scale.ToString(), "--no-copy-streams", "--pix-fmt", "yuv420p",
-            "-c", recipe.Hevc ? "libx265" : "libx264", "-e", "preset=fast", "-e",
-            "crf=" + (recipe.Quality switch { 1 => "16", 2 => "24", _ => "19" }) };
+            Model(recipe), "-s", recipe.Scale.ToString(), "--no-copy-streams", "--pix-fmt", recipe.Hardware ? "nv12" : "yuv420p",
+            "-c", binding.Encoder };
+        var q = recipe.Quality switch { 1 => "16", 2 => "24", _ => "19" };
+        string[] options = binding.Encoder switch
+        {
+            "h264_nvenc" or "hevc_nvenc" => ["rc=constqp", "qp=" + q],
+            "h264_amf" or "hevc_amf" => ["rc=cqp", "qp_i=" + q, "qp_p=" + q],
+            "h264_qsv" or "hevc_qsv" => ["global_quality=" + q],
+            _ => ["preset=fast", "crf=" + q]
+        };
+        foreach (var option in options) args.AddRange(["-e", option]);
         if (board) args.AddRange(["-n", "0"]);
+        return args;
+    }
+
+    public async Task<double> Encode(Binding binding, Recipe recipe, string input, string output,
+        IProgress<Reading> progress, CancellationToken ct)
+    {
+        var args = Arguments(binding, recipe, input, output);
         var clock = Stopwatch.StartNew();
         double last = 0, speed = 0;
-        await Invoke(engine.Directory, args, line =>
+        await Invoke(binding.Engine.Directory, args, line =>
         {
             var m = Frame.Match(line);
             if (!m.Success || !double.TryParse(m.Groups[1].Value, out var n) ||
@@ -126,14 +187,14 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
             last = clock.Elapsed.TotalMilliseconds;
             double.TryParse(m.Groups[3].Value, CultureInfo.InvariantCulture, out speed);
             progress.Report(new("优化中", total > 0 ? Math.Clamp(n / total, 0, .999) : 0, speed));
-        }, ct);
+        }, ct, recipe.Hardware);
         return speed;
     }
 
-    private static async Task<string> Invoke(string path, List<string> args, Action<string>? line, CancellationToken ct)
+    private static async Task<string> Invoke(string path, List<string> args, Action<string>? line, CancellationToken ct, bool hardware = false)
     {
         var exe = Path.Combine(path, "video2x.exe");
-        if (!File.Exists(exe)) throw new InvalidOperationException("找不到 video2x.exe，请在设置 → 外部工具中选择目录。");
+        if (!File.Exists(exe)) throw new EnvironmentFailure("找不到 video2x.exe，请在设置 → 外部工具中选择目录。");
         var info = new ProcessStartInfo(exe)
         {
             WorkingDirectory = path, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -141,30 +202,49 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
         };
         foreach (var arg in args) info.ArgumentList.Add(arg);
         ct.ThrowIfCancellationRequested();
-        using var process = Process.Start(info) ?? throw new IOException("无法启动 Video2X。");
+        using var process = new Process { StartInfo = info };
+        try
+        {
+            if (!process.Start()) throw new EnvironmentFailure("无法启动 Video2X。");
+        }
+        catch (System.ComponentModel.Win32Exception)
+        { throw new EnvironmentFailure("无法启动 Video2X，请检查 x64 运行库、执行权限和安装目录。"); }
         async Task<string> Drain(StreamReader stream, Action<string>? receive)
         {
             var text = new StringBuilder();
             while (await stream.ReadLineAsync().ConfigureAwait(false) is { } value)
             {
                 receive?.Invoke(value);
-                if (text.Length < 16384) text.AppendLine(value);
+                if (text.Length > 32768) text.Remove(0, 16384);
+                text.AppendLine(value);
             }
             return text.ToString();
         }
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (line == null) limit.CancelAfter(TimeSpan.FromSeconds(15));
         var stdout = Drain(process.StandardOutput, line);
         var stderr = Drain(process.StandardError, null);
-        try { await process.WaitForExitAsync(ct); }
+        try { await process.WaitForExitAsync(limit.Token); }
         catch (OperationCanceledException)
         {
             try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { }
             await process.WaitForExitAsync();
             await Task.WhenAll(stdout, stderr);
+            if (!ct.IsCancellationRequested) throw new EnvironmentFailure("设备检测超时，请检查 Vulkan 驱动和运行库。");
             throw;
         }
         var result = await stdout + await stderr;
         if (process.ExitCode != 0)
-            throw new InvalidOperationException($"Video2X 退出码 {process.ExitCode}，请检查显卡驱动、可用显存、模型和输入格式。");
+        {
+            if (Regex.IsMatch(result, "no space left|disk full", RegexOptions.IgnoreCase))
+                throw new EnvironmentFailure("磁盘空间不足，请释放空间后重试。");
+            if (line != null && Regex.IsMatch(result, "invalid data found|error opening input|failed to open input|failed to decode|no video stream", RegexOptions.IgnoreCase))
+                throw new InvalidDataException("无法解码，请检查输入视频。");
+            if (process.ExitCode == unchecked((int)0xc0000135) || process.ExitCode == unchecked((int)0xc0000139))
+                throw new EnvironmentFailure("运行库缺失或版本过低，请更新 Visual C++ v14 x64 运行库并核对完整工具目录。");
+            throw new EnvironmentFailure($"Video2X 退出码 {process.ExitCode}，请检查 Vulkan 驱动、显存和模型。" +
+                (hardware ? "硬件编码不可用时请切换为软件编码后重新试片。" : ""));
+        }
         return result;
     }
 }

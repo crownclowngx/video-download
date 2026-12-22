@@ -20,14 +20,17 @@ using System.Reflection;
 AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var dir=Directory.CreateTempSubdirectory("shiliu-optimization-").FullName;
 var local=new LocalData(dir);
-var ws=new Workspace(new WorkspaceFile(local),new OutputStorage());
+var reserved=new OutputReservations();
+var ws=new Workspace(new WorkspaceFile(local),new OutputStorage(reserved));
+var scratch=new ClipScratch(local);
+var storage=new LocalOutputs(ws,reserved,scratch);
 ws.Data.Directory=@"D:\学习";
 ws.Data.MediaToolDirectory=Environment.GetEnvironmentVariable("SHILIU_FFMPEG");
 var tools=new MediaTools(local,ws.Preferences);
 var engine=new CpuFixture(tools.CurrentDirectory);
-var processor=new ClipProcessor(engine,tools);
+var processor=new ClipProcessor(engine,tools,scratch);
 var store=new OptimizationStore(local);
-var service=new OptimizationQueue(processor,store);
+var service=new OptimizationQueue(processor,store,storage);
 var sites=new Sites([],[]);
 var temp=new TemporaryCleanup(ws,new TemporaryDirectory());
 var queue=new DownloadQueue(sites,ws,temp);
@@ -104,6 +107,8 @@ try
     Until(()=>Has("试优化对比"));
     Click("播放");
     Click("放大细节");
+    Until(()=>Has("原分辨率裁切"));
+    Check(Has("预计成品"),"切换细节实际抽取无损裁切与体积估计");
     Capture("optimization-compare");
     Click("使用当前参数");
     Check(service.Batches.Count==0,"预览不提交，短片同步对比");
@@ -112,6 +117,7 @@ try
     Capture("optimization-compact");
     Click("加入优化队列");
     Until(()=>Has("核对优化清单"));
+    Check(Has("含队列、暂存及余量") && Has("可用"),"确认时展示每卷可用空间和峰值");
     Click("确认加入");
     Capture("optimization-queue");
     Until(()=>service.Idle);
@@ -119,13 +125,107 @@ try
     Console.WriteLine(batch.Files.First().Failure);
     Check(batch.State()==ClipState.Finished && File.ReadAllBytes(file).SequenceEqual(copy),"保留原件和音频，校验成品");
     var clip=batch.Files[0].Input;
-    var plan=Planning.Prepare(root,[clip],new Recipe(),[],false,out int conflicts);
+    var plan=Planning.Prepare(root,[clip],new Recipe(),storage,[],false,out int conflicts);
     Check(conflicts==1 && plan.Single().Target.EndsWith("(2).mp4"),"冲突编号");
-    Check(Planning.Prepare(root,[clip],new Recipe(),[],true,out _).Count==0,"冲突跳过");
+    Check(Planning.Prepare(root,[clip],new Recipe(),storage,[],true,out _).Count==0,"冲突跳过");
+    bool Rejected(Action operation)
+    {
+        try { operation(); return false; }
+        catch(Exception ex) when(ex is IOException or EnvironmentFailure) { return true; }
+    }
+    var tmp=new TemporaryDirectory();
+    var record=new TemporaryOutput(Guid.NewGuid(),Path.Combine(dir,"课程.mp4"));
+    var hidden=tmp.PathFor(record);
+    tmp.Prepare(hidden);
+    var privateFile=Path.Combine(Directory.CreateDirectory(Path.Combine(hidden,"tracks")).FullName,"picture.mp4");
+    File.Copy(clip.Source,privateFile);
+    var bad=clip with {Source=privateFile};
+    Scan ScanPath(string p)
+    {
+        var result=processor.Scan([p],new Progress<string>(),default);
+        Until(()=>result.IsCompleted);
+        return result.GetAwaiter().GetResult();
+    }
+    Check(ScanPath(hidden).Files.Count==0 && ScanPath(privateFile).Files.Count==0 &&
+        ScanPath(dir).Files.All(f=>!f.Source.Contains(hidden)),"递归、根目录及直接选文件均排除下载暂存");
+    Check(Rejected(()=>Planning.Prepare(root,[bad],new Recipe(),storage,[],false,out _)) &&
+        Rejected(()=>Planning.Prepare(root,[clip],new Recipe(Location:Destination.Custom,Folder:hidden),storage,[],false,out _)) &&
+        Rejected(()=>service.Add(new("越界",new Recipe(),"test",[new(clip,Path.Combine(hidden,"成品.mp4"))]))),
+        "规划、指定输出目录和入队均拒绝下载私有路径");
+    using(var previewFolder=scratch.Begin())
+    {
+        var privateResult=Path.Combine(previewFolder.Path,"result.mp4");
+        File.Copy(clip.Source,privateResult);
+        Check(ScanPath(privateResult).Files.Count==0 && Rejected(()=>storage.Check(privateResult)),
+            "预览目录不作为输入和成品目录");
+    }
+    var target=plan.Single().Target;
+    var activeDownload=new Job {Site="docs",Title="课程",Source="book",Directory=dir,
+        Files=[new Entry(new Output(new("docs","p1"),target.ToUpperInvariant(),new())) {State=Status.Paused}]};
+    ws.Data.Jobs.Add(activeDownload);
+    Check(Rejected(()=>service.Add(new("冲突",new Recipe(),"test",plan))) &&
+        Planning.Prepare(root,[clip],new Recipe(),storage,service.Occupied(),true,out _).Count==0,
+        "界面之外的提交也保护暂停下载，路径忽略大小写");
+    var runs=engine.Runs;
+    store.Save([new("恢复",new Recipe(),"test",[new(clip,target),new(bad,Path.Combine(dir,"禁止.mp4"))])]);
+    var overlap=new OptimizationQueue(processor,store,storage);
+    overlap.Pump();Until(()=>overlap.Idle);
+    Check(overlap.Batches.Single().Files.All(f=>f.State==ClipState.Failed)&&runs==engine.Runs,"恢复时重新核对下载占用和私有目录");
+    ws.Data.Jobs.Remove(activeDownload);
+    tmp.Inspect(record,true);
+    var snapshot=local.Location("optimization.json");
+    var original=File.ReadAllBytes(snapshot);
+    OptimizationQueue blocked;
+    using(var locked=File.Open(snapshot,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+    {
+        blocked=new OptimizationQueue(processor,store,storage);
+        blocked.ResumeStorage();
+        Check(blocked.Error!=null && blocked.Idle && Rejected(()=>blocked.Add(new("禁止覆盖",new Recipe(),"test",plan))),
+            "快照被占用不阻塞启动，禁止空队列覆盖");
+    }
+    blocked.ResumeStorage();
+    Check(blocked.Error==null && blocked.Batches.Count==1 && File.ReadAllBytes(snapshot).SequenceEqual(original),
+        "解锁后重读原始任务");
+    Check(ws.Storage.Exists(target.ToUpperInvariant()),"下载存储预检可见恢复后的优化占用");
+    blocked.Remove(blocked.Batches.Single());
+    Check(!ws.Storage.Exists(target),"移除优化任务后立即释放路径");
+    Check(Capacity.Peak([100,300])==Capacity.Margin+700 && Capacity.Large(clip with {Width=1920,Height=1080},new Recipe(Scale:4)) &&
+        Rejected(()=>Capacity.Check(600,700,"D")),"批量成品、封装峰值、磁盘余量及 8K 风险");
+    var sampleStats=new TrialSample(clip,new Recipe(),"test",2,123456,15);
+    Check(sampleStats.Matches(clip,new Recipe(),"test") && !sampleStats.Matches(clip,new Recipe(Quality:2),"test") &&
+        !sampleStats.Matches(clip with {Width=1920},new Recipe(),"test") &&
+        !sampleStats.Matches(clip,new Recipe(),"other"),"试片估算隔离画质、分辨率和设备变更");
+    store.Save([new("空间复核",new Recipe(),"test",[new(clip,target){EstimatedBytes=1L<<50},new(clip,Path.Combine(dir,"other.mp4"))])]);
+    var noSpace=new OptimizationQueue(processor,store,storage);
+    noSpace.Pump(); Until(()=>noSpace.Idle);
+    Check(engine.Runs==runs && noSpace.Batches.Single().Files[0].Failure?.Contains("空间不足")==true &&
+        noSpace.Batches.Single().Files[1].State==ClipState.Interrupted,"重启处理前按卷复核可用空间并暂停");
+    store.Save([]);
+    engine.Key="changed";
+    var halt=new OptimizationQueue(processor,store,storage);
+    var pending=new Batch("驱动变化",new Recipe(),"test",[new(clip,target),new(clip,Path.Combine(dir,"next.mp4"))]);
+    halt.Add(pending);
+    Until(()=>halt.Idle);
+    Check(engine.Runs==runs && pending.Files[0].State==ClipState.Failed &&
+        store.Read().Single().Files[1].State==ClipState.Interrupted,"设备变化阻止执行并持久化暂停后续任务");
+    engine.Key="test";
+    using(var lease=scratch.Begin(dir))
+    {
+        File.WriteAllBytes(lease.Path,[1]);
+        scratch.Recover();
+        Check(File.Exists(lease.Path),"回收跳过仍被占用的临时文件");
+    }
+    var orphan=Guid.NewGuid();
+    var owned=Path.Combine(dir,$".shiliu-{orphan:N}.part.mp4");
+    var unknown=Path.Combine(dir,$".shiliu-{Guid.NewGuid():N}.part.mp4");
+    File.WriteAllText(local.Location($"optimization-temp/{orphan:N}.pending"),System.Text.Json.JsonSerializer.Serialize(dir));
+    File.WriteAllBytes(owned,[1]);File.WriteAllBytes(owned+".video.part.mp4",[2]);File.WriteAllBytes(unknown,[3]);
+    scratch.Recover();
+    Check(!File.Exists(owned)&&!File.Exists(owned+".video.part.mp4")&&File.Exists(unknown),"只回收已登记的两个优化中间文件");
     var first=batch.Files[0];
     first.State=ClipState.Running;
     store.Save([batch]);
-    var recovered=new OptimizationQueue(processor,store);
+    var recovered=new OptimizationQueue(processor,store,storage);
     var resumed=recovered.Batches.Single();
     Check(resumed.Files[0].State==ClipState.Interrupted && resumed.Files.Skip(1).All(f=>f.State==ClipState.Finished),"重启恢复仅中断项");
     recovered.Retry(resumed);
@@ -143,19 +243,34 @@ try
     var changed=new Batch("变化复核",new Recipe(),"test",[fail]);
     store.Save([changed]);
     File.AppendAllText(clip.Source,"change");
-    var changedQueue=new OptimizationQueue(processor,store);
+    var changedQueue=new OptimizationQueue(processor,store,storage);
     changedQueue.Pump();Until(()=>changedQueue.Idle);
     Check(changedQueue.Batches[0].State()==ClipState.Failed&&!File.Exists(fail.Target),"复核源变化，拒绝发布");
     var longer=Path.Combine(dir,"录屏 12秒.mp4");
     engine.Run(["-f","lavfi","-i","testsrc2=s=320x180:r=15:d=12","-c:v","libx264",longer]);
     var scanned=processor.Scan([longer],new Progress<string>(),default);
     Until(()=>scanned.IsCompleted);
-    var complete=processor.Compare(scanned.GetAwaiter().GetResult().Files.Single(),new Recipe(),2,new Progress<Reading>(),default);
+    var complete=processor.Compare(scanned.GetAwaiter().GetResult().Files.Single(),new Recipe(),"test",2,new Progress<Reading>(),default);
     Until(()=>complete.IsCompleted);
     using(var pair=complete.GetAwaiter().GetResult())
         Check(pair.Frames==100 && File.Exists(pair.Frame(99)),"非零起点真实截取 10 秒并对齐 100 帧预览");
     Check(!Directory.Exists(complete.Result.Folder),"预览目录已释放");
-    Check(EngineHost.DeviceIndex(new Engine("","",["0. 集成","1. 独显 · 独显"]),new Recipe())==1,"优先选择独显");
+    var devices=EngineHost.ParseDevices("0. Intel\n Type: Integrated GPU\n3. NVIDIA RTX\n Type: Discrete GPU\n Device ID: 0x1234");
+    var discrete=new Engine("","",devices).Pick(new Recipe());
+    Check(discrete.Id==3 && discrete.Identity.Contains("0x1234"),"优先选择独显，保留真实设备号和身份");
+    Check(EngineHost.Encoder(discrete,new Recipe(Hardware:true))=="h264_nvenc" &&
+        EngineHost.Encoder(devices[0],new Recipe(Hevc:true,Hardware:true))=="hevc_qsv" &&
+        EngineHost.Encoder(new Adapter(7,"AMD Radeon",true,""),new Recipe(Hardware:true))=="h264_amf","按厂商选择硬件编码器");
+    foreach(var adapter in new[]{devices[0],discrete,new Adapter(7,"AMD Radeon",true,"")})
+    foreach(var hevc in new[]{false,true})
+    {
+        var recipe=new Recipe(Hevc:hevc,Hardware:true);
+        var encoder=EngineHost.Encoder(adapter,recipe);
+        var values=EngineHost.Arguments(new(new("","",[adapter]),adapter,encoder,"test"),recipe,"in","out");
+        Check(values[values.IndexOf("-d")+1]==adapter.Id.ToString() &&
+            values[values.IndexOf("--pix-fmt")+1]=="nv12" && values[values.IndexOf("-c")+1]==encoder &&
+            !values.Any(v=>v.StartsWith("crf=")),"硬件命令行设备、像素格式与质量参数 "+encoder);
+    }
     if(Environment.GetEnvironmentVariable("SHILIU_VIDEO2X") is {} path)
     {
         var host=new EngineHost(local);
@@ -166,9 +281,9 @@ try
         Until(()=>select.IsCompleted);select.GetAwaiter().GetResult();
         foreach(var mode in Enum.GetValues<Preset>())
         {
-            var key=host.Fingerprint(new Recipe(mode,mode==Preset.Camera?4:2),default);
+            var key=host.Prepare(new Recipe(mode,mode==Preset.Camera?4:2),default);
             Until(()=>key.IsCompleted);
-            Check(key.GetAwaiter().GetResult().Length>100,"检查工具与模型 "+mode);
+            Check(key.GetAwaiter().GetResult().Key.Length>100,"检查工具与模型 "+mode);
         }
     }
 }
@@ -182,9 +297,15 @@ sealed class CpuFixture(string directory):IVideoEngine
 {
     public bool Block,Entered;
     public string DirectoryPath=>directory;
-    public Task<Engine> Inspect(string? path,CancellationToken ct)=>Task.FromResult(new Engine(directory,"test",["0. 测试设备"]));
+    public Task<Engine> Inspect(string? path,CancellationToken ct)=>Task.FromResult(new Engine(directory,"test",[new Adapter(0,"测试设备",false,"test")]));
     public Task Select(string path,CancellationToken ct)=>Task.CompletedTask;
-    public Task<string> Fingerprint(Recipe r,CancellationToken ct)=>Task.FromResult("test");
+    public string Key="test";
+    public int Runs;
+    public async Task<Binding> Prepare(Recipe r,CancellationToken ct)
+    {
+        var e=await Inspect(null,ct);
+        return new(e,e.Pick(r),"libx264",Key);
+    }
     public void Run(string[] args)
     {
         var info=new ProcessStartInfo(Path.Combine(directory,"ffmpeg.exe")){UseShellExecute=false,CreateNoWindow=true};
@@ -193,8 +314,9 @@ sealed class CpuFixture(string directory):IVideoEngine
         p.WaitForExit();
         if(p.ExitCode!=0)throw new IOException("测试 FFmpeg 失败");
     }
-    public async Task<double> Encode(Engine e,Recipe recipe,string input,string output,IProgress<Reading> progress,CancellationToken ct)
+    public async Task<double> Encode(Binding e,Recipe recipe,string input,string output,IProgress<Reading> progress,CancellationToken ct)
     {
+        Runs++;
         if(Block){ Entered=true;await Task.Delay(Timeout.Infinite,ct); }
         progress.Report(new("优化中",.5,15));
         await Task.Run(()=>Run(["-i",input,"-vf","scale=640:360","-an","-c:v","libx264",output]),ct);

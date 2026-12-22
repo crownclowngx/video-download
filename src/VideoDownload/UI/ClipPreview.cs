@@ -77,7 +77,9 @@ public partial class MainWindow
                 bar.IsIndeterminate = p.Fraction <= 0;
                 bar.Value = p.Fraction;
             });
-            preview = await processor.Compare(input, draft.Options, draft.Start, progress, ct);
+            var binding = await CheckBinding(draft.Options, ct);
+            preview = await processor.Compare(input, draft.Options, binding.Key, draft.Start, progress, ct);
+            draft.Sample = preview.Sample;
         }, label, bar);
         using (preview)
         {
@@ -104,9 +106,7 @@ public partial class MainWindow
             for (int i = 0; i < 2; i++)
             {
                 var image = Frame.Size;
-                var source = Zoom
-                    ? new Rect((i + X - .25) * image.Width / 2, (Y - .25) * image.Height, image.Width / 4, image.Height / 2)
-                    : new Rect(i * image.Width / 2, 0, image.Width / 2, image.Height);
+                var source = new Rect(i * image.Width / 2, 0, image.Width / 2, image.Height);
                 context.DrawImage(Frame, source, new Rect(i * (w + 12), 0, w, w * 9 / 16));
             }
         }
@@ -126,16 +126,49 @@ public partial class MainWindow
             playback.Stop();
             play.Content = H(7, Icon("play"), T("播放"));
         }
+        var detail = T("", 13, "SecondaryText");
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        CancellationTokenSource? pending = null;
+        var requests = new List<Task>();
+        async Task Detail()
+        {
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+            pending = request;
+            var ct = request.Token;
+            detail.Text = "读取原始像素…";
+            try
+            {
+                await Task.Delay(180, ct);
+                var bytes = await optimizations!.Processor.Detail(preview, (int)pos.Value, pair.X, pair.Y, ct);
+                ct.ThrowIfCancellationRequested();
+                var old = pair.Frame;
+                pair.Frame = new Bitmap(new MemoryStream(bytes));
+                old?.Dispose();
+                pair.InvalidateVisual();
+                detail.Text = "原分辨率裁切 · 移动鼠标查看对应区域";
+            }
+            catch (Exception) when (ct.IsCancellationRequested) { }
+            catch (Exception) { detail.Text = "读取细节失败，请拖动时间轴重试"; }
+            finally { if (pending == request) pending = null; }
+        }
         void Frame()
         {
+            pending?.Cancel();
+            detail.Text = "";
             int index = (int)pos.Value;
             try
             {
+                clock.Text = $"{index / 10d:F1} / {preview.Frames / 10d:F1} 秒";
+                if (pair.Zoom)
+                {
+                    requests.RemoveAll(t => t.IsCompleted);
+                    requests.Add(Detail());
+                    return;
+                }
                 var old = pair.Frame;
                 pair.Frame = new Bitmap(preview.Frame(index));
                 old?.Dispose();
                 pair.InvalidateVisual();
-                clock.Text = $"{(index + 1) / 10d:F1} / {preview.Frames / 10d:F1} 秒";
             }
             catch (Exception) { Pause(); clock.Text = "片段读取失败"; }
         }
@@ -146,6 +179,7 @@ public partial class MainWindow
             if (playback.IsEnabled) Pause();
             else
             {
+                if (pair.Zoom) { pair.Zoom = false; zoom.Content = T("放大细节"); Frame(); }
                 if (pos.Value >= pos.Maximum) pos.Value = 0;
                 play.Content = H(7, Icon("pause"), T("暂停"));
                 playback.Start();
@@ -153,30 +187,38 @@ public partial class MainWindow
         };
         zoom.Click += (_, _) =>
         {
+            Pause();
             pair.Zoom = !pair.Zoom;
             zoom.Content = T(pair.Zoom ? "完整画面" : "放大细节");
-            pair.InvalidateVisual();
+            Frame();
         };
         pair.PointerMoved += (_, e) =>
         {
             if (!pair.Zoom) return;
             var p = e.GetPosition(pair);
             double w = (pair.Bounds.Width - 12) / 2;
-            pair.X = Math.Clamp((p.X > w ? p.X - w - 12 : p.X) / w, .25, .75);
-            pair.Y = Math.Clamp(p.Y / pair.Bounds.Height, .25, .75);
-            pair.InvalidateVisual();
+            pair.X = Math.Clamp((p.X > w ? p.X - w - 12 : p.X) / w, 0, 1);
+            pair.Y = Math.Clamp(p.Y / pair.Bounds.Height, 0, 1);
+            Frame();
         };
         Frame();
         var scale = draft.Options.Scale;
-        var estimate = preview.Speed > 0 && input.Fps > 0 ? $" · 约 {preview.Speed:F1} FPS · 本节预计 {ClipDuration(input.Weight / preview.Speed)}" : "";
+        var estimate = preview.Sample.Speed > 0 && input.Fps > 0 ? $" · 约 {preview.Sample.Speed:F1} FPS · 本节预计 {EstimatedTime(input.Weight / preview.Sample.Speed)}" : "";
         try
         {
-            var content = V(10, Col("*,Auto", T(input.Name), zoom),
+            var content = V(10, Col("*,Auto,Auto", T(input.Name), Pad(detail, 8), zoom),
                 Col("*,*", T($"原始画面 · {input.Height}p"), T($"优化后 · {input.Height * scale}p", 14, "Accent", true)),
                 pair, Col("Auto,*,Auto", play, Pad(pos, 12), clock),
-                T($"片段起点 {ClipDuration(draft.Start)} · 静音同步预览{estimate}", 13, "SecondaryText"));
+                T($"片段起点 {ClipDuration(draft.Start)} · 静音 · 预计成品 {Bytes(Capacity.Estimate(input, draft.Options, preview.Sample.EngineKey, preview.Sample))}{estimate}", 13, "SecondaryText"));
             await Dialog("试优化对比", content, "使用当前参数", "调整参数", width);
         }
-        finally { playback.Stop(); pair.Frame?.Dispose(); pair.Frame = null; }
+        finally
+        {
+            playback.Stop();
+            session.Cancel();
+            await Task.WhenAll(requests);
+            pair.Frame?.Dispose();
+            pair.Frame = null;
+        }
     }
 }
