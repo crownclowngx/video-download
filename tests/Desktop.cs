@@ -75,6 +75,13 @@ void Expect(string text)
     Console.WriteLine("PASS " + text);
 }
 Expect("粘贴链接开始下载");
+// macOS 启动时不注入优化队列，保留工具入口和下载操作。
+Click("工具");
+Expect("Video2X 不可用");
+if (Controls<Button>().Any(b => AutomationProperties.GetName(b) is "添加文件" or "添加文件夹"))
+    throw new Exception("优化不可用时仍可添加视频");
+Click("下载队列");
+Expect("粘贴链接开始下载");
 // 真实按钮与异步取消。只用当前会话的可续传文档，避免其他任务掩盖批量状态。
 {
     var entries = Enumerable.Range(1, 2).Select(i => new Entry(new(new("test", $"manual-{i}"),
@@ -136,6 +143,9 @@ var cleanupScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
 Click("设置");
 Click("外部工具");
 Expect("Python 3.13.5");
+Expect("Video2X 不可用");
+if (Controls<Button>().Any(b => AutomationProperties.GetName(b) == "检查设备"))
+    throw new Exception("优化不可用时仍可检测设备");
 Click("检查更新");
 Expect("可更新至");
 if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "tools-dark");

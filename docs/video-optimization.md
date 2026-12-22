@@ -4,7 +4,7 @@
 
 ## 在独显电脑上使用
 
-1. 将整个 win-x64 便携目录复制到目标电脑，或完整解压 ZIP。部署根为 D:\data\videodownload。保留 tools\video2x 和 tools\ffmpeg 的相对位置，双击 VideoDownload.exe。
+1. Windows x64 便携版直接部署到 `E:\videodownload`。双击 `VideoDownload.exe` 启动，复制到其他电脑时保留整个目录，包括 `tools\video2x` 和 `tools\ffmpeg`。macOS 上工具页和外部工具设置显示“Video2X 不可用”，不会检查显卡或恢复优化队列，下载队列照常工作。
 2. 打开「设置 → 外部工具 → 视频优化」检查设备。Video2X 6.4.0 命令行版需要可用的 Vulkan 驱动。如提示运行库缺失，请安装微软官方 [Visual C++ v14 x64 运行库](https://aka.ms/vc14/vc_redist.x64.exe)。Vulkan 由显卡厂商的完整驱动提供。检查会验证命令行版本、设备枚举、各预设的模型文件、FFmpeg 和 FFprobe，无需启动超分。默认选择枚举到的第一块独显，否则使用首个设备。「更多优化参数」可以指定设备。使用自定义工具前确认目录可信，检查失败时保留原配置。「恢复内置版」重新验证应用旁的版本。
 3. 在「工具 → 视频优化」添加文件、一个文件夹或拖入视频。选目录会递归扫描并保留相对路径。箭头展开，勾选父级改变全部后代，搜索只收窄显示。仅低清按高度小于 720 筛选。疑似已优化的文件默认取消勾选，可手动重新选择。
 4. 先选择一节有公式的课程，点「试优化 10 秒」，拖动选择起点，核对静帧后再开始。短片取全段。预览使用同一模型和编码参数，静音，按 10 FPS 同步显示两侧画面。点击「放大细节」会暂停，从原分辨率片段按相同时间和区域裁取局部，以 PNG 展示。移动鼠标或时间轴可更新细节，播放返回全景。注意核对小字、上下标、手写符号及笔画抖动。试优化不入队。GPU 忙时等当前单文件结束，等待期间也可取消。
@@ -43,8 +43,8 @@ tools/Publish.ps1 固定命令行 ZIP 的版本与 SHA-256，保留其 DLL、模
 
 ~~~powershell
 dotnet build -c Release -p:CheckBoundaries=true
-$env:SHILIU_FFMPEG = 'D:\data\videodownload\tools\ffmpeg'
-$env:SHILIU_VIDEO2X = 'D:\data\videodownload\tools\video2x'
+$env:SHILIU_FFMPEG = 'E:\videodownload\tools\ffmpeg'
+$env:SHILIU_VIDEO2X = 'E:\videodownload\tools\video2x'
 dotnet run --file tests/Optimization.cs -c Release
 ~~~
 

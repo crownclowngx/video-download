@@ -50,6 +50,7 @@ public partial class MainWindow
 
     private void ToggleClipSearch()
     {
+        if (optimizations == null) return;
         if (clipDraft != null) { clipDraft.Find = !clipDraft.Find; clipDraft.Query = ""; }
         else { clipSearch = !clipSearch; clipQuery = ""; }
         Draw();
@@ -70,9 +71,12 @@ public partial class MainWindow
         OptimizationChanged();
     }
 
+    private static Control OptimizationUnavailable() =>
+        V(6, T("Video2X 不可用", 16, "Text", true), T("当前平台暂不支持视频优化。", 13, "SecondaryText"));
+
     private Control OptimizationSettings()
     {
-        if (optimizations == null) return new Border();
+        if (optimizations == null) return OptimizationUnavailable();
         var processor = optimizations.Processor;
         var path = Wrap("", size: 13);
         try { path.Text = processor.DirectoryPath; }
@@ -119,7 +123,13 @@ public partial class MainWindow
     private Control OptimizationPage()
     {
         clipTicks.Clear();
-        if (optimizations == null) return T("视频优化未启用");
+        if (optimizations == null)
+        {
+            var notice = OptimizationUnavailable();
+            notice.HorizontalAlignment = HorizontalAlignment.Center;
+            notice.VerticalAlignment = VerticalAlignment.Center;
+            return notice;
+        }
         if (engine == null && deviceError == null) _ = CheckEngine();
         var content = clipDraft == null ? OptimizationList(optimizations) : ClipPicker(clipDraft);
         RefreshOptimization();

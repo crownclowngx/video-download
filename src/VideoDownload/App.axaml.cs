@@ -49,9 +49,6 @@ public partial class App : Application
                 .AddSingleton<RecommendedCourses>()
                 .AddSingleton<Subscriptions>()
                 .AddSingleton<IWorkspaceStore, WorkspaceFile>()
-                .AddSingleton<ClipScratch>()
-                .AddSingleton<OutputReservations>()
-                .AddSingleton<IClipStorage, LocalOutputs>()
                 .AddSingleton<IOutputStorage, OutputStorage>()
                 .AddSingleton<Workspace>()
                 .AddSingleton<IUserWorkspace>(p => p.GetRequiredService<Workspace>())
@@ -61,10 +58,6 @@ public partial class App : Application
                 .AddSingleton<ITransferBudget>(provider => provider.GetRequiredService<Bandwidth>())
                 .AddSingleton<ITemporaryStorage, TemporaryCleanup>()
                 .AddSingleton<MediaTools>()
-                .AddSingleton<IVideoEngine, EngineHost>()
-                .AddSingleton<IClipProcessor, ClipProcessor>()
-                .AddSingleton<IOptimizationStore, OptimizationStore>()
-                .AddSingleton<OptimizationQueue>()
                 .AddSingleton(p => new ExtractionManager(p.GetRequiredService<LocalData>(), YouTubeSite.CheckRelease))
                 .AddSingleton<IExtractionChannel>(p => p.GetRequiredService<ExtractionManager>())
                 .AddSingleton<IExtractionManagement>(p => p.GetRequiredService<ExtractionManager>())
@@ -102,6 +95,17 @@ public partial class App : Application
                 .AddSingleton<DownloadQueue>()
                 .AddSingleton<MainWindow>();
 
+            if (!OperatingSystem.IsMacOS())
+            {
+                services.AddSingleton<ClipScratch>()
+                    .AddSingleton<OutputReservations>()
+                    .AddSingleton<IClipStorage, LocalOutputs>()
+                    .AddSingleton<IVideoEngine, EngineHost>()
+                    .AddSingleton<IClipProcessor, ClipProcessor>()
+                    .AddSingleton<IOptimizationStore, OptimizationStore>()
+                    .AddSingleton<OptimizationQueue>();
+            }
+
             // 启动时检查依赖和生命周期配置，避免到第一次解析或下载时才发现漏注册。
             var provider = services.BuildServiceProvider(
                 new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true }
@@ -109,8 +113,8 @@ public partial class App : Application
             // 本地清单只接受已绑定的内部请求，不参与网址和分享文案的认领。
             var local = provider.GetRequiredService<ManifestDownloads>();
             provider.GetRequiredService<Sites>().All.Add(local.Id, local);
-            var scratch = provider.GetRequiredService<ClipScratch>();
-            _ = Task.Run(scratch.Recover);
+            if (provider.GetService<ClipScratch>() is { } scratch)
+                _ = Task.Run(scratch.Recover);
             desktop.Exit += (_, _) => provider.Dispose();
             desktop.MainWindow = provider.GetRequiredService<MainWindow>();
         }
