@@ -88,7 +88,7 @@ var budget = new Bandwidth();
 budget.Configure(2, 0);
 var handler = new Mock();
 using var resolver = new SubscriptionSources(budget, handler);
-var source = resolver.Open(SubscriptionSources.Featured);
+var source = resolver.Open("https://gitee.com/crownclowngx/download-resource/blob/master/PIRSA.json");
 var index = await source.Check(null, default);
 var same = await source.Check(index, default);
 Check(handler.Count == 3 && same.Items.Single().Version.ContentId == index.Items.Single().Version.ContentId,

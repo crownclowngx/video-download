@@ -16,7 +16,9 @@
 
 [我的订阅](design/screens/subscriptions.png)集中管理更新。启动时默认后台检查，发现新版本时资源库会亮点提示。点齿轮可复制发布地址、更换来源、设置自动更新或取消订阅。没有轻量版本信息时，默认需点击「下载并比较」。退订后仍能打开本地 JSON。
 
-在「资源库 → 推荐课程库」点击「下载清单」即可获取 [PIRSA 双语课程](https://gitee.com/crownclowngx/download-resource/blob/master/PIRSA.json)。不用安装 Git 或登录。清单可离线阅读，视频和课件在课程目录中另选。「检查更新」只检查版本与文件目录，点击时钟图标可查看最近的提交和恢复历史版本。详见[推荐课程库](docs/subscriptions/recommended.md)。
+在「资源库 → 推荐课程库」点击「检查更新」，即可发现 [Gitee 资源仓库](https://gitee.com/crownclowngx/download-resource/tree/master) 中新增的课程。首次检查读取清单信息，后续复用未变化的清单。点击「下载清单」后可离线阅读，点击时钟图标可查看最近的提交和恢复历史版本。详见[推荐课程库](docs/subscriptions/recommended.md)。
+
+SLMath 清单中，点击主题旁的「下载列表 → 综合」可预览或单独保存 `综合.md`，包含该主题的讲题、讲者、时长和资料链接。也可在大类上选择「综合」，按主题分别生成。文档由本地清单生成，无需访问 Vimeo。视频下载能力见下表。
 
 也可以「新建清单」或打开[流体力学示例](docs/subscriptions/fluids.json)。已有清单点「编辑」后，按 Ctrl+S 保存到原文件，资源库仍是一行。未完成的编辑自动暂存，重启后可以继续。需要独立文件时用「另存为」。详见[清单使用说明](docs/subscriptions/local-manifest-plan.md)。
 

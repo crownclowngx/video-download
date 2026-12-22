@@ -12,8 +12,15 @@ public interface IManifestFileSource
 // 资源库内部入口不参与外部地址、账号列表或再次收藏。
 public interface ILibraryCatalog : ISite { }
 
+public interface IManifestOverview
+{
+    bool Applies(Manifest document, ManifestNode group);
+    string Render(Manifest document, ManifestNode group);
+}
+
 /// <summary>仅由本地清单和已绑定的历史进入。文件始终由原站点检查和下载。</summary>
-public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, InputResolver resolver) : ILibraryCatalog
+public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, InputResolver resolver,
+    IManifestOverview? overview = null) : ILibraryCatalog
 {
     private const string Folder = "manifest:path";
     private const string SiteId = "local-manifest";
@@ -68,12 +75,27 @@ public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, Inpu
         if (target == null) throw new InvalidDataException("清单中找不到原条目。");
         parents.Reverse();
         var bindings = new List<string?>();
+        var summaries = new List<string>();
         Node? Build(ManifestNode item)
         {
             token.ThrowIfCancellationRequested();
             if (item.Type == "group")
             {
                 var group = Directory(item);
+                var subject = overview?.Applies(entry.Document, item) == true ? item :
+                    item == target && parents.FirstOrDefault() is { } parent &&
+                    overview?.Applies(entry.Document, parent) == true ? parent : null;
+                if (subject != null)
+                {
+                    var location = Fingerprint(subject.Id);
+                    var id = "overview:" + location;
+                    var key = $"{entry.Key:N}:{entry.LastHash}:{location}";
+                    summaries.Add(id);
+                    group.Children.Add(new Node(id, "综合")
+                    {
+                        File = new(Id, key, "综合", "md", "", "", "overview") { Previewable = true }
+                    });
+                }
                 foreach (var child in item.Children!)
                     if (Build(child) is { } node) group.Children.Add(node);
                 return group.Children.Count == 0 ? null : group;
@@ -109,20 +131,51 @@ public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, Inpu
         }
 
         var selected = Build(target) ?? throw new InvalidDataException("当前目录没有资源入口。");
+        if (summaries.Count > 0) bindings.AddRange(summaries);
         var signature = ManifestLibrary.Hash(JsonSerializer.SerializeToUtf8Bytes(bindings));
         if (parts.Length == 5 && parts[4] != signature)
             throw new InvalidDataException("原入口处理方已变化，请从清单重新选择。");
         var origin = parts.Length == 4 ? input + ":" + signature : input;
+        List<Scope> scopes = [new("全部选择", selected.Id)];
+        if (summaries.Count > 0) scopes.Add(new("综合", [.. summaries]));
         var catalog = new Catalog(Id, selected.Title, origin, null, selected, selected.Id,
-            [selected.Id], [new("全部选择", selected.Id)], parents.Count == 0 && selected.Folder != null
+            [selected.Id], [.. scopes], parents.Count == 0 && selected.Folder != null
                 ? [KeepFolders] : []);
         return Task.FromResult(WithFolders(catalog, parents));
     }
 
     private static Node Directory(ManifestNode item) => new("item:" + item.Id, item.Title) { Folder = Folder };
 
-    public Task<Availability> Inspect(Resource file, Options options, CancellationToken token) =>
-        throw new NotSupportedException();
-    public Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
-        CancellationToken token) => throw new NotSupportedException();
+    private string Overview(ResourceRef file, Options options, string extension, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (overview == null || file.Site != Id || options != new Options() ||
+            !extension.Equals("md", StringComparison.OrdinalIgnoreCase) ||
+            file.Key.Split(':') is not [var owner, var hash, var location] ||
+            !Guid.TryParseExact(owner, "N", out var key))
+            throw new InvalidDataException("清单综合资料仅支持 Markdown。");
+        var document = library.ReadVersion(key, hash);
+        var group = document.Outline().Select(p => p.Node).FirstOrDefault(n =>
+            n.Type == "group" && Fingerprint(n.Id) == location);
+        if (group == null || !overview.Applies(document, group))
+            throw new InvalidDataException("清单中的综合资料已变化，请重新选择。");
+        return overview.Render(document, group);
+    }
+
+    public Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
+    {
+        var text = Overview(file.Reference, options, file.Extension, token);
+        return Task.FromResult(new Availability(Bytes: Encoding.UTF8.GetByteCount(text), Extension: "md"));
+    }
+
+    public Task<FilePreview?> Preview(Resource file, Options options, CancellationToken token) =>
+        Task.FromResult<FilePreview?>(new(Text: Overview(file.Reference, options, file.Extension, token)));
+
+    public async Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
+        CancellationToken token)
+    {
+        var text = Overview(output.File, output.Options, Path.GetExtension(output.Path).TrimStart('.'), token);
+        progress.Report(new("生成综合资料"));
+        await File.WriteAllTextAsync(output.Path, text, token);
+    }
 }

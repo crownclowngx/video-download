@@ -54,7 +54,7 @@ public partial class MainWindow : Window
 
     public MainWindow(Sites sites, DownloadQueue queue, IUserWorkspace workspace, MediaTools mediaTools,
         InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary, ManifestLibrary manifests,
-        IExtractionManagement? extraction = null, Recommendations? recommendations = null,
+        IExtractionManagement? extraction = null, RecommendedCourses? recommendations = null,
         Subscriptions? subscriptions = null)
     {
         this.manifests = manifests;

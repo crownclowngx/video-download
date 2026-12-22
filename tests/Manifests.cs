@@ -16,6 +16,7 @@ using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Manifests;
+using VideoDownload.Providers.Slmath;
 
 static void Check(bool success, string label)
 {
@@ -145,17 +146,26 @@ try
         { UseHeadlessDrawing = false }).SetupWithoutStarting();
     var ui = new LocalData(local.Location("desktop"));
     var shelf = new ManifestLibrary(new ManifestFiles(ui));
+    var topicPath = ui.Location("slmath.json");
+    File.WriteAllBytes(topicPath, ManifestFormat.Export(new Manifest
+    {
+        SchemaVersion = 1, Id = "slmath-2026", Title = "SLMath",
+        Items = [new ManifestNode { Id = "topic-1", Type = "group", Title = "几何测度论",
+            Children = [new ManifestNode { Id = "video-1", Type = "source", Title = "第一讲",
+                Url = "https://player.vimeo.com/video/1234", DescriptionText = "讲者与时长" }] }]
+    }));
+    var slmath = shelf.Open(topicPath);
     shelf.Open(file);
     var workspace = new Workspace(new WorkspaceFile(ui), new OutputStorage());
     var temp = new TemporaryCleanup(workspace, new TemporaryDirectory());
     var sites = new Sites([new Books()], []);
     var resolver = new InputResolver(sites);
-    var downloads = new ManifestDownloads(shelf, sites, resolver);
+    var downloads = new ManifestDownloads(shelf, sites, resolver, new SlmathOverview());
     sites.All.Add(downloads.Id, downloads);
     var queue = new DownloadQueue(sites, workspace, temp);
     var demo = new DemoPublication();
-    var recommendations = new Recommendations(demo, new PublicationStore(ui), shelf);
-    var subscriptions = new Subscriptions(demo, new PublicationStore(ui), shelf, recommendations);
+    var subscriptions = new Subscriptions(demo, new PublicationStore(ui), shelf);
+    var recommendations = new RecommendedCourses(demo, new PublicationStore(ui), subscriptions);
     var window = new MainWindow(sites, queue, workspace, new MediaTools(ui, workspace.Preferences),
         resolver, new Bandwidth(), temp, shelf, recommendations: recommendations, subscriptions: subscriptions);
     window.Show();
@@ -191,6 +201,16 @@ try
         using var frame = window.CaptureRenderedFrame() ?? throw new Exception("渲染失败");
         frame.Save(Path.Combine(output, name + ".png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
     }
+    Click("资源库");
+    Click("阅读");
+    Click("下载列表 几何测度论");
+    Click("综合");
+    Click("预览 综合 综合");
+    Check(Visible<TextBlock>().Any(t => t.Text?.Contains("讲者与时长") == true) && queue.Jobs.Count == 0,
+        "SLMath 可单选并预览综合文档，无需解析视频");
+    Click("关闭");
+    Click("返回清单");
+    shelf.Remove(shelf.Entries.Single(e => e.Key == slmath.Key));
     Click("资源库");
     Click("阅读");
     Check(!Visible<SelectableTextBlock>().Any(), "首次阅读只显示顶层目录");
@@ -293,7 +313,7 @@ try
     Screen("courses-history");
     Click("关闭");
     Click("全部更新（1）");
-    Check(recommendations.Find("books")!.Document.Revision == "2", "批量更新按已安装版本核对");
+    Check(subscriptions.Find(demo.Key)!.Document.Revision == "2", "批量更新按已安装版本核对");
     Click("打开");
     Click("编辑");
     Click("清单信息");
@@ -304,7 +324,7 @@ try
     Click("检查更新");
     Click("查看差异");
     Click("确认更新");
-    Check(recommendations.Find("books")!.Document is { Title: "本地书单", Revision: "3" }, "新版保留本地编辑");
+    Check(subscriptions.Find(demo.Key)!.Document is { Title: "本地书单", Revision: "3" }, "新版保留本地编辑");
     Click("资源库");
     Click("添加订阅");
     Field("课程源地址").Text = "invalid";
@@ -371,10 +391,11 @@ sealed class Books : ISite, IManifestFileSource
         CancellationToken token) => throw new NotSupportedException();
 }
 
-sealed class DemoPublication(string address = "https://github.com/example/books/blob/main/books.json") : IPublicationSource, ISubscriptionResolver
+sealed class DemoPublication(string address = "https://github.com/example/books/blob/main/books.json") : IPublicationSource, ISubscriptionResolver, IRecommendationDirectory
 {
     public int Number = 1;
     public string Key => address;
+    string IRecommendationDirectory.Key => "https://example.org/directory";
     public bool HasHistory => address.Contains("github.com");
     public IPublicationSource Open(string url, string? digest = null) =>
         !url.StartsWith("https://") ? throw new InvalidDataException("请输入公开链接。") :
@@ -387,7 +408,7 @@ sealed class DemoPublication(string address = "https://github.com/example/books/
     private static Edition Version(int n) => new($"abcd000{n}", n.ToString(), Data(n).Length, $"2026-12-0{n}", "更新阅读目录");
     public Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct) =>
         Task.FromResult(new PublicationIndex(Number.ToString(), null, DateTimeOffset.Parse("2026-12-21T09:30:00+08:00"),
-            [new Recommendation("books", "数学经典著作选读", "开放学习小组", "按年代编排  ·  文献与导读", Version(Number))]));
+            [new Recommendation("books", "数学经典著作选读", "开放学习小组", "按年代编排  ·  文献与导读", Version(Number), Key)]));
     public Task<Edition[]> History(string id, Edition current, CancellationToken ct) =>
         Task.FromResult(Enumerable.Range(1, Number).Reverse().Select(Version).ToArray());
     public Task<Edition> Resolve(string id, Edition edition, CancellationToken ct) => Task.FromResult(edition);

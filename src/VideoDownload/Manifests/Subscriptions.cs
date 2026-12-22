@@ -12,14 +12,14 @@ public sealed class Subscription(Recommendations catalog)
 
 /// <summary>按规范化后的发布地址隔离订阅。同一清单的工作文件、个人编辑和历史仍归原资源库条目所有。</summary>
 public sealed class Subscriptions(ISubscriptionResolver resolver, IPublicationStore store,
-    ManifestLibrary library, Recommendations featured)
+    ManifestLibrary library)
 {
     private readonly Dictionary<string, Subscription> sources = new(StringComparer.Ordinal);
 
     public Recommendations Open(string address, string? digest = null)
     {
         var source = resolver.Open(address, digest);
-        return source.Key == featured.Address ? featured : new Recommendations(source, store, library);
+        return new Recommendations(source, store, library);
     }
 
     public ShelfEntry? Find(string address) => library.Entries.FirstOrDefault(e => e.Installed?.Source == address);

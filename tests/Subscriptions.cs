@@ -24,12 +24,12 @@ try
     var budget = new Bandwidth();
     budget.Configure(3, 0);
     using var resolver = new SubscriptionSources(budget, http);
-    Subscriptions Start() => new(resolver, store, library,
-        new Recommendations(resolver.Open(SubscriptionSources.Featured), store, library));
+    Subscriptions Start() => new(resolver, store, library);
+    const string featured = "https://gitee.com/crownclowngx/download-resource/blob/master/PIRSA.json";
     var subs = Start();
     var a = "https://courses.example.org/file.json";
     var b = "https://cdn.example.org/file.json";
-    Check(subs.Open(SubscriptionSources.Featured.Replace("blob", "raw")).Address == SubscriptionSources.Featured,
+    Check(subs.Open(featured.Replace("blob", "raw")).Address == featured,
         "Gitee 的原始地址与文件页指向同一订阅");
     var git = subs.Open("https://raw.githubusercontent.com/Owner/Book/refs/heads/main/classes/A.json");
     Check(git.Address == "https://github.com/owner/book/blob/main/classes/A.json", "GitHub 地址规范化");

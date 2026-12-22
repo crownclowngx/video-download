@@ -10,7 +10,6 @@ namespace VideoDownload.Infrastructure.Network;
 public sealed class SubscriptionSources(ITransferBudget budget, HttpMessageHandler? handler = null)
     : ISubscriptionResolver, IDisposable
 {
-    public const string Featured = "https://gitee.com/crownclowngx/download-resource/blob/master/PIRSA.json";
     private readonly HttpClient client = new(handler ?? PublicMediaHandler.PublicTransport());
     public void Dispose() => client.Dispose();
 

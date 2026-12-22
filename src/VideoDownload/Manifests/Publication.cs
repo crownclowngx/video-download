@@ -4,7 +4,8 @@ namespace VideoDownload.Manifests;
 
 public sealed record Edition(string Revision, string ContentId, long Bytes, string Date, string Note,
     string? Validator = null, bool MetadataOnly = false);
-public sealed record Recommendation(string Id, string Title, string Publisher, string Summary, Edition Version);
+public sealed record Recommendation(string Id, string Title, string Publisher, string Summary, Edition Version,
+    string? Address = null, string[]? Tags = null);
 public sealed record PublicationIndex(string Revision, string? Validator, DateTimeOffset Checked, Recommendation[] Items);
 public sealed record RemoteFile(Edition Version, byte[] Bytes);
 public sealed record SubscriptionOptions(bool Startup = true, bool Automatic = false, bool FullCheck = false, string? Digest = null);
@@ -34,22 +35,23 @@ public interface IPublicationStore
     string NewPath();
 }
 
-public sealed record CourseListing(string Id, string Title, string Publisher, string Summary);
-
-public sealed class Recommendations(IPublicationSource source, IPublicationStore store, ManifestLibrary library,
-    CourseListing? listing = null)
+public sealed class Recommendations(IPublicationSource source, IPublicationStore store, ManifestLibrary library)
 {
     public string Address => source.Key;
     public bool HasHistory => source.HasHistory;
     public PublicationIndex? Index { get; private set; }
-    public void Load() => Index = Describe(store.Load(source.Key));
-    private PublicationIndex? Describe(PublicationIndex? index) =>
-        listing == null || index?.Items is not [var item] ? index :
-            index with { Items = [new(listing.Id, listing.Title, listing.Publisher, listing.Summary, item.Version)] };
+    public void Load() => Index = store.Load(source.Key);
+
+    internal void FromDirectory(Recommendation item, DateTimeOffset check)
+    {
+        if (Index != null && (Index.Checked > check ||
+            Index.Checked == check && Index.Items is [var current] && current == item)) return;
+        Index = new(item.Version.Revision, null, check, [item]);
+    }
 
     public async Task Check(CancellationToken ct)
     {
-        var index = Describe(await source.Check(Index, ct))!;
+        var index = await source.Check(Index, ct);
         ct.ThrowIfCancellationRequested();
         if (index.Items.Length == 0) throw new InvalidDataException("发布地址没有可用清单，已保留本地内容。");
         if (index.Items is [var candidate] && candidate.Version.Validator != null &&
@@ -80,7 +82,7 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
             var index = await source.Check(null, ct).ConfigureAwait(false);
             version = index.Items.Single().Version;
         }
-        return await Read(listing?.Id, version, ct).ConfigureAwait(false);
+        return await Read(null, version, ct).ConfigureAwait(false);
     }
 
     public async Task<InstalledEdition> Fetch(Recommendation item, Edition version, CancellationToken ct)
@@ -102,8 +104,8 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
     internal void Remember(InstalledEdition release)
     {
         var doc = release.Original;
-        var index = Describe(new PublicationIndex(release.Version.Revision, null, DateTimeOffset.Now,
-            [new(doc.Id, doc.Title, doc.Author ?? "", "", release.Version)]))!;
+        var index = new PublicationIndex(release.Version.Revision, null, DateTimeOffset.Now,
+            [new(doc.Id, doc.Title, doc.Author ?? "", "", release.Version)]);
         store.Save(source.Key, index);
         Index = index;
     }

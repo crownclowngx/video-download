@@ -108,6 +108,18 @@ public sealed partial class ManifestLibrary(IManifestFiles files)
         return entry;
     }
 
+    // 队列可在重启后按清单编号读取已确认版本，不依赖阅读器当前打开的内容。
+    internal Manifest ReadVersion(Guid key, string hash)
+    {
+        var entry = JsonSerializer.Deserialize<ShelfEntry>(files.Load(key), ManifestFormat.Json);
+        if (entry?.Key == key && entry.Source != null && entry.LastHash == hash)
+        {
+            var bytes = files.Read(entry.Source);
+            if (Hash(bytes) == hash) return ManifestFormat.Parse(bytes);
+        }
+        throw new InvalidDataException("原清单已变化，请重新打开并核对综合资料。");
+    }
+
     public void Refresh(ShelfEntry entry)
     {
         if (entry.Source == null) return;

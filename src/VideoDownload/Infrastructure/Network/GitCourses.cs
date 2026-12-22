@@ -14,7 +14,7 @@ internal sealed class GitCourses(SubscriptionSources http, string host, string r
         "https://gitee.com/api/v5/repos/") + repo + "/";
     private readonly string file = string.Join('/', path.Select(Uri.EscapeDataString));
     public string Key => $"https://{host}/{repo}/blob/{branch}/{file}";
-    private static string ObjectId(string? value) =>
+    internal static string ObjectId(string? value) =>
         value != null && Regex.IsMatch(value, @"\A[0-9a-f]{40}\z") ? value :
             throw new InvalidDataException("无效的版本标识。");
 

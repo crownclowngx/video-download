@@ -13,6 +13,7 @@ using VideoDownload.Providers.Bimsa;
 using VideoDownload.Providers.NetEase;
 using VideoDownload.Providers.Open163;
 using VideoDownload.Providers.Pirsa;
+using VideoDownload.Providers.Slmath;
 using VideoDownload.Providers.Study163;
 using VideoDownload.Providers.YouTube;
 using VideoDownload.Providers.Vimeo;
@@ -38,13 +39,11 @@ public partial class App : Application
                 .AddSingleton(LocalData.Default())
                 .AddSingleton<IManifestFiles, ManifestFiles>()
                 .AddSingleton<ManifestLibrary>()
-                .AddSingleton<ISubscriptionResolver, SubscriptionSources>()
+                .AddSingleton<SubscriptionSources>()
+                .AddSingleton<ISubscriptionResolver>(p => p.GetRequiredService<SubscriptionSources>())
                 .AddSingleton<IPublicationStore, PublicationStore>()
-                .AddSingleton(p => new Recommendations(
-                    p.GetRequiredService<ISubscriptionResolver>().Open(SubscriptionSources.Featured),
-                    p.GetRequiredService<IPublicationStore>(), p.GetRequiredService<ManifestLibrary>(),
-                    new("pirsa-courses", "PIRSA 物理课程 / Physics Courses", "Perimeter Institute",
-                        "按主题与开课年份编排  ·  中英双语  ·  视频与课件")))
+                .AddSingleton<IRecommendationDirectory, GiteeDirectory>()
+                .AddSingleton<RecommendedCourses>()
                 .AddSingleton<Subscriptions>()
                 .AddSingleton<IWorkspaceStore, WorkspaceFile>()
                 .AddSingleton<IOutputStorage, OutputStorage>()
@@ -87,6 +86,7 @@ public partial class App : Application
                 .AddSingleton(new InputRouting(WebInputs.Candidates, Specialized: [YouTubeSite.SiteId]))
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()
+                .AddSingleton<IManifestOverview, SlmathOverview>()
                 .AddSingleton<ManifestDownloads>()
                 .AddSingleton<DownloadQueue>()
                 .AddSingleton<MainWindow>();

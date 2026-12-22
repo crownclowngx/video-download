@@ -10,7 +10,7 @@ namespace VideoDownload;
 
 public partial class MainWindow
 {
-    private readonly Recommendations? recommendations;
+    private readonly RecommendedCourses? recommendations;
     private bool showRecommended;
     private int courseFilter;
     private string courseQuery = "", courseNotice = "";
@@ -30,11 +30,7 @@ public partial class MainWindow
     private async Task CheckCourses()
     {
         var catalog = recommendations!;
-        if (subscriptions?.Find(catalog.Address) is { } entry)
-        {
-            await CheckSubscriptions([entry]);
-            return;
-        }
+        var known = catalog.Index?.Items.Select(i => i.Address).ToHashSet();
         courseNotice = "";
         var checkedIndex = false;
         await Run("正在检查课程清单…", async ct =>
@@ -45,8 +41,10 @@ public partial class MainWindow
         if (closing || !checkedIndex) return;
         if (message.Length == 0 && catalog.Index is { } index)
         {
-            var n = index.Items.Count(catalog.Changed);
-            courseNotice = n == 0 ? "未发现可用更新" : $"{n} 份清单可更新";
+            var n = catalog.Rows().Count(r => r.Changed);
+            var added = known == null ? 0 : index.Items.Count(i => !known.Contains(i.Address));
+            courseNotice = added > 0 ? $"新增 {added} 份清单，{n} 份可更新" :
+                n == 0 ? "未发现可用更新" : $"{n} 份清单可更新";
             Draw();
         }
     }
@@ -77,16 +75,15 @@ public partial class MainWindow
 
     private Control RecommendedPage()
     {
-        var catalog = recommendations!;
-        var index = catalog.Index;
-        var all = index?.Items ?? [];
-        var updates = all.Where(catalog.Changed).Where(c => catalog.Find(c.Id) is
+        var index = recommendations!.Index;
+        var all = recommendations.Rows().ToArray();
+        var updates = all.Where(r => r.Changed && r.Entry is
             { Modified: false, Working: null, Error: null, Installed.Pinned: false }).ToArray();
         var actions = H(8);
         if (subscriptions != null) actions.Children.Add(B("我的订阅", ShowSubscriptions, "", "muted"));
         actions.Children.Add(B("检查更新", () => _ = CheckCourses(), "retry", updates.Length == 0 ? "primary" : "outline"));
         if (updates.Length > 0) actions.Children.Add(B($"全部更新（{updates.Length}）", () =>
-            _ = UpdateAll(updates.Select(item => (catalog, item)).ToArray()), "", "primary"));
+            _ = UpdateAll(updates.Select(row => (row.Catalog, row.Item)).ToArray()), "", "primary"));
         var title = V(5, T("推荐课程库", 23, "Text", true), T("下载清单后可离线浏览，视频和课件按需下载。", 13, "SecondaryText"));
         title.VerticalAlignment = VerticalAlignment.Center;
         var header = Col("Auto,*,Auto", B("", () => Navigate(2), "back", "muted", "返回资源库"), Pad(title, 10), actions);
@@ -101,10 +98,9 @@ public partial class MainWindow
         {
             list.Children.Clear();
             tabs.Children.Clear();
-            var matches = all.Where(i => $"{i.Title} {i.Publisher} {i.Summary} {i.Id}".Contains(courseQuery,
-                StringComparison.OrdinalIgnoreCase)).ToArray();
-            Recommendation[][] groups = [matches, matches.Where(i => catalog.Find(i.Id) != null).ToArray(),
-                matches.Where(catalog.Changed).ToArray()];
+            var matches = all.Where(row => row.Matches(courseQuery)).ToArray();
+            CourseRow[][] groups = [matches, matches.Where(r => r.Entry != null).ToArray(),
+                matches.Where(r => r.Changed).ToArray()];
             string[] names = ["全部", "已下载", "可更新"];
             for (var i = 0; i < groups.Length; i++)
             {
@@ -116,7 +112,7 @@ public partial class MainWindow
                     Fill();
                 }, "", courseFilter == i ? "soft" : "muted"));
             }
-            foreach (var item in groups[courseFilter])
+            foreach (var (catalog, item) in groups[courseFilter])
             {
                 var entry = catalog.Find(item.Id);
                 var changed = catalog.Changed(item);
