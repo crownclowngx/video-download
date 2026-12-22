@@ -48,16 +48,17 @@ public sealed class CourseHttp(ITransferBudget budget, HttpMessageHandler? handl
                 memory.Write(buffer, 0, n);
             }
             return Encoding.UTF8.GetString(memory.GetBuffer(), 0, (int)memory.Length);
-        }, ct);
+        }, ct, TransferPurpose.Metadata);
 
     internal async Task<T> Read<T>(Uri uri, Uri referer, CookieContainer? jar, HttpContent? body,
-        RangeHeaderValue? range, string? etag, Func<HttpResponseMessage, Task<T>> consume, CancellationToken ct)
+        RangeHeaderValue? range, string? etag, Func<HttpResponseMessage, Task<T>> consume, CancellationToken ct,
+        TransferPurpose purpose = TransferPurpose.Download)
     {
         for (int hop = 0; hop < 5; hop++)
         {
             if (jar == null)
                 uri = Asset(uri);
-            using var slot = await budget.Acquire(uri.IdnHost, ct);
+            using var slot = await budget.Acquire(uri.IdnHost, ct, purpose);
             using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, uri) { Content = body };
             request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
             request.Headers.Referrer = referer;

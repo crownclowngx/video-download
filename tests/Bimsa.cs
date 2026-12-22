@@ -273,7 +273,7 @@ sealed class Budget : ITransferBudget, IDisposable
     public int MiB => 0;
     public long Bytes;
     public bool Busy;
-    public Task<IDisposable> Acquire(string host, CancellationToken ct)
+    public Task<IDisposable> Acquire(string host, CancellationToken ct, TransferPurpose purpose)
     {
         if (Busy || host != "bimsa.net") throw new Exception("响应未释放或主机不符");
         Busy = true;

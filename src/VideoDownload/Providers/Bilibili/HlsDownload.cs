@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using VideoDownload.Infrastructure.Media;
+using VideoDownload.Infrastructure.Network;
 
 namespace VideoDownload.Providers.Bilibili;
 
@@ -15,7 +16,7 @@ public sealed partial class BiliSite
 
     private async Task<HlsPlaylist> ReadHls(Uri uri, CancellationToken ct)
     {
-        var (bytes, finalUri) = await transfer.ReadAssetResponse(uri, ct, redirects: true);
+        var (bytes, finalUri) = await transfer.ReadAssetResponse(uri, ct, redirects: true, purpose: TransferPurpose.Metadata);
         return HlsPlaylist.Parse(finalUri, Decode(bytes));
     }
 

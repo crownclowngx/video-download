@@ -1,14 +1,12 @@
 namespace VideoDownload.Infrastructure.Network;
 
 /// <summary>全局响应流按主机排队。重定向、退避和本地媒体处理都在租约外执行。</summary>
-internal sealed class ConnectionBudget
+internal sealed class ConnectionBudget(int capacity, int perHost)
 {
     private readonly object sync = new();
     private readonly Dictionary<string, int> hosts = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Waiter> waiting = [];
     private int active;
-    private int capacity = 4;
-    private int perHost = 2;
 
     private sealed record Waiter(string Host, TaskCompletionSource<IDisposable> Ready);
     private sealed class Lease(ConnectionBudget owner, string host) : IDisposable
@@ -21,12 +19,12 @@ internal sealed class ConnectionBudget
         }
     }
 
-    public void Configure(int parallel, int hostLimit = 2)
+    public void Configure(int parallel, int hostLimit)
     {
         lock (sync)
         {
-            capacity = Math.Max(4, parallel);
-            perHost = Math.Clamp(hostLimit, 2, 4);
+            capacity = parallel;
+            perHost = hostLimit;
             Dispatch();
         }
     }

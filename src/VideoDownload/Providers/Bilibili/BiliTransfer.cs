@@ -370,15 +370,15 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
         }
     }
 
-    // 附件和播放列表沿用解压客户端及大小上限，与媒体共用请求配额、读超时和冷却。
+    // 附件和播放列表沿用解压客户端及大小上限，与媒体共用读超时和主机冷却。
     internal async Task<(byte[] Bytes, Uri FinalUri)> ReadAssetResponse(Uri uri, CancellationToken ct,
-        bool redirects = false)
+        bool redirects = false, TransferPurpose purpose = TransferPurpose.Download)
     {
         for (var attempt = 0; ; attempt++)
         {
             try
             {
-                using var lease = await Send(uri, null, null, ct, redirects);
+                using var lease = await Send(uri, null, null, ct, redirects, purpose);
                 lease.Response.EnsureSuccessStatusCode();
                 await using var stream = await lease.Response.Content.ReadAsStreamAsync(ct);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -403,7 +403,8 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
     }
 
     private async Task<MediaResponse> Send(Uri uri, RangeHeaderValue? range,
-        RangeConditionHeaderValue? condition, CancellationToken ct, bool redirects = true)
+        RangeConditionHeaderValue? condition, CancellationToken ct, bool redirects = true,
+        TransferPurpose purpose = TransferPurpose.Download)
     {
         var client = range == null ? api.Client : api.MediaClient;
         for (var hops = 0; ; hops++)
@@ -413,7 +414,7 @@ public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth,
             request.Headers.IfRange = condition;
             if (range != null)
                 request.Headers.AcceptEncoding.ParseAdd("identity");
-            var slot = await AcquireHost(uri.Host, ct);
+            var slot = await AcquireHost(uri.Host, ct, purpose);
             HttpResponseMessage response;
             try
             {

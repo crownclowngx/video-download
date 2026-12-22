@@ -38,6 +38,15 @@
 
 [Bandwidth](../src/VideoDownload/Infrastructure/Network/Bandwidth.cs) 由应用单例提供。窗口初始化和设置修改时应用并发与总限速。网络策略通过构造函数接收同一个 `ITransferBudget`，按响应流申请主机配额、按实际字节计费。站点可降低自身并发。队列按 [JobRotation](../src/VideoDownload/Core/JobRotation.cs) 轮转，任务数与每个任务的文件数分别限制。仅同一处理方明确允许时，才在一个任务中并行处理多个文件。每个文件独占运行令牌、断点和发布记录，暂停与关窗会取消对应的全部运行实例。播放协议、分块大小、源的版本校验和重试策略留在站点内部。媒体工具在每个外部进程执行期间持有独立处理槽。
 
+共享 HTTP 预算按用途分别排队，避免长时间下载占满解析所需的全局或同主机名额。两类响应按需申请，互不借用，共用字节限速。重定向先释放旧响应，再按原用途向目标主机申请。
+
+| 用途 | 全局上限 | 同主机上限 | 适用请求 |
+| --- | --- | --- | --- |
+| 下载（默认） | 4 与同时下载任务数取较大值，桌面最多 5 | 跟随每文件并发分块设置，最少 2、最多 4 | 完整文件、附件、媒体分块和分片 |
+| 解析（`TransferPurpose.Metadata`） | 2 | 1 | BIMSA 和 PIRSA 页面及文件头预检、网易课程接口、网易和 B 站播放列表、订阅目录与版本查询 |
+
+例如同时下载四份同主机课件时，仍能核对该主机的另一份课件，并在另一主机读取讲次页。两项解析都占用时，后续解析只等待解析名额。共享预算仅统计经 `ITransferBudget` 申请的响应。运行 [协议回归](../tests/Protocols.cs) 验证两类配额、取消和补位。
+
 完成、跳过或移除未完成文件后，队列把待清理记录与状态一起保存。记录由输出 ID 和目标文件路径组成，私有目录统一由 [TemporaryDirectory](../src/VideoDownload/Infrastructure/Storage/TemporaryDirectory.cs) 推导。队列通过 [ITemporaryStorage](../src/VideoDownload/Core/ITemporaryStorage.cs) 定位暂存并等待清理退出。快照保存成功且登记清理占用后即可通知调度补位。设置和队列共用 [TemporaryCleanup](../src/VideoDownload/Core/TemporaryCleanup.cs)，清理时复查活跃引用、目录边界和链接。清理失败时保留登记，用户可在设置中核对和重试。
 
 选择会话按批次补全已定位的普通分支。用户改变勾选、类型或登录身份后应重新计算待加载范围。身份恢复和缺失路径按页复查。独立目录样本见 [通用回归](../tests/Protocols.cs)，选中范围与缓存的性能数据见 [阶段 C 验收记录](bilibili/phase-c-verification.md)。
@@ -86,6 +95,8 @@
 **BIMSA 单文件。** [BimsaSite](../src/VideoDownload/Providers/Bimsa/BimsaSite.cs) 将官网播放器明确声明的公开合轨 MP4 作为本站唯一播放源直接保存。播放页与视频接口输入统一到规范播放页，预检和执行分别复查讲次。此特例不适用于其他站点和通用提取器，不猜测原文件或备用地址。公开 PDF、PPTX 使用独立课件链接，去掉随机查询参数，保留原后缀。两类资源均为访客固定文件，按类别区分稳定引用，中断后确认重下。详见[取址与验收](bimsa/download-investigation.md)。
 
 **PIRSA 单文件。** [PirsaSite](../src/VideoDownload/Providers/Pirsa/PirsaSite.cs) 识别八位讲次页与独立 PDF 直链，保留前导零。视频和课件各自默认选中一个文件，分别使用 `v1:video:编号` 和 `v1:pdf:编号`。视频解析、预检和执行都核对规范页及官网播放器声明的唯一同编号公开 MP4。仅为 PIRSA 的这一固定播放源开放直接保存，缺失、歧义或地址变化立即失败，不猜地址、不转交。PDF 预检与下载独立访问课件主机。本地 PIRSA 课程目录 `课程分类/PIRSA.json` 使用本地清单 v1，合集页作为参考网页，讲次页和 PDF 各自作为资源入口。打开目录只读本地数据。清单整体限制为 8 MiB、25000 个节点和 16 层。
+
+PIRSA 和 BIMSA 各自允许同一任务内的多个文件并行下载。清单入口按实际文件处理方判断，混合处理方仍遵循队列限制。若要让同一任务的四份同主机课件同时传输，「每个任务同时下载」和「每个文件并发分块」都需设为 4。后者影响共享主机上限，固定文件本身仍只用一个完整响应。
 
 PIRSA 和 BIMSA 复用 [FixedFileHttp](../src/VideoDownload/Infrastructure/Network/FixedFileHttp.cs) 和 [PDF 尾标记校验](../src/VideoDownload/Providers/FixedFileValidation.cs)。各自限定可请求的地址与文件头，传输层禁用重定向和 Cookie，按实际主机申请共享预算。预检仅读取文件头，下载使用完整响应，中断后确认重下。视频交由 MediaTools 校验本地容器及音视频轨道。运行 [离线用例](../tests/Pirsa.cs) 或 `dotnet run --file tests/PirsaPublic.cs -c Release -- --download` 复查两个公开样例，后者需可用的媒体工具，省略 `-- --download` 只预检。
 

@@ -121,7 +121,8 @@ try
     handler.Pdf = "%PDF-1.7 sample\n%%EOF"u8.ToArray();
     selected.Enable(file.Kind, false);
     var report = await Preflight.Check(selected, folder.FullName, sites, workspace, default);
-    var queue = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
+    var cleanup = new TemporaryCleanup(workspace, new TemporaryDirectory());
+    var queue = new DownloadQueue(sites, workspace, cleanup);
     Check(report.Ready.Count == 1 && queue.CommitSelection(selected, report, folder.FullName) == QueueResult.Applied,
         "只选课件提交，一份清单对应一项任务");
     var job = queue.Jobs.Single();
@@ -137,6 +138,51 @@ try
         "重启后按清单稳定入口重开");
     File.AppendAllText(path, " ");
     Check(await resolver.Resolve(history, default) is InputFailure, "来源变化后停止重开并要求重新选择");
+
+    // 同一清单的四份课件同时占满下载总额和课件主机配额。
+    workspace.Data.Parallel = 1;
+    workspace.Data.FilesPerJob = workspace.Data.RangesPerFile = 4;
+    var network = new Bandwidth();
+    network.Configure(workspace.Data.Parallel, 0, workspace.Data.RangesPerFile);
+    string[] numbers = ["05010001", "05010002", "05010003", "05010004"];
+    var blocked = new BlockedDownloads(numbers);
+    using var parallel = new PirsaSite(network, new MediaTools(data, workspace.Preferences), blocked);
+    sites.All[site.Id] = parallel;
+    var batch = new Job { Site = downloads.Id, Source = job.Source, Title = "课件", Directory = folder.FullName,
+        Files = [.. numbers.Select(number => new Entry(new(
+            new(site.Id, "v1:pdf:" + number), Path.Combine(folder.FullName, number + ".pdf"), new())))] };
+    workspace.Data.Jobs.Add(batch);
+    queue.Pump();
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    try
+    {
+        Check(batch.Files.All(f => f.State == Status.Running), "清单中的 PIRSA 文件可在同一任务并行调度");
+        await blocked.AllStarted.Task.WaitAsync(deadline.Token);
+        var current = await parallel.Resolve(page, deadline.Token);
+        var video = await parallel.Inspect(current.Root.File!, new(), deadline.Token);
+        var note = await parallel.Inspect(slides.Root.File!, new(), deadline.Token);
+        Check(video.Bytes == 100 && note.Bytes == blocked.Pdf.Length && batch.Files.All(f => f.State == Status.Running),
+            "四路下载未释放时仍能解析讲次、核对视频和同主机课件");
+    }
+    finally
+    {
+        // 控制台没有桌面同步上下文，依次放行以串行保存工作区。
+        foreach (var item in batch.Files)
+        {
+            if (item.State != Status.Running) continue;
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnChanged()
+            {
+                if (item.State != Status.Running && !cleanup.Busy) finished.TrySetResult();
+            }
+            queue.Changed += OnChanged;
+            blocked.Release[Path.GetFileName(item.Output.Path)].TrySetResult();
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            queue.Changed -= OnChanged;
+        }
+    }
+    Check(queue.Idle && batch.Finished != null && batch.Files.All(f => f.State == Status.Completed
+        && File.ReadAllBytes(f.Output.Path).SequenceEqual(blocked.Pdf)), "并行课件独立校验、发布与清理");
 }
 finally { folder.Delete(true); }
 
@@ -146,7 +192,7 @@ sealed class Budget : ITransferBudget, IDisposable
     public int MiB => 0;
     public readonly List<string> Hosts = [];
     private bool busy;
-    public Task<IDisposable> Acquire(string host, CancellationToken ct)
+    public Task<IDisposable> Acquire(string host, CancellationToken ct, TransferPurpose purpose)
     {
         if (busy) throw new Exception("未释放上一响应");
         Hosts.Add(host);
@@ -157,7 +203,24 @@ sealed class Budget : ITransferBudget, IDisposable
     public void Dispose() => busy = false;
 }
 
-sealed class Responses : HttpMessageHandler
+sealed class BlockedDownloads(string[] numbers) : Responses
+{
+    public readonly Dictionary<string, TaskCompletionSource> Release = numbers.ToDictionary(n => n + ".pdf",
+        _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+    public readonly TaskCompletionSource AllStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int started;
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        if (request.RequestUri!.Host == "pdf.pirsa.org" && request.Headers.Range == null)
+        {
+            if (Interlocked.Increment(ref started) == Release.Count) AllStarted.TrySetResult();
+            await Release[request.RequestUri.Segments.Last()].Task.WaitAsync(token);
+        }
+        return await base.SendAsync(request, token);
+    }
+}
+
+class Responses : HttpMessageHandler
 {
     public const string Html = """
         <link rel="canonical" href="https://pirsa.org/05010000"><title>QFT &amp; Gravity | PIRSA</title>

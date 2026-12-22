@@ -63,7 +63,7 @@ public sealed class SubscriptionSources(ITransferBudget budget, HttpMessageHandl
                 gitHost != null && (!uri.IsDefaultPort || uri.IdnHost != gitHost &&
                     !(gitHost == "gitee.com" && uri.IdnHost == "raw.giteeusercontent.com")))
                 throw new InvalidDataException("订阅地址发生不受支持的跳转。");
-            using var lease = await budget.Acquire(uri.IdnHost, ct).ConfigureAwait(false);
+            using var lease = await budget.Acquire(uri.IdnHost, ct, TransferPurpose.Metadata).ConfigureAwait(false);
             using var req = new HttpRequestMessage(head ? HttpMethod.Head : HttpMethod.Get, uri);
             req.Headers.UserAgent.ParseAdd("Shiliu/1.0");
             if (EntityTagHeaderValue.TryParse(validator, out var tag))

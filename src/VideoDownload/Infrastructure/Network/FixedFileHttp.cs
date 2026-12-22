@@ -16,10 +16,14 @@ internal sealed class FixedFileHttp(string site, ITransferBudget budget, HttpMes
 
     public void Dispose() => http.Dispose();
 
-    private async Task<T> Read<T>(string url, bool probe,
+    private enum Request { Page, Probe, Download }
+
+    private async Task<T> Read<T>(string url, Request kind,
         Func<HttpContentHeaders, Stream, Task<T>> consume, CancellationToken ct)
     {
-        using var slot = await budget.Acquire(new Uri(url).IdnHost, ct);
+        var purpose = kind == Request.Download ? TransferPurpose.Download : TransferPurpose.Metadata;
+        using var slot = await budget.Acquire(new Uri(url).IdnHost, ct, purpose);
+        var probe = kind == Request.Probe;
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.AcceptEncoding.ParseAdd("identity");
         if (probe)
@@ -49,7 +53,7 @@ internal sealed class FixedFileHttp(string site, ITransferBudget budget, HttpMes
     }
 
     internal Task<string> Page(string url, CancellationToken ct) =>
-        Read(url, false, async (_, stream) =>
+        Read(url, Request.Page, async (_, stream) =>
         {
             using var page = new MemoryStream();
             var buffer = new byte[16384];
@@ -67,7 +71,7 @@ internal sealed class FixedFileHttp(string site, ITransferBudget budget, HttpMes
         Func<string?, ReadOnlyMemory<byte>, bool> validHeader,
         string? path, IProgress<Transfer>? progress, CancellationToken ct)
     {
-        return await Read(url, path == null, async (headers, stream) =>
+        return await Read(url, path == null ? Request.Probe : Request.Download, async (headers, stream) =>
         {
             long length = headers.ContentRange?.Length ?? headers.ContentLength ?? 0;
             var name = headers.ContentDisposition?.FileNameStar ?? headers.ContentDisposition?.FileName;

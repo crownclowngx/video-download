@@ -1399,6 +1399,25 @@ try
     using var fourth = await pool.Acquire("b", default);
     var fifth = pool.Acquire("c", default);
     Check(!third.IsCompleted && !fifth.IsCompleted, "主机达到配额时其他来源仍可使用全局空位");
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        Task<IDisposable> Metadata(string host) => pool.Acquire(host, deadline.Token, TransferPurpose.Metadata);
+        using var page = await Metadata("a");
+        var probe = Metadata("A");
+        using var index = await Metadata("b");
+        var thirdPage = Metadata("c");
+        Check(!probe.IsCompleted && !thirdPage.IsCompleted && !third.IsCompleted && !fifth.IsCompleted,
+            "四路下载和两路解析可共存，解析同主机限一，下载不能借用解析名额");
+        index.Dispose();
+        using var nextIndex = await thirdPage;
+        Check(!probe.IsCompleted && !fifth.IsCompleted, "解析按主机补位，释放解析名额不会唤醒下载");
+        deadline.Cancel();
+        try { await probe; throw new Exception("解析排队取消失败"); }
+        catch (OperationCanceledException) { }
+        page.Dispose();
+        using var retriedPage = await pool.Acquire("a", default, TransferPurpose.Metadata).WaitAsync(TimeSpan.FromSeconds(1));
+        Check(!third.IsCompleted && !fifth.IsCompleted, "解析取消后可重试，下载配额仍独立");
+    }
     cancelSlot.Cancel();
     try { await third; throw new Exception("排队取消失败"); }
     catch (OperationCanceledException) { }

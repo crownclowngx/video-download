@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using VideoDownload.Infrastructure.Network;
 
 namespace VideoDownload.Providers.Bilibili;
 
@@ -33,7 +34,7 @@ public sealed partial class BiliTransfer
                 cooldown[host] = until;
     }
 
-    private async Task<IDisposable> AcquireHost(string host, CancellationToken token)
+    private async Task<IDisposable> AcquireHost(string host, CancellationToken token, TransferPurpose purpose)
     {
         while (true)
         {
@@ -44,7 +45,7 @@ public sealed partial class BiliTransfer
                 throw new InvalidOperationException("媒体服务器暂时限流，请稍后重试。");
             if (delay > TimeSpan.Zero)
                 await Task.Delay(delay, token);
-            var slot = await bandwidth.Acquire(host, token);
+            var slot = await bandwidth.Acquire(host, token, purpose);
             // 排队期间可能出现新的 Retry-After，复查时释放响应配额再等待。
             lock (cooldown)
             {

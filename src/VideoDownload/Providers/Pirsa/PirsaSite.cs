@@ -12,6 +12,7 @@ public sealed class PirsaSite(ITransferBudget budget, MediaTools tools, HttpMess
     private readonly FixedFileHttp http = new("PIRSA", budget, handler);
     public string Id => "pirsa";
     public string Name => "PIRSA";
+    public bool SupportsParallelDownloads => true;
     public bool StableOutputs => true;
     public void Dispose() => http.Dispose();
 

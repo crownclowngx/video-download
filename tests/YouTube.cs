@@ -483,9 +483,9 @@ sealed class Meter(ITransferBudget inner) : ITransferBudget
     public List<string> Hosts = [];
     public long Bytes;
     public int MiB => inner.MiB;
-    public async Task<IDisposable> Acquire(string host, CancellationToken ct)
+    public async Task<IDisposable> Acquire(string host, CancellationToken ct, TransferPurpose purpose)
     {
-        var lease = await inner.Acquire(host, ct);
+        var lease = await inner.Acquire(host, ct, purpose);
         lock (Hosts) Hosts.Add(host);
         Interlocked.Increment(ref Active);
         return new Release(() => { Interlocked.Decrement(ref Active); lease.Dispose(); });

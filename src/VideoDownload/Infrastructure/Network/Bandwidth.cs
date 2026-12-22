@@ -1,24 +1,29 @@
 namespace VideoDownload.Infrastructure.Network;
 
+public enum TransferPurpose { Download, Metadata }
+
 /// <summary>站点只能申请响应配额和按实际字节计费。上限由应用设置统一管理。</summary>
 public interface ITransferBudget
 {
     int MiB { get; }
-    Task<IDisposable> Acquire(string host, CancellationToken ct);
+    Task<IDisposable> Acquire(string host, CancellationToken ct, TransferPurpose purpose = TransferPurpose.Download);
     Task Wait(int bytes, CancellationToken ct);
 }
 
 public sealed class Bandwidth : ITransferBudget
 {
-    private readonly ConnectionBudget connections = new();
+    private readonly ConnectionBudget downloads = new(4, 2);
+    // 长响应不能占用页面与预检名额，即使两者来自同一主机。字节仍走同一个限速器。
+    private readonly ConnectionBudget metadata = new(2, 1);
 
     public void Configure(int parallel, int limit, int hostLimit = 2)
     {
         MiB = limit;
-        connections.Configure(parallel, hostLimit);
+        downloads.Configure(Math.Max(4, parallel), Math.Clamp(hostLimit, 2, 4));
     }
 
-    public Task<IDisposable> Acquire(string host, CancellationToken ct) => connections.Acquire(host, ct);
+    public Task<IDisposable> Acquire(string host, CancellationToken ct, TransferPurpose purpose = TransferPurpose.Download) =>
+        (purpose == TransferPurpose.Metadata ? metadata : downloads).Acquire(host, ct);
 
     private readonly SemaphoreSlim gate = new(1, 1);
     private long due;

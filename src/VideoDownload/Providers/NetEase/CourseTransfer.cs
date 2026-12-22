@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using VideoDownload.Infrastructure.Media;
+using VideoDownload.Infrastructure.Network;
 
 namespace VideoDownload.Providers.NetEase;
 
@@ -31,7 +32,7 @@ public sealed class CourseTransfer(CourseHttp http, MediaTools tools)
                 var bytes = await response.Content.ReadAsByteArrayAsync(ct);
                 await http.Budget.Wait(bytes.Length, ct);
                 return PointPlaylist.Parse(response.RequestMessage?.RequestUri ?? choice.Uri, Encoding.UTF8.GetString(bytes));
-            }, ct);
+            }, ct, TransferPurpose.Metadata);
             playlist = raw;
             parts = raw.Segments;
             if (seconds > 0 && Math.Abs(raw.Seconds - seconds) > Math.Max(3, seconds * .02))
