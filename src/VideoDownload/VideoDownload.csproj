@@ -42,7 +42,9 @@
     <ItemGroup>
       <ContractSources Include="GlobalUsings.cs;$(GeneratedGlobalUsingsFile);Core/**/*.cs" />
       <ManifestSources Include="$(GeneratedGlobalUsingsFile);Manifests/**/*.cs" />
-      <InfrastructureSources Include="@(ContractSources);Manifests/**/*.cs;Infrastructure/**/*.cs" />
+      <OptimizationSources Include="$(GeneratedGlobalUsingsFile);Optimization/**/*.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)Optimization.Check.dll" />
+      <InfrastructureSources Include="@(ContractSources);Optimization/**/*.cs;Manifests/**/*.cs;Infrastructure/**/*.cs" />
       <FileWrites Include="$(IntermediateOutputPath)Manifests.Check.dll" />
       <DesktopSources Include="@(InfrastructureSources);MainWindow.cs;UI/**/*.cs" />
       <DesktopFiles Include="@(AdditionalFiles)" Exclude="App.axaml" />
@@ -50,6 +52,9 @@
       <GitRefs Include="@(ReferencePath)" Condition="'%(ReferencePath.Filename)' == 'LibGit2Sharp'" />
       <FrameworkRefs Include="@(ReferencePath)" Condition="'%(ReferencePath.FrameworkReferenceName)' == 'Microsoft.NETCore.App'" />
     </ItemGroup>
+    <Csc Sources="@(OptimizationSources)" References="@(FrameworkRefs)" TargetType="Library"
+         NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
+         OutputAssembly="$(IntermediateOutputPath)Optimization.Check.dll" />
     <Csc Sources="@(ManifestSources)" References="@(FrameworkRefs)" TargetType="Library"
          NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
          OutputAssembly="$(IntermediateOutputPath)Manifests.Check.dll" />
@@ -63,6 +68,6 @@
          NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
          Analyzers="@(Analyzer)" AdditionalFiles="@(DesktopFiles)" AnalyzerConfigFiles="@(EditorConfigFiles)"
          OutputAssembly="$(IntermediateOutputPath)Desktop.Check.dll" />
-    <Message Importance="high" Text="依赖检查通过。Core 和 Manifests 可分别独立编译，基础设施和界面可脱离具体站点编译。" />
+    <Message Importance="high" Text="依赖检查通过。Core、Optimization 和 Manifests 可分别独立编译，基础设施和界面可脱离具体站点编译。" />
   </Target>
 </Project>

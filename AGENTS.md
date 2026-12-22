@@ -17,9 +17,11 @@
 - 使用 yt-dlp 解析的站点如需网页登录，默认由站点策略打开独立浏览器访问官网，不嵌入网页。各站单独适配身份复验与授权范围。此约定不改变网易现有登录方式。
 - 涉及公共边界时执行 `dotnet build -c Release -p:CheckBoundaries=true`，按[回归入口](docs/protocol-evolution.md#5-任务持久化与回归)核对协议、站点与桌面行为。编译检查和非本站样例分别验证依赖方向和运行语义。
 
+- [本地视频优化](docs/video-optimization.md)独立管理目录、输出、预览与队列。Core 不引用 Optimization，具体模型、GPU 和进程参数留在基础设施层。修改后运行 `dotnet run --file tests/Optimization.cs -c Release`。
+
 ## 桌面端 UI 开发约定
 
-涉及界面时从 [设计基准](design/README.md) 进入，先看对应的 [效果图](design/gallery.html) 和 [交互样例](design/preview.html)。界面目标为 Avalonia，保持单窗口、顶部三项导航和页面切换，不使用 Dock 布局。
+涉及界面时从 [设计基准](design/README.md) 进入，先看对应的 [效果图](design/gallery.html) 和 [交互样例](design/preview.html)。界面目标为 Avalonia，保持单窗口、顶部四项导航（下载队列、历史记录、资源库、工具）和页面切换，不使用 Dock 布局。
 
 - 主题和尺寸对照 [tokens.json](design/tokens.json) 与 [设计语言](design/visual.md)。优先复用已有语义资源和 [公共组件](design/components.md)，深浅色一起检查。
 - URL 与资源库复用内容选择器。站点能力决定选项，用户不选择下载引擎。登录复用 [站点账号交互](design/accounts.md)，保留触发登录的上下文。

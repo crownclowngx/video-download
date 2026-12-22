@@ -86,4 +86,4 @@
 
 ## 参考与取舍
 
-参考 [Motrix](https://motrix.app/) 的任务区和底部状态信息、[Linear 的界面改版](https://linear.app/now/how-we-redesigned-the-linear-ui) 的对齐与层级、[Free Download Manager](https://www.freedownloadmanager.org/) 的中断恢复体验。本项目采用三项顶部导航，把横向空间留给长标题、进度和操作。
+参考 [Motrix](https://motrix.app/) 的任务区和底部状态信息、[Linear 的界面改版](https://linear.app/now/how-we-redesigned-the-linear-ui) 的对齐与层级、[Free Download Manager](https://www.freedownloadmanager.org/) 的中断恢复体验。本项目采用四项顶部导航，把横向空间留给长标题、进度和操作。

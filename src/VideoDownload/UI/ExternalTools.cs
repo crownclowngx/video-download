@@ -65,7 +65,7 @@ public partial class MainWindow
         actions.Children.Add(latest);
         actions.Children.Add(H(6, check, install, notes, rollback, clean));
         var body = V(12, MediaToolSettings(), Line(T("媒体解析工具", 14, "Text", true), true),
-            path, versions, actions, notice, B("返回设置", Preferences, "", "muted"));
+            path, versions, actions, notice, OptimizationSettings(), B("返回设置", Preferences, "", "muted"));
         var dialog = Dialog("外部工具", body, cancel: "完成", width: 610);
         _ = Execute(operation);
         await dialog;

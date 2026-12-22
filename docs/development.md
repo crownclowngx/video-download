@@ -4,6 +4,10 @@
 
 全应用使用一个 [VideoDownload.csproj](../src/VideoDownload/VideoDownload.csproj)。模块用目录和命名空间区分。公共模型与调度在 [Core](../src/VideoDownload/Core/)，网络预算、暂存和媒体工具在 [Infrastructure](../src/VideoDownload/Infrastructure/)，具体平台在 [Providers](../src/VideoDownload/Providers/)，窗口与页面交互在 [UI](../src/VideoDownload/UI/)。
 
+### 本地视频优化
+
+[视频优化的边界与验证](video-optimization.md)独立于下载站点。Optimization 只依赖框架和所需能力，单独编译。应用入口注入队列、处理器、快照和运行工具，界面协调两个队列的路径冲突。旧的下载协议、断点和身份不承载本地优化任务。
+
 ### 对象创建与依赖方向
 
 1. [Program.cs](../src/VideoDownload/Program.cs) 启动 Avalonia。[App.axaml.cs](../src/VideoDownload/App.axaml.cs) 是依赖组装入口，使用 Microsoft.Extensions.DependencyInjection 静态注册实现，创建主窗口，退出时释放容器。

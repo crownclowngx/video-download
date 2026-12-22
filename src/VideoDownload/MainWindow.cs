@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
+using VideoDownload.Optimization;
 using VideoDownload.Manifests;
 using static VideoDownload.Ui;
 
@@ -39,6 +40,7 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? busy;
     private int page;
+    private bool hideToolRail;
     private bool compact,
         narrow,
         closing,
@@ -49,14 +51,16 @@ public partial class MainWindow : Window
     private TextBox? address;
     private Selection? selection;
     private Action? dismiss;
-    private readonly string[] titles = ["下载队列", "历史记录", "资源库"];
-    private readonly string[] icons = ["queue", "history", "lib"];
+    private readonly string[] titles = ["下载队列", "历史记录", "资源库", "工具"];
+    private readonly string[] icons = ["queue", "history", "lib", "tools"];
 
     public MainWindow(Sites sites, DownloadQueue queue, IUserWorkspace workspace, MediaTools mediaTools,
         InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary, ManifestLibrary manifests,
         IExtractionManagement? extraction = null, RecommendedCourses? recommendations = null,
-        Subscriptions? subscriptions = null)
+        Subscriptions? subscriptions = null, OptimizationQueue? optimizations = null)
     {
+        this.optimizations = optimizations;
+        if (optimizations != null) optimizations.Changed += OptimizationChanged;
         this.manifests = manifests;
         this.recommendations = recommendations;
         this.subscriptions = subscriptions;
@@ -87,6 +91,7 @@ public partial class MainWindow : Window
             Draw();
             if (subscriptions != null) _ = StartupChecks(lifetime.Token);
             timer.Start();
+            optimizations?.Pump();
             if (extraction != null) _ = MonitorUpdates(extraction, lifetime.Token);
             queue.Pump();
             foreach (var auth in sites.Accounts.Values.Where(a => a.Account != null))
@@ -98,14 +103,16 @@ public partial class MainWindow : Window
             var small = args.NewSize.Height < 750;
             var thin = args.NewSize.Width < 1020;
             Body.Margin = new Thickness(Math.Clamp(args.NewSize.Width * .04, 24, 68), 0);
-            if (!ready || compact == small && narrow == thin)
+            bool hideRail = args.NewSize.Width <= 1100;
+            if (!ready || compact == small && narrow == thin && (page != 3 || hideRail == hideToolRail))
                 return;
+            hideToolRail = hideRail;
             compact = small;
             narrow = thin;
             if (busy == null)
                 Draw();
         };
-        timer.Tick += (_, _) => RefreshProgress();
+        timer.Tick += (_, _) => { RefreshProgress(); RefreshOptimization(); };
         // 状态变化后安排下一次调度，不在事件栈内递归启动新文件。定时器只刷新可见的进度。
         workspace.StorageChanged += () => Dispatcher.UIThread.Post(() =>
         {
@@ -126,7 +133,7 @@ public partial class MainWindow : Window
         {
             if (closing)
             {
-                args.Cancel = !queue.Idle;
+                args.Cancel = !AllIdle;
                 return;
             }
             if (!LeaveManifest())
@@ -140,7 +147,8 @@ public partial class MainWindow : Window
             busy?.Cancel();
             dismiss?.Invoke();
             queue.Shutdown();
-            if (!queue.Idle)
+            optimizations?.Shutdown();
+            if (!AllIdle)
             {
                 args.Cancel = true;
                 _ = WaitUntilIdle();
@@ -151,7 +159,7 @@ public partial class MainWindow : Window
 
     private async Task WaitUntilIdle()
     {
-        while (!queue.Idle)
+        while (!AllIdle)
             await Task.Delay(100);
         Close();
     }
@@ -178,6 +186,8 @@ public partial class MainWindow : Window
                 dismiss();
             else if (busy != null)
                 busy.Cancel();
+            else if (page == 3 && clipDraft != null)
+                CloseClipDraft();
             else if (selection != null)
                 Back();
             else if (openedManifest != null)
@@ -217,7 +227,7 @@ public partial class MainWindow : Window
             courseSearch?.Focus();
         else if (e.Key == Key.F && selection == null)
         {
-            Search();
+            if (page == 3) ToggleClipSearch(); else Search();
             e.Handled = true;
         }
     }
@@ -264,7 +274,7 @@ public partial class MainWindow : Window
         else if (showRecommended)
             Body.Content = RecommendedPage();
         else
-            Body.Content = page == 0 ? QueueView() : Archive();
+            Body.Content = page switch { 0 => QueueView(), 3 => OptimizationPage(), _ => Archive() };
     }
 
     private Control Top()
@@ -280,7 +290,7 @@ public partial class MainWindow : Window
         };
         var nav = H(narrow ? 10 : 27);
         nav.Height = 66;
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < titles.Length; i++)
         {
             var target = i;
             var b = B(titles[i], () => Navigate(target), icons[i], page == i ? "accent" : "muted");

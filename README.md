@@ -77,7 +77,9 @@ dotnet run --project src/VideoDownload
 
 ### Windows 便携版与外部工具
 
-在仓库根目录运行 `pwsh -NoProfile -File tools/Publish.ps1`，生成 `output/releases/Shiliu-win-x64`。重复发布请用 `-Destination` 指定新目录。将整个目录复制到 Windows x64 电脑，运行 `VideoDownload.exe`。便携版包含 FFmpeg、FFprobe、Python、Node.js、yt-dlp 和 EJS。账号和任务按 Windows 用户独立保存。
+在仓库根目录运行 `pwsh -NoProfile -File tools/Publish.ps1`，生成 `output/releases/Shiliu-win-x64`。重复发布请用 `-Destination` 指定新目录。将整个目录复制到 Windows x64 电脑，运行 `VideoDownload.exe`。便携版包含 FFmpeg、FFprobe、Python、Node.js、yt-dlp、EJS 和 Video2X 6.4.0。账号和任务按 Windows 用户独立保存。
+
+**本地视频优化**　在「工具 → 视频优化」添加文件或课程文件夹，按目录勾选，可先选取 10 秒片段试优化。确认后依次处理，默认保存原文件旁的 `-优化.mp4` 副本。建议在有独立显卡的机器上运行。整份便携目录可以复制到目标 Windows x64 机器，首次使用请检查 Vulkan 设备。见[使用与验证](docs/video-optimization.md)。
 
 打开「设置 → 外部工具」查看版本、目录和上次检查时间。FFmpeg 与解析工具分别选择目录，也可恢复自动查找。启动时和运行期间每天检查一次 PyPI，发现更新会在设置图标上显示圆点。点「安装更新」并确认后，拾流验证新版本，保留上一版供回滚。详见[工具目录、升级和回滚](docs/media-extraction/tools.md)。
 
@@ -131,7 +133,7 @@ pwsh -NoProfile -File tools/Extraction.ps1 Verify
 | 媒体处理 | FFmpeg、FFprobe | 对本地暂存文件进行封装与校验，通过后由队列发布成品 |
 | 设计原型与开发工具 | HTML、CSS、JavaScript、PowerShell | 浏览器离线交互演示、解析工具安装与批量回归 |
 
-桌面端使用单窗口，顶部固定「下载队列」「历史记录」「资源库」三项导航。深色主题以石墨灰为底，用青柠绿突出主要操作和下载进度。浅色主题以白色为底，主按钮改用深绿。列表通过对齐和细分隔线区分任务，暂停与异常同时提供文字或图标提示。
+桌面端使用单窗口，顶部固定「下载队列」「历史记录」「资源库」「工具」四项导航。深色主题以石墨灰为底，用青柠绿突出主要操作和下载进度。浅色主题以白色为底，主按钮改用深绿。列表通过对齐和细分隔线区分任务，暂停与异常同时提供文字或图标提示。
 
 [设计语言](design/visual.md) · [公共组件](design/components.md) · [页面流程](design/flows.md) · [深浅色截图](design/screens/) · [验收用例](design/acceptance.md)
 

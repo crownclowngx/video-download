@@ -232,7 +232,7 @@ public partial class MainWindow
     /// </summary>
     private void UpdateList()
     {
-        if (items == null || selection != null || openedManifest != null || showRecommended || closing)
+        if (page == 3 || items == null || selection != null || openedManifest != null || showRecommended || closing)
             return;
         progressViews.Clear();
         items.Children.Clear();

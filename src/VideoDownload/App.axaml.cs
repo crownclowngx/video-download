@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Microsoft.Extensions.DependencyInjection;
+using VideoDownload.Infrastructure.Video2X;
+using VideoDownload.Optimization;
 using VideoDownload.Manifests;
 using VideoDownload.Infrastructure;
 using VideoDownload.Infrastructure.Extraction;
@@ -56,6 +58,10 @@ public partial class App : Application
                 .AddSingleton<ITransferBudget>(provider => provider.GetRequiredService<Bandwidth>())
                 .AddSingleton<ITemporaryStorage, TemporaryCleanup>()
                 .AddSingleton<MediaTools>()
+                .AddSingleton<IVideoEngine, EngineHost>()
+                .AddSingleton<IClipProcessor, ClipProcessor>()
+                .AddSingleton<IOptimizationStore, OptimizationStore>()
+                .AddSingleton<OptimizationQueue>()
                 .AddSingleton(p => new ExtractionManager(p.GetRequiredService<LocalData>(), YouTubeSite.CheckRelease))
                 .AddSingleton<IExtractionChannel>(p => p.GetRequiredService<ExtractionManager>())
                 .AddSingleton<IExtractionManagement>(p => p.GetRequiredService<ExtractionManager>())

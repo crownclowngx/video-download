@@ -278,6 +278,11 @@ public partial class MainWindow
         if (readyFiles.Count == 0)
             return;
         if (selection != s || closing) return;
+        if (optimizations != null && readyFiles.Any(f => optimizations.Reservations.Contains(f.Output.Path, StringComparer.OrdinalIgnoreCase)))
+        {
+            await Tell("目标路径被占用", "优化队列正在使用相同的输出路径，请更换下载目录。");
+            return;
+        }
         var result = queue.CommitSelection(s, report, saveTo);
         if (result != QueueResult.Applied)
         {

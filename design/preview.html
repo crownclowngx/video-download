@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>拾流 · 桌面下载器 UI 设计稿</title><style>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>拾流 · 桌面下载器 UI 设计稿</title><style>
 *{box-sizing:border-box}
 body{margin:0;--bg:#111315;--top:#16181b;--box:#1d2023;--hover:#22262a;--track:#33373b;--line:#2a2d31;--border:#393e43;--ink:#f1f3f5;--sub:#a2a9b2;--lime:#bafa65;--leaf:#bafa65;--on:#142009;--red:#ff9381;--soft:#283321;--dim:#747e89;color-scheme:dark;background:var(--bg);color:var(--ink);font:14px/1.5 'Segoe UI','Microsoft YaHei UI',sans-serif;font-variant-numeric:tabular-nums;min-width:800px}
 body:has(#light:checked){color-scheme:light;--bg:#fcfdfb;--top:#f4f6f1;--box:white;--hover:#eff3ec;--track:#e1e6df;--line:#e4e8e1;--border:#ccd2c8;--ink:#171e1b;--sub:#59635f;--lime:#24662f;--leaf:#238342;--on:white;--red:#b73422;--soft:#e1f4d7;--dim:#7c8681}
@@ -446,6 +446,123 @@ body[data-from="queue"]:has(#review:target) .nq:after{background:var(--lime)}
 #queue:has(.needsAuth):has(#t0:checked):has(#t2:checked){--manual:"2"}
 #queue:has(.needsAuth):has(#t0:not(:checked)):has(#t2:not(:checked)):has(#paused:checked):after{content:"这里暂时没有任务";display:block;text-align:center;padding:78px;color:var(--sub)}
 
+[hidden]{display:none!important}
+body:has(#v2:target) nav .nv{color:var(--lime)}
+body:has(#v2:target) nav .nv:after{background:var(--lime)}
+body:has(#v2:target) main{overflow:hidden}
+body:has(#v2:target) footer .wrap{display:none}
+#vfoot{display:none}body:has(#v2:target) footer #vfoot{display:flex}
+#v2:target{display:grid;grid-template-columns:clamp(190px,16vw,222px) minmax(0,1fr);height:100%;margin:auto;width:100%;max-width:1432px;padding:0 clamp(28px,3vw,54px)}
+#v2 *,#vp *{scrollbar-color:var(--border) transparent;scrollbar-width:thin}
+#v2 button:disabled,#vp button:disabled{opacity:.45;cursor:default}
+.vrail{border-right:1px solid var(--line);padding:26px 20px 0 0}
+.vrail h2{margin-bottom:20px;font-size:21px}
+.vtool{width:100%;border-radius:12px;padding:15px 13px;background:var(--soft);text-align:left;align-items:flex-start;gap:12px;color:var(--lime)}
+.vtool strong{font-size:16px;display:block;margin-bottom:3px}
+.vtool small{display:block;color:var(--ink);opacity:.8}
+.vtool .i{margin-top:3px}
+.vbox{min-width:0;min-height:0;display:flex;flex-direction:column;padding-left:clamp(24px,2.7vw,42px)}
+.vbox>*{flex-shrink:0}
+.vbox .vscroll{flex:1;min-height:0;overflow:auto}
+.vhead{margin-top:23px}
+.vgpu{gap:7px}.vgpu:before{content:'';background:var(--leaf);width:7px;height:7px;border-radius:50%}
+#v2 .speed{height:clamp(88px,13vh,126px)}
+#v2 .entry{gap:10px;padding-left:16px}
+#v2 .entry.is-drag{background:var(--soft);border-color:var(--lime)}
+#v2 .entry .primary{padding:0 16px;gap:7px}
+#v2 .filters{gap:clamp(18px,2vw,30px)}
+#v2 .r{grid-template-columns:clamp(90px,8.5vw,120px) minmax(0,1fr) 132px 128px;gap:16px;min-height:clamp(88px,11vh,112px)}
+#v2 .r .name{max-width:100%;text-align:left}
+#v2 .r .meta{overflow:hidden;display:block;text-overflow:ellipsis}
+#v2 .r .actions{gap:3px}
+#v2 .stat{white-space:nowrap}
+#v2 .filters label{cursor:pointer}
+.vfocus{background:var(--soft);transition:background .7s}
+.vcrumb{height:55px;gap:10px}
+.vintro{margin:4px 0 20px;gap:15px}
+.vintro .art{width:96px}
+.vintro .sub{margin-top:4px}
+.vclip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.vsplit{display:grid;grid-template-columns:minmax(0,1fr) clamp(304px,27vw,380px);flex:1;min-height:0;border-block:1px solid var(--line)}
+.vleft{display:flex;min-width:0;flex-direction:column;padding-right:22px}
+.vbar{height:62px;flex-shrink:0;gap:5px}
+.vbar>button:not(.icon){height:33px;padding:0 12px;border-radius:7px}
+.vbar button:hover,.vfile:hover,.vfolder:hover,.vitem:hover{background:var(--hover)}
+.vbar button.is-on{color:var(--lime);background:var(--soft);font-weight:600}
+.vfolder{min-height:49px;gap:10px;border-top:1px solid var(--line);font-weight:600;padding:0 10px 0 1px}
+.vfolder .icon{min-width:24px}
+.vfolder label{gap:10px;flex:1}
+.vfile{min-height:43px;gap:10px;padding:0 10px 0 35px;border-radius:6px}
+.vfile:not(:has(:checked)){color:var(--sub)}
+.vfile small{min-width:44px;text-align:right}
+.vfile .i{color:var(--sub)}
+.vopt{border-left:1px solid var(--line);padding:20px 3px 14px 23px;overflow:auto;min-width:0}
+.vopt h3{margin-bottom:12px}
+.vopt .row{justify-content:space-between;margin-bottom:10px}
+.vopt .row button,.vopt input,.vopt select{width:64%;text-align:left;margin:0;font-size:13px}
+.vopt .field{display:flex;align-items:center;justify-content:space-between}
+.vopt hr{margin:16px 0;border:none;border-bottom:1px solid var(--line)}
+.vopt summary{font-size:13px;color:var(--sub);padding:4px 0;gap:6px}
+.vopt details[open] summary{margin-bottom:8px}
+.vpath{padding:10px 12px;background:var(--top);border-radius:7px;overflow-wrap:anywhere;line-height:1.75;font-size:13px}
+.vsubmit{min-height:68px;gap:12px}
+.vsubmit .sub{margin-left:5px}
+.vtrial{color:var(--lime);background:var(--soft);border:none;min-width:118px}
+.vtrial:hover{box-shadow:inset 0 0 0 1px var(--lime);background:var(--soft)}
+#vp{width:min(590px,90vw);border:1px solid var(--border);background:var(--box);color:var(--ink);padding:20px 24px 24px;border-radius:14px;max-height:92dvh;overflow:auto;box-shadow:0 22px 90px #0005}
+#vp::backdrop{background:#01050699}
+#vp.vwide{width:min(1060px,93vw)}
+#vp h2{line-height:36px}
+.vitem{width:100%;min-height:46px;padding:9px 5px;text-align:left;border-bottom:1px solid var(--line)}
+.vlist{max-height:42vh;overflow:auto;margin-top:12px}
+.vbottom{margin-top:18px;justify-content:flex-end;gap:12px}
+.vframes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0 10px}
+.vframes canvas{width:100%;display:block;border-radius:7px;margin-top:8px;background:#102e2a;aspect-ratio:16/9}
+#vp input[type=range]{accent-color:var(--lime);cursor:pointer;min-width:90px}
+#vp select{max-width:42vw}
+.vmsg{position:fixed;bottom:60px;left:50%;transform:translateX(-50%);background:var(--box);padding:11px 20px;border-radius:8px;box-shadow:0 5px 32px #0004;border:1px solid var(--border);z-index:5;pointer-events:none}
+.vin{animation:ventry .19s ease-out}
+@keyframes ventry{from{transform:translateX(9px);opacity:.45}}
+@media(max-width:1100px){
+#v2:target{grid-template-columns:1fr;padding:0 4vw}.vrail{display:none}.vbox{padding:0}.vleft{padding-right:16px}
+}
+@media(max-width:1190px){#v2 .r{grid-template-columns:90px minmax(0,1fr) 114px 119px;gap:11px}.vopt{padding-left:16px}.vfile{gap:7px;padding-left:29px}}
+@media(max-height:750px){
+.vhead{margin-top:12px}.vhead h1,.vintro h1{font-size:21px}
+#v2 .speed{height:78px}#v2 .filters{height:50px}#v2 .r{min-height:80px}
+.vcrumb{height:43px}.vintro{margin:0 0 10px}.vbar{height:48px}.vsubmit{min-height:62px}
+.vopt{padding-top:12px}.vopt h3{margin-bottom:8px}.vopt .row{margin-bottom:6px}.vopt hr{margin:9px 0}.vopt .field{min-height:32px}
+.vfile{min-height:38px}.vfolder{min-height:42px}
+}
+@media(max-width:960px){nav{gap:20px}.logo{margin-right:25px}#v2 .entry{font-size:13px}.vsubmit .sub{display:none}#v2 .filters{gap:16px}.vtool{padding:10px}.vbar>button:not(.icon){padding:0 8px}.vbar{gap:1px}}
+@media(prefers-reduced-motion:reduce){.vin,.wave{animation:none!important}}
+
+.vleft{min-height:0}
+#v2 .vfile,#v2 .vfolder{padding-right:14px}
+#v2 .vscroll{overscroll-behavior:contain}
+#v2 .vfile small{font-weight:400}
+#v2 .vfolder .icon{min-width:20px}
+#v2 .vintro .art{width:93px}
+#vp.vchoice{padding:5px;width:220px;border-radius:9px;position:fixed;inset:auto;margin:0}
+#vp.vchoice::backdrop{background:transparent}
+#vp.vchoice .vitem{padding:9px 10px;border:none;border-radius:6px;min-height:38px}
+#vp.vchoice .vitem:has(svg){background:var(--soft)}
+#vp.vchoice .vitem:focus{outline:none;background:var(--hover)}
+#vp.vchoice .vitem:focus-visible{outline:2px solid var(--leaf)}
+#vp.vchoice h2{display:none}
+.vcompact{display:none}
+@media(max-width:1100px){.vcompact{display:inline-flex;align-items:center;font-size:13px;font-weight:400;color:var(--sub);margin-left:10px;gap:4px}}
+@media(max-width:900px){.vfile .i{display:none}#vp select{max-width:31vw}.vopt{padding-left:12px}.vopt .row{gap:4px}.vopt .row button,.vopt input{width:61%}}
+
+.vmsg{bottom:4px;padding:5px 16px;font-size:13px}
+#vbox .vscroll{scrollbar-gutter:stable}
+#vp .vlist details summary{padding:9px 0;color:var(--ink);font-weight:600}
+#vp .vlist details .vitem{padding-left:22px}
+#vp .vlist details:not(:first-child){border-top:1px solid var(--line)}
+#vp .vlist details[open] summary{color:var(--lime)}
+#vp .vlist details[open] summary .chev{transform:rotate(90deg)}
+.vlist .vitem:last-child{border-bottom:0}
+@media(max-height:750px){.vopt .vpath{padding:6px 9px;line-height:1.55}.vopt .vpath .vclip{display:none}.vopt .row{margin-bottom:5px}}
 </style>
 <body><svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <path id="i-queue" d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
@@ -484,10 +601,10 @@ body[data-from="queue"]:has(#review:target) .nq:after{background:var(--lime)}
 <symbol id="art4" viewBox="0 0 180 102"><path fill="#d4d3ba" d="M0 0h180v108H0z"/><circle cx="138" cy="23" r="15" fill="#ef5a33"/><path d="M0 67L65 14l58 53V108H0Z" fill="#536b6a"/><path d="m65 14 58 53v41H89Z" fill="#20383b"/><path d="m0 79 101-38v67H0z" fill="#f1e5ca"/><path d="m101 41 79 35v32h-79Z" fill="#8d8778"/><path d="M10 108v-17a6 6 0 1 1 12 0v17" fill="#2b4144"/><path d="M28 108v-23a6 6 0 1 1 12 0v23" fill="#2b4144"/><path d="M46 108v-29a6 6 0 1 1 12 0v29" fill="#2b4144"/><path d="M64 108v-35a6 6 0 1 1 12 0v35" fill="#2b4144"/><path d="M82 108v-41a6 6 0 1 1 12 0v41" fill="#2b4144"/><path d="m132 108 48-45v45" fill="#ea572f"/></symbol></defs></svg>
 <header><div class="row">
 <a href="#queue" class="logo"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M2 5h8l8 14-4 7zM15 5h8l3.6 6.3-4 7zM27 13l4 7-7 12h-8z"/><circle cx="31" cy="7" r="3" fill="currentColor"/></svg>拾流</a>
-<nav><a class="nq" href="#queue"><svg class="i queue" width="19" height="19" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-queue"/></svg>下载队列</a><a class="nh" href="#history"><svg class="i history" width="19" height="19" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-history"/></svg>历史记录</a><a class="nl" href="#library"><svg class="i lib" width="19" height="19" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-lib"/></svg>资源库</a></nav>
+<nav><a class="nq" href="#queue"><svg class="i queue" width="19" height="19" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-queue"/></svg>下载队列</a><a class="nh" href="#history"><svg class="i history" width="19" height="19" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-history"/></svg>历史记录</a><a class="nl" href="#library"><svg class="i lib" width="19" height="19" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-lib"/></svg>资源库</a><a class="nv" href="#v2"><svg class="i" width="19" height="19" viewBox="0 0 24 24"><path d="M4 7h16a2 2 0 0 1 2 2v10H2V9a2 2 0 0 1 2-2Zm4 0V4h8v3M2 12h20M10 12v2h4v-2"/></svg>工具</a></nav>
 <div class="row end"><label class="icon" title="切换浅色 / 深色"><input type="checkbox" class="hide" id="light" aria-label="浅色模式"><svg class="i sun" width="20" height="20" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-sun"/></svg><svg class="i moon" width="20" height="20" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-moon"/></svg></label><button popovertarget="prefs" class="icon" aria-label="设置"><svg class="i settings" width="19" height="19" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-settings"/></svg></button><span class="sep"></span><div aria-hidden="true" class="row chrome"><svg class="i minus" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-minus"/></svg><svg class="i max" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-max"/></svg><svg class="i close" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></div></div>
 </div></header>
-<main>
+<main><section class="page" id="v2"><div class="vrail"><h2>工具</h2><button class="row vtool" id="vcard"><svg class="i" viewBox="0 0 24 24" width="26" height="26"><path d="M13 5H3v14h18v-8M9 10l5 3-5 3zM18 1l1.5 4L23 6.5 19.5 8 18 12l-1.5-4L13 6.5 16.5 5z"/></svg><span><strong>视频优化</strong><small>Video2X</small><small id="vstatus" style="margin-top:11px"></small></span></button></div><div class="vbox" id="vbox"></div></section>
 <section class="wrap" id="queue">
 <div class="speed"><div><div class="rate"><span class="accent"><svg class="i down" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-down"/></svg></span>实时下载速度</div><div class="num"><b class="speedNo"></b><span>MB/s</span></div></div><svg viewBox="0 0 920 160" preserveAspectRatio="none" class="wave" aria-hidden="true">
 <defs><linearGradient id="lime"><stop stop-color="currentColor" stop-opacity="0"/><stop offset=".26" stop-color="currentColor" stop-opacity=".35"/><stop offset=".64" stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity=".18"/></linearGradient>
@@ -681,7 +798,7 @@ body[data-from="queue"]:has(#review:target) .nq:after{background:var(--lime)}
 <dialog id="accounts" aria-labelledby="accountTitle"></dialog>
 <dialog id="trial"><div class="row"><h2>队列预览</h2><form method="dialog" class="end"><button class="icon" aria-label="关闭">✕</button></form></div>
 <div id="trialBody"></div><div class="row"><span class="sub">仅展示任务分组，不会下载文件。</span><button class="btn primary end" id="backToList">返回列表</button></div></dialog>
-</main><footer><div class="wrap row"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg> D:\学习 <span class="sep"></span><svg class="i disk" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-disk"/></svg> 可用 186.4 GB <span class="end"></span><svg class="i gauge" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-gauge"/></svg> 不限速 </div></footer><section id="info0" popover><div class="row pophead"><h2>数据结构与算法设计</h2><button popovertarget="info0" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">中国大学 MOOC　·　24 / 36 节　·　5.44 / 8.00 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">68%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 图的广度优先搜索<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 第六章 图论.pdf<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 图的遍历示例.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\数据结构与算法设计</span><button class="btn end primary" popovertarget="info0" popovertargetaction="hide">返回队列</button></div></section><section id="info1" popover><div class="row pophead"><h2>用镜头讲故事 · 旅行摄影实战</h2><button popovertarget="info1" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">哔哩哔哩　·　3 / 10 集　·　1.20 / 3.75 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">32%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 日落时分的光线<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>字幕 · 日落时分.srt<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 调色预设.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\用镜头讲故事 · 旅行摄影实战</span><button class="btn end primary" popovertarget="info1" popovertargetaction="hide">返回队列</button></div></section><section id="info2" popover><div class="row pophead"><h2>机器学习论文精读合集</h2><button popovertarget="info2" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">论文精选　·　9 / 16 篇　·　290 / 500 MB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">58%</span></div><br><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>论文 · 深度残差学习.pdf<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附录 · 实验结果.pdf<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 训练示例.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\机器学习论文精读合集</span><button class="btn end primary" popovertarget="info2" popovertargetaction="hide">返回队列</button></div></section><section id="info3" popover><div class="row pophead"><h2>线性代数的本质</h2><button popovertarget="info3" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">哔哩哔哩　·　0 / 16 集　·　0 / 2.10 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">0%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 向量是什么<span class="end sub">未完成</span></div><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 线性组合<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>字幕 · 向量是什么.srt<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\线性代数的本质</span><button class="btn end primary" popovertarget="info3" popovertargetaction="hide">优先下载</button></div></section><section id="info4" popover><div class="row pophead"><h2>建筑与城市空间</h2><button popovertarget="info4" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">中国大学 MOOC　·　12 / 12 节　·　1.96 / 2.00 GB</p><br><div class="row"><strong>未完成的课件</strong><span class="end sub">98%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 城市街区的尺度<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 城市空间.pdf<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 街区案例.pdf<span class="end bad">网络超时</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\建筑与城市空间</span><button class="btn end primary" popovertarget="info4" popovertargetaction="hide">只补下 1 份课件</button></div></section><section id="prefs" popover><div class="row pophead"><h2>设置</h2><button popovertarget="prefs" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><div class="row">默认保存位置 <input aria-label="默认保存位置" value="D:\学习" class="field end"></div><label class="row">同时下载任务数<select><option>2</option><option>3</option><option>5</option></select></label><label class="row"><input type="checkbox" checked>自动勾选可下载的课件和附件</label><label class="row"><input type="checkbox">使用上次设置直接下载单个文件</label><div class="row"><button class="btn" id="manageSites">全部站点与账号</button><button class="btn end" popovertarget="source">管理资源订阅</button></div></section><section id="source" popover><div class="row pophead"><h2>资源订阅</h2><button popovertarget="source" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><label class="row">课程源地址<input class="field grow" placeholder="粘贴 Gitee、GitHub 或公开 HTTPS 清单地址"></label><label class="row">摘要地址<input class="field grow" placeholder="可选，发布者提供的 .sha256 地址"></label><div class="row"><span class="sub">更新目录后，已创建的任务保持原样。</span><button class="btn primary end" popovertarget="demo">解析并预览</button></div></section><section id="find" popover><div class="row pophead"><h2>搜索任务</h2><button popovertarget="find" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><input class="field" type="search" placeholder="输入标题或来源" aria-label="搜索队列"><br><br><p class="sub">最近查看</p><br><div class="row"><button class="btn" popovertarget="info0">数据结构与算法设计 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div><div class="row"><button class="btn" popovertarget="info1">用镜头讲故事 · 旅行摄影实战 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div><div class="row"><button class="btn" popovertarget="info2">机器学习论文精读合集 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div></section><section id="batch" popover><div class="row pophead"><h2>暂停下载队列</h2><button popovertarget="batch" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>暂停正在下载的任务，同时停止自动排队。恢复队列时，手动暂停的任务将保持暂停。</p><br><div class="row"><button class="btn end" popovertarget="batch">取消</button><button class="btn primary" popovertarget="demo">全部暂停</button></div></section><section id="folder" popover><div class="row pophead"><h2>保存位置</h2><button popovertarget="folder" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>D:\学习</p><br><p class="sub">设计稿仅显示示例路径。</p></section><section id="demo" popover><div class="row pophead"><h2>已到达演示终点</h2><button popovertarget="demo" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>这是离线界面稿，所有任务都是示例，不会访问网络或写入文件。</p><br><div class="row"><button class="btn end" popovertarget="demo">返回</button></div></section>
+</main><footer><div class="wrap row"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg> D:\学习 <span class="sep"></span><svg class="i disk" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-disk"/></svg> 可用 186.4 GB <span class="end"></span><svg class="i gauge" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-gauge"/></svg> 不限速 </div><div class="wrap row" id="vfoot"><svg class="i" width="16" height="16" viewBox="0 0 24 24"><use href="#i-folder"/></svg>D:\学习<span class="sep"></span><svg class="i" width="16" height="16" viewBox="0 0 24 24"><use href="#i-disk"/></svg>可用 186.4 GB<span class="end"></span></div></footer><section id="info0" popover><div class="row pophead"><h2>数据结构与算法设计</h2><button popovertarget="info0" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">中国大学 MOOC　·　24 / 36 节　·　5.44 / 8.00 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">68%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 图的广度优先搜索<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 第六章 图论.pdf<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 图的遍历示例.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\数据结构与算法设计</span><button class="btn end primary" popovertarget="info0" popovertargetaction="hide">返回队列</button></div></section><section id="info1" popover><div class="row pophead"><h2>用镜头讲故事 · 旅行摄影实战</h2><button popovertarget="info1" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">哔哩哔哩　·　3 / 10 集　·　1.20 / 3.75 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">32%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 日落时分的光线<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>字幕 · 日落时分.srt<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 调色预设.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\用镜头讲故事 · 旅行摄影实战</span><button class="btn end primary" popovertarget="info1" popovertargetaction="hide">返回队列</button></div></section><section id="info2" popover><div class="row pophead"><h2>机器学习论文精读合集</h2><button popovertarget="info2" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">论文精选　·　9 / 16 篇　·　290 / 500 MB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">58%</span></div><br><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>论文 · 深度残差学习.pdf<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附录 · 实验结果.pdf<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>附件 · 训练示例.zip<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\机器学习论文精读合集</span><button class="btn end primary" popovertarget="info2" popovertargetaction="hide">返回队列</button></div></section><section id="info3" popover><div class="row pophead"><h2>线性代数的本质</h2><button popovertarget="info3" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">哔哩哔哩　·　0 / 16 集　·　0 / 2.10 GB</p><br><div class="row"><strong>文件明细节选</strong><span class="end sub">0%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 向量是什么<span class="end sub">未完成</span></div><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 线性组合<span class="end sub">未完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>字幕 · 向量是什么.srt<span class="end sub">未完成</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\线性代数的本质</span><button class="btn end primary" popovertarget="info3" popovertargetaction="hide">优先下载</button></div></section><section id="info4" popover><div class="row pophead"><h2>建筑与城市空间</h2><button popovertarget="info4" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p class="sub">中国大学 MOOC　·　12 / 12 节　·　1.96 / 2.00 GB</p><br><div class="row"><strong>未完成的课件</strong><span class="end sub">98%</span></div><br><div class="row asset"><svg class="i video" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-video"/></svg>视频 · 城市街区的尺度<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 城市空间.pdf<span class="end sub">已完成</span></div><div class="row asset"><svg class="i file" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-file"/></svg>课件 · 街区案例.pdf<span class="end bad">网络超时</span></div><br><div class="row"><span class="sub"><svg class="i folder" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-folder"/></svg>　D:\学习\建筑与城市空间</span><button class="btn end primary" popovertarget="info4" popovertargetaction="hide">只补下 1 份课件</button></div></section><section id="prefs" popover><div class="row pophead"><h2>设置</h2><button popovertarget="prefs" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><div class="row">默认保存位置 <input aria-label="默认保存位置" value="D:\学习" class="field end"></div><label class="row">同时下载任务数<select><option>2</option><option>3</option><option>5</option></select></label><label class="row"><input type="checkbox" checked>自动勾选可下载的课件和附件</label><label class="row"><input type="checkbox">使用上次设置直接下载单个文件</label><div class="row"><button class="btn" id="manageSites">全部站点与账号</button><button class="btn end" popovertarget="source">管理资源订阅</button></div></section><section id="source" popover><div class="row pophead"><h2>资源订阅</h2><button popovertarget="source" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><label class="row">课程源地址<input class="field grow" placeholder="粘贴 Gitee、GitHub 或公开 HTTPS 清单地址"></label><label class="row">摘要地址<input class="field grow" placeholder="可选，发布者提供的 .sha256 地址"></label><div class="row"><span class="sub">更新目录后，已创建的任务保持原样。</span><button class="btn primary end" popovertarget="demo">解析并预览</button></div></section><section id="find" popover><div class="row pophead"><h2>搜索任务</h2><button popovertarget="find" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><input class="field" type="search" placeholder="输入标题或来源" aria-label="搜索队列"><br><br><p class="sub">最近查看</p><br><div class="row"><button class="btn" popovertarget="info0">数据结构与算法设计 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div><div class="row"><button class="btn" popovertarget="info1">用镜头讲故事 · 旅行摄影实战 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div><div class="row"><button class="btn" popovertarget="info2">机器学习论文精读合集 <svg class="i chev" width="14" height="14" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-chev"/></svg></button></div></section><section id="batch" popover><div class="row pophead"><h2>暂停下载队列</h2><button popovertarget="batch" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>暂停正在下载的任务，同时停止自动排队。恢复队列时，手动暂停的任务将保持暂停。</p><br><div class="row"><button class="btn end" popovertarget="batch">取消</button><button class="btn primary" popovertarget="demo">全部暂停</button></div></section><section id="folder" popover><div class="row pophead"><h2>保存位置</h2><button popovertarget="folder" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>D:\学习</p><br><p class="sub">设计稿仅显示示例路径。</p></section><section id="demo" popover><div class="row pophead"><h2>已到达演示终点</h2><button popovertarget="demo" popovertargetaction="hide" class="icon end" aria-label="关闭"><svg class="i close" width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-close"/></svg></button></div><p>这是离线界面稿，所有任务都是示例，不会访问网络或写入文件。</p><br><div class="row"><button class="btn end" popovertarget="demo">返回</button></div></section>
 <script>
 (()=>{
 // 仅用于展示选择和不同页面的样例，不保存、不请求地址。
@@ -1422,4 +1539,335 @@ visit()
 
 })()
 </script>
-</body></html>
+<dialog aria-labelledby="vtitle" id="vp"></dialog><div class="vmsg" id="vmsg" role="status" hidden></div><script>
+(function startPrototype(){
+const $=s=>document.querySelector(s),box=$('#vbox'),pop=$('#vp'),extra={tools:'M4 7h16a2 2 0 0 1 2 2v10H2V9a2 2 0 0 1 2-2Zm4 0V4h8v3M2 12h20M10 12v2h4v-2',spark:'M13 5H3v14h18v-8M9 10l5 3-5 3zM18 1l1.5 4L23 6.5 19.5 8 18 12l-1.5-4L13 6.5 16.5 5z'}
+const ico=(k,n=17)=>`<svg class="i ${k}" viewBox="0 0 24 24" width="${n}" height="${n}" aria-hidden="true">${extra[k]?`<path d="${extra[k]}"/>`:`<use href="#i-${k}"/>`}</svg>`
+const cover=k=>`<img alt="" class="art" src="${covers[k]}">`,covers=['data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxODAgMTAyIj48bGluZWFyR3JhZGllbnQgaWQ9ImJsdSIgeDE9IjAiIHgyPSIxIiB5MT0iMCIgeTI9Ii42NSI+PHN0b3Agc3RvcC1jb2xvcj0iIzA2MmQ2MCIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzE2NjhjZCIvPjwvbGluZWFyR3JhZGllbnQ+PHBhdGggZmlsbD0idXJsKCNibHUpIiBkPSJNMCAwaDE4MHYxMDhIMHoiLz48cGF0aCBkPSJNLTkgOCBRMzggMTIwIDg1IDQyIFQxOTUgLTYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzgwZWFmZiIgc3Ryb2tlLXdpZHRoPSIuOSIgb3BhY2l0eT0iLjU1Ii8+PHBhdGggZD0iTS05IDE1IFEzOCAxMTUgODUgNDUgVDE5NSAxIiBmaWxsPSJub25lIiBzdHJva2U9IiM4MGVhZmYiIHN0cm9rZS13aWR0aD0iLjkiIG9wYWNpdHk9Ii41NSIvPjxwYXRoIGQ9Ik0tOSAyMiBRMzggMTEwIDg1IDQ4IFQxOTUgOCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjODBlYWZmIiBzdHJva2Utd2lkdGg9Ii45IiBvcGFjaXR5PSIuNTUiLz48cGF0aCBkPSJNLTkgMjkgUTM4IDEwNSA4NSA1MSBUMTk1IDE1IiBmaWxsPSJub25lIiBzdHJva2U9IiM4MGVhZmYiIHN0cm9rZS13aWR0aD0iLjkiIG9wYWNpdHk9Ii41NSIvPjxwYXRoIGQ9Ik0tOSAzNiBRMzggMTAwIDg1IDU0IFQxOTUgMjIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzgwZWFmZiIgc3Ryb2tlLXdpZHRoPSIuOSIgb3BhY2l0eT0iLjU1Ii8+PHBhdGggZD0iTS05IDQzIFEzOCA5NSA4NSA1NyBUMTk1IDI5IiBmaWxsPSJub25lIiBzdHJva2U9IiM4MGVhZmYiIHN0cm9rZS13aWR0aD0iLjkiIG9wYWNpdHk9Ii41NSIvPjxwYXRoIGQ9Ik0tOSA1MCBRMzggOTAgODUgNjAgVDE5NSAzNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjODBlYWZmIiBzdHJva2Utd2lkdGg9Ii45IiBvcGFjaXR5PSIuNTUiLz48cGF0aCBkPSJNLTkgNTcgUTM4IDg1IDg1IDYzIFQxOTUgNDMiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzgwZWFmZiIgc3Ryb2tlLXdpZHRoPSIuOSIgb3BhY2l0eT0iLjU1Ii8+PHBhdGggZD0iTS05IDY0IFEzOCA4MCA4NSA2NiBUMTk1IDUwIiBmaWxsPSJub25lIiBzdHJva2U9IiM4MGVhZmYiIHN0cm9rZS13aWR0aD0iLjkiIG9wYWNpdHk9Ii41NSIvPjxwYXRoIGQ9Ik0tOSA3MSBRMzggNzUgODUgNjkgVDE5NSA1NyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjODBlYWZmIiBzdHJva2Utd2lkdGg9Ii45IiBvcGFjaXR5PSIuNTUiLz48cGF0aCBkPSJNLTkgNzggUTM4IDcwIDg1IDcyIFQxOTUgNjQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzgwZWFmZiIgc3Ryb2tlLXdpZHRoPSIuOSIgb3BhY2l0eT0iLjU1Ii8+PHBhdGggZD0iTS05IDg1IFEzOCA2NSA4NSA3NSBUMTk1IDcxIiBmaWxsPSJub25lIiBzdHJva2U9IiM4MGVhZmYiIHN0cm9rZS13aWR0aD0iLjkiIG9wYWNpdHk9Ii41NSIvPjxwYXRoIGQ9Ik0tOSA5MiBRMzggNjAgODUgNzggVDE5NSA3OCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjODBlYWZmIiBzdHJva2Utd2lkdGg9Ii45IiBvcGFjaXR5PSIuNTUiLz48cGF0aCBkPSJNLTkgOTkgUTM4IDU1IDg1IDgxIFQxOTUgODUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzgwZWFmZiIgc3Ryb2tlLXdpZHRoPSIuOSIgb3BhY2l0eT0iLjU1Ii8+PHBhdGggZD0iTS05IDEwNiBRMzggNTAgODUgODQgVDE5NSA5MiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjODBlYWZmIiBzdHJva2Utd2lkdGg9Ii45IiBvcGFjaXR5PSIuNTUiLz48cGF0aCBkPSJNLTkgMTEzIFEzOCA0NSA4NSA4NyBUMTk1IDk5IiBmaWxsPSJub25lIiBzdHJva2U9IiM4MGVhZmYiIHN0cm9rZS13aWR0aD0iLjkiIG9wYWNpdHk9Ii41NSIvPjxnIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2UwZmJmZiI+PHBhdGggZD0ibTg5IDE2IDI5IDE2djMzTDg5IDgyIDYwIDY1VjMybDI5LTE2Wm0wIDMzTDYwIDMybTI5IDE3IDI5LTE3TTg5IDQ5djMzTTYwIDY1bDI5LTE2IDI5IDE2TTg5IDE2djMzIiBzdHJva2Utd2lkdGg9IjIuMiIvPjwvZz48Y2lyY2xlIGN4PSI4OSIgY3k9IjE2IiByPSI0LjUiIGZpbGw9IiNmZmYiLz48Y2lyY2xlIGN4PSIxMTgiIGN5PSIzMiIgcj0iNC41IiBmaWxsPSIjZmZmIi8+PGNpcmNsZSBjeD0iMTE4IiBjeT0iNjUiIHI9IjQuNSIgZmlsbD0iI2ZmZiIvPjxjaXJjbGUgY3g9Ijg5IiBjeT0iODIiIHI9IjQuNSIgZmlsbD0iI2ZmZiIvPjxjaXJjbGUgY3g9IjYwIiBjeT0iNjUiIHI9IjQuNSIgZmlsbD0iI2ZmZiIvPjxjaXJjbGUgY3g9IjYwIiBjeT0iMzIiIHI9IjQuNSIgZmlsbD0iI2ZmZiIvPjxjaXJjbGUgY3g9Ijg5IiBjeT0iNDkiIHI9IjQuNSIgZmlsbD0iI2ZmZiIvPjwvc3ZnPgo=', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxODAgMTAyIj48bGluZWFyR3JhZGllbnQgaWQ9InNreSIgeDE9IjAiIHgyPSIxIiB5MT0iMCIgeTI9Ii42NSI+PHN0b3Agc3RvcC1jb2xvcj0iI2Y1Nzg0ZSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmZGM4ZCIvPjwvbGluZWFyR3JhZGllbnQ+PHBhdGggZmlsbD0idXJsKCNza3kpIiBkPSJNMCAwaDE4MHYxMDhIMHoiLz48Y2lyY2xlIGN4PSIxMTIiIGN5PSI0MyIgcj0iMjQiIGZpbGw9IiNmZmVmYmIiLz48cGF0aCBmaWxsPSIjZGY2OTQ5IiBkPSJNMCA0MCAyNCA1MiA0OCAzNCA3NiA2MiAxMDQgNTYgMTUxIDM5IDE4MCA1M1YxMDhIMFoiLz48cGF0aCBmaWxsPSIjYWE0NjQ2IiBkPSJNMCA2MyAzNSA0OCA1MiA1MyA4MSA2NiAxMjIgNzYgMTYxIDQ5IDE4MCA0NlYxMDhIMFoiLz48cGF0aCBmaWxsPSIjNWIzNjQ3IiBkPSJNMCA0OCAzNCA2MCA0NCA2OCA5NSA4MiAxNTMgNjQgMTgwIDYxVjEwOEgwWiIvPjxwYXRoIGZpbGw9IiMyNDFmMzAiIGQ9Ik0wIDc0IDU1IDg1IDExMSA4NyAxODAgNzFWMTA4SDBaIi8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMCA5Mikgc2NhbGUoMC4yOCkiIGZpbGw9IiMyNDFmMzAiIGQ9Ik0wIDBoLTExbDUtOWgtM2w1LTEwaC0ybDYtMTkgNiAxOUg0bDUgMTBINkwxMSAwWiIvPjxwYXRoIHRyYW5zZm9ybT0idHJhbnNsYXRlKDYgOTUpIHNjYWxlKDAuNTYpIiBmaWxsPSIjMjQxZjMwIiBkPSJNMCAwaC0xMWw1LTloLTNsNS0xMGgtMmw2LTE5IDYgMTlINGw1IDEwSDZMMTEgMFoiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMiA5OCkgc2NhbGUoMC44NDAwMDAwMDAwMDAwMDAxKSIgZmlsbD0iIzI0MWYzMCIgZD0iTTAgMGgtMTFsNS05aC0zbDUtMTBoLTJsNi0xOSA2IDE5SDRsNSAxMEg2TDExIDBaIi8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTggOTIpIHNjYWxlKDEuMTIpIiBmaWxsPSIjMjQxZjMwIiBkPSJNMCAwaC0xMWw1LTloLTNsNS0xMGgtMmw2LTE5IDYgMTlINGw1IDEwSDZMMTEgMFoiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyNCA5NSkgc2NhbGUoMC4yOCkiIGZpbGw9IiMyNDFmMzAiIGQ9Ik0wIDBoLTExbDUtOWgtM2w1LTEwaC0ybDYtMTkgNiAxOUg0bDUgMTBINkwxMSAwWiIvPjxwYXRoIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMwIDk4KSBzY2FsZSgwLjU2KSIgZmlsbD0iIzI0MWYzMCIgZD0iTTAgMGgtMTFsNS05aC0zbDUtMTBoLTJsNi0xOSA2IDE5SDRsNSAxMEg2TDExIDBaIi8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMzYgOTIpIHNjYWxlKDAuODQwMDAwMDAwMDAwMDAwMSkiIGZpbGw9IiMyNDFmMzAiIGQ9Ik0wIDBoLTExbDUtOWgtM2w1LTEwaC0ybDYtMTkgNiAxOUg0bDUgMTBINkwxMSAwWiIvPjxwYXRoIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQyIDk1KSBzY2FsZSgxLjEyKSIgZmlsbD0iIzI0MWYzMCIgZD0iTTAgMGgtMTFsNS05aC0zbDUtMTBoLTJsNi0xOSA2IDE5SDRsNSAxMEg2TDExIDBaIi8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNDggOTgpIHNjYWxlKDAuMjgpIiBmaWxsPSIjMjQxZjMwIiBkPSJNMCAwaC0xMWw1LTloLTNsNS0xMGgtMmw2LTE5IDYgMTlINGw1IDEwSDZMMTEgMFoiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSg1NCA5Mikgc2NhbGUoMC41NikiIGZpbGw9IiMyNDFmMzAiIGQ9Ik0wIDBoLTExbDUtOWgtM2w1LTEwaC0ybDYtMTkgNiAxOUg0bDUgMTBINkwxMSAwWiIvPjxwYXRoIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEyOSA5NSkgc2NhbGUoMC44NDAwMDAwMDAwMDAwMDAxKSIgZmlsbD0iIzI0MWYzMCIgZD0iTTAgMGgtMTFsNS05aC0zbDUtMTBoLTJsNi0xOSA2IDE5SDRsNSAxMEg2TDExIDBaIi8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTM1IDk4KSBzY2FsZSgxLjEyKSIgZmlsbD0iIzI0MWYzMCIgZD0iTTAgMGgtMTFsNS05aC0zbDUtMTBoLTJsNi0xOSA2IDE5SDRsNSAxMEg2TDExIDBaIi8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTQxIDkyKSBzY2FsZSgwLjI4KSIgZmlsbD0iIzI0MWYzMCIgZD0iTTAgMGgtMTFsNS05aC0zbDUtMTBoLTJsNi0xOSA2IDE5SDRsNSAxMEg2TDExIDBaIi8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTQ3IDk1KSBzY2FsZSgwLjU2KSIgZmlsbD0iIzI0MWYzMCIgZD0iTTAgMGgtMTFsNS05aC0zbDUtMTBoLTJsNi0xOSA2IDE5SDRsNSAxMEg2TDExIDBaIi8+PHBhdGggdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTUzIDk4KSBzY2FsZSgwLjg0MDAwMDAwMDAwMDAwMDEpIiBmaWxsPSIjMjQxZjMwIiBkPSJNMCAwaC0xMWw1LTloLTNsNS0xMGgtMmw2LTE5IDYgMTlINGw1IDEwSDZMMTEgMFoiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxNTkgOTIpIHNjYWxlKDEuMTIpIiBmaWxsPSIjMjQxZjMwIiBkPSJNMCAwaC0xMWw1LTloLTNsNS0xMGgtMmw2LTE5IDYgMTlINGw1IDEwSDZMMTEgMFoiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxNjUgOTUpIHNjYWxlKDAuMjgpIiBmaWxsPSIjMjQxZjMwIiBkPSJNMCAwaC0xMWw1LTloLTNsNS0xMGgtMmw2LTE5IDYgMTlINGw1IDEwSDZMMTEgMFoiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxNzEgOTgpIHNjYWxlKDAuNTYpIiBmaWxsPSIjMjQxZjMwIiBkPSJNMCAwaC0xMWw1LTloLTNsNS0xMGgtMmw2LTE5IDYgMTlINGw1IDEwSDZMMTEgMFoiLz48cGF0aCB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxNzcgOTIpIHNjYWxlKDAuODQwMDAwMDAwMDAwMDAwMSkiIGZpbGw9IiMyNDFmMzAiIGQ9Ik0wIDBoLTExbDUtOWgtM2w1LTEwaC0ybDYtMTkgNiAxOUg0bDUgMTBINkwxMSAwWiIvPjxwYXRoIHN0cm9rZT0iIzVkMzczOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIGZpbGw9Im5vbmUiIGQ9Ik01OSAyMnE2IDAgOCA0IDItNiA4LTZtLTMyIDdxNCAwIDYgMyAxLTQgNS00Ii8+PC9zdmc+Cg==', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxODAgMTAyIj48bGluZWFyR3JhZGllbnQgaWQ9ImFxdWEiIHgxPSIwIiB4Mj0iMSIgeTE9IjAiIHkyPSIuNjUiPjxzdG9wIHN0b3AtY29sb3I9IiMxYTcxNmQiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxNDJhMzciLz48L2xpbmVhckdyYWRpZW50PjxwYXRoIGZpbGw9InVybCgjYXF1YSkiIGQ9Ik0wIDBoMTgwdjEwOEgweiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE4IDQ3KSI+PHBhdGggZD0iTTAgMHExOCAxOSAwIDM2VDAgMTA4IiBzdHJva2U9IiM3NmY4Y2QiIHN0cm9rZS13aWR0aD0iMS40IiBmaWxsPSJub25lIi8+PGNpcmNsZSByPSIzIiBmaWxsPSIjYWZmZmRmIi8+PGNpcmNsZSBjeT0iMzYiIHI9IjIuOCIgZmlsbD0iIzZlZmFjNiIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgyNyA0NikiPjxwYXRoIGQ9Ik0wIDBxMTggMTkgMCAzNlQwIDEwOCIgc3Ryb2tlPSIjNzZmOGNkIiBzdHJva2Utd2lkdGg9IjEuNCIgZmlsbD0ibm9uZSIvPjxjaXJjbGUgcj0iMyIgZmlsbD0iI2FmZmZkZiIvPjxjaXJjbGUgY3k9IjM2IiByPSIyLjgiIGZpbGw9IiM2ZWZhYzYiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMzYgNDIpIj48cGF0aCBkPSJNMCAwcTE4IDE5IDAgMzZUMCAxMDgiIHN0cm9rZT0iIzc2ZjhjZCIgc3Ryb2tlLXdpZHRoPSIxLjQiIGZpbGw9Im5vbmUiLz48Y2lyY2xlIHI9IjMiIGZpbGw9IiNhZmZmZGYiLz48Y2lyY2xlIGN5PSIzNiIgcj0iMi44IiBmaWxsPSIjNmVmYWM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQ1IDM3KSI+PHBhdGggZD0iTTAgMHExOCAxOSAwIDM2VDAgMTA4IiBzdHJva2U9IiM3NmY4Y2QiIHN0cm9rZS13aWR0aD0iMS40IiBmaWxsPSJub25lIi8+PGNpcmNsZSByPSIzIiBmaWxsPSIjYWZmZmRmIi8+PGNpcmNsZSBjeT0iMzYiIHI9IjIuOCIgZmlsbD0iIzZlZmFjNiIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg1NCAzMCkiPjxwYXRoIGQ9Ik0wIDBxMTggMTkgMCAzNlQwIDEwOCIgc3Ryb2tlPSIjNzZmOGNkIiBzdHJva2Utd2lkdGg9IjEuNCIgZmlsbD0ibm9uZSIvPjxjaXJjbGUgcj0iMyIgZmlsbD0iI2FmZmZkZiIvPjxjaXJjbGUgY3k9IjM2IiByPSIyLjgiIGZpbGw9IiM2ZWZhYzYiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNjMgMjQpIj48cGF0aCBkPSJNMCAwcTE4IDE5IDAgMzZUMCAxMDgiIHN0cm9rZT0iIzc2ZjhjZCIgc3Ryb2tlLXdpZHRoPSIxLjQiIGZpbGw9Im5vbmUiLz48Y2lyY2xlIHI9IjMiIGZpbGw9IiNhZmZmZGYiLz48Y2lyY2xlIGN5PSIzNiIgcj0iMi44IiBmaWxsPSIjNmVmYWM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDcyIDIwKSI+PHBhdGggZD0iTTAgMHExOCAxOSAwIDM2VDAgMTA4IiBzdHJva2U9IiM3NmY4Y2QiIHN0cm9rZS13aWR0aD0iMS40IiBmaWxsPSJub25lIi8+PGNpcmNsZSByPSIzIiBmaWxsPSIjYWZmZmRmIi8+PGNpcmNsZSBjeT0iMzYiIHI9IjIuOCIgZmlsbD0iIzZlZmFjNiIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg4MSAxNykiPjxwYXRoIGQ9Ik0wIDBxMTggMTkgMCAzNlQwIDEwOCIgc3Ryb2tlPSIjNzZmOGNkIiBzdHJva2Utd2lkdGg9IjEuNCIgZmlsbD0ibm9uZSIvPjxjaXJjbGUgcj0iMyIgZmlsbD0iI2FmZmZkZiIvPjxjaXJjbGUgY3k9IjM2IiByPSIyLjgiIGZpbGw9IiM2ZWZhYzYiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoOTAgMTcpIj48cGF0aCBkPSJNMCAwcTE4IDE5IDAgMzZUMCAxMDgiIHN0cm9rZT0iIzc2ZjhjZCIgc3Ryb2tlLXdpZHRoPSIxLjQiIGZpbGw9Im5vbmUiLz48Y2lyY2xlIHI9IjMiIGZpbGw9IiNhZmZmZGYiLz48Y2lyY2xlIGN5PSIzNiIgcj0iMi44IiBmaWxsPSIjNmVmYWM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDk5IDIwKSI+PHBhdGggZD0iTTAgMHExOCAxOSAwIDM2VDAgMTA4IiBzdHJva2U9IiM3NmY4Y2QiIHN0cm9rZS13aWR0aD0iMS40IiBmaWxsPSJub25lIi8+PGNpcmNsZSByPSIzIiBmaWxsPSIjYWZmZmRmIi8+PGNpcmNsZSBjeT0iMzYiIHI9IjIuOCIgZmlsbD0iIzZlZmFjNiIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMDggMjUpIj48cGF0aCBkPSJNMCAwcTE4IDE5IDAgMzZUMCAxMDgiIHN0cm9rZT0iIzc2ZjhjZCIgc3Ryb2tlLXdpZHRoPSIxLjQiIGZpbGw9Im5vbmUiLz48Y2lyY2xlIHI9IjMiIGZpbGw9IiNhZmZmZGYiLz48Y2lyY2xlIGN5PSIzNiIgcj0iMi44IiBmaWxsPSIjNmVmYWM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDExNyAzMSkiPjxwYXRoIGQ9Ik0wIDBxMTggMTkgMCAzNlQwIDEwOCIgc3Ryb2tlPSIjNzZmOGNkIiBzdHJva2Utd2lkdGg9IjEuNCIgZmlsbD0ibm9uZSIvPjxjaXJjbGUgcj0iMyIgZmlsbD0iI2FmZmZkZiIvPjxjaXJjbGUgY3k9IjM2IiByPSIyLjgiIGZpbGw9IiM2ZWZhYzYiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTI2IDM3KSI+PHBhdGggZD0iTTAgMHExOCAxOSAwIDM2VDAgMTA4IiBzdHJva2U9IiM3NmY4Y2QiIHN0cm9rZS13aWR0aD0iMS40IiBmaWxsPSJub25lIi8+PGNpcmNsZSByPSIzIiBmaWxsPSIjYWZmZmRmIi8+PGNpcmNsZSBjeT0iMzYiIHI9IjIuOCIgZmlsbD0iIzZlZmFjNiIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMzUgNDIpIj48cGF0aCBkPSJNMCAwcTE4IDE5IDAgMzZUMCAxMDgiIHN0cm9rZT0iIzc2ZjhjZCIgc3Ryb2tlLXdpZHRoPSIxLjQiIGZpbGw9Im5vbmUiLz48Y2lyY2xlIHI9IjMiIGZpbGw9IiNhZmZmZGYiLz48Y2lyY2xlIGN5PSIzNiIgcj0iMi44IiBmaWxsPSIjNmVmYWM2Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE0NCA0NikiPjxwYXRoIGQ9Ik0wIDBxMTggMTkgMCAzNlQwIDEwOCIgc3Ryb2tlPSIjNzZmOGNkIiBzdHJva2Utd2lkdGg9IjEuNCIgZmlsbD0ibm9uZSIvPjxjaXJjbGUgcj0iMyIgZmlsbD0iI2FmZmZkZiIvPjxjaXJjbGUgY3k9IjM2IiByPSIyLjgiIGZpbGw9IiM2ZWZhYzYiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTUzIDQ3KSI+PHBhdGggZD0iTTAgMHExOCAxOSAwIDM2VDAgMTA4IiBzdHJva2U9IiM3NmY4Y2QiIHN0cm9rZS13aWR0aD0iMS40IiBmaWxsPSJub25lIi8+PGNpcmNsZSByPSIzIiBmaWxsPSIjYWZmZmRmIi8+PGNpcmNsZSBjeT0iMzYiIHI9IjIuOCIgZmlsbD0iIzZlZmFjNiIvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxNjIgNDYpIj48cGF0aCBkPSJNMCAwcTE4IDE5IDAgMzZUMCAxMDgiIHN0cm9rZT0iIzc2ZjhjZCIgc3Ryb2tlLXdpZHRoPSIxLjQiIGZpbGw9Im5vbmUiLz48Y2lyY2xlIHI9IjMiIGZpbGw9IiNhZmZmZGYiLz48Y2lyY2xlIGN5PSIzNiIgcj0iMi44IiBmaWxsPSIjNmVmYWM2Ii8+PC9nPjwvc3ZnPgo=', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxODAgMTAyIj48bGluZWFyR3JhZGllbnQgaWQ9InZpbyIgeDE9IjAiIHgyPSIxIiB5MT0iMCIgeTI9Ii42NSI+PHN0b3Agc3RvcC1jb2xvcj0iIzMzMjg2NyIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2FhOGNlNyIvPjwvbGluZWFyR3JhZGllbnQ+PHBhdGggZmlsbD0idXJsKCN2aW8pIiBkPSJNMCAwaDE4MHYxMDhIMHoiLz48ZyBmaWxsPSJub25lIiBzdHJva2U9IiNlMWQ5ZmYiIHN0cm9rZS13aWR0aD0iMS42IiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg5MCA1MSkiPjxlbGxpcHNlIHJ4PSI1NyIgcnk9IjIzIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIgb3BhY2l0eT0iMC40Ii8+PGVsbGlwc2Ugcng9IjU3IiByeT0iMjMiIHRyYW5zZm9ybT0icm90YXRlKDEwKSIgb3BhY2l0eT0iMC40MzAwMDAwMDAwMDAwMDAwNSIvPjxlbGxpcHNlIHJ4PSI1NyIgcnk9IjIzIiB0cmFuc2Zvcm09InJvdGF0ZSgyMCkiIG9wYWNpdHk9IjAuNDYiLz48ZWxsaXBzZSByeD0iNTciIHJ5PSIyMyIgdHJhbnNmb3JtPSJyb3RhdGUoMzApIiBvcGFjaXR5PSIwLjQ5Ii8+PGVsbGlwc2Ugcng9IjU3IiByeT0iMjMiIHRyYW5zZm9ybT0icm90YXRlKDQwKSIgb3BhY2l0eT0iMC41MiIvPjxlbGxpcHNlIHJ4PSI1NyIgcnk9IjIzIiB0cmFuc2Zvcm09InJvdGF0ZSg1MCkiIG9wYWNpdHk9IjAuNTUiLz48ZWxsaXBzZSByeD0iNTciIHJ5PSIyMyIgdHJhbnNmb3JtPSJyb3RhdGUoNjApIiBvcGFjaXR5PSIwLjU4MDAwMDAwMDAwMDAwMDEiLz48ZWxsaXBzZSByeD0iNTciIHJ5PSIyMyIgdHJhbnNmb3JtPSJyb3RhdGUoNzApIiBvcGFjaXR5PSIwLjYxIi8+PGVsbGlwc2Ugcng9IjU3IiByeT0iMjMiIHRyYW5zZm9ybT0icm90YXRlKDgwKSIgb3BhY2l0eT0iMC42NCIvPjxlbGxpcHNlIHJ4PSI1NyIgcnk9IjIzIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiIG9wYWNpdHk9IjAuNjciLz48ZWxsaXBzZSByeD0iNTciIHJ5PSIyMyIgdHJhbnNmb3JtPSJyb3RhdGUoMTAwKSIgb3BhY2l0eT0iMC43Ii8+PGVsbGlwc2Ugcng9IjU3IiByeT0iMjMiIHRyYW5zZm9ybT0icm90YXRlKDExMCkiIG9wYWNpdHk9IjAuNzMiLz48ZWxsaXBzZSByeD0iNTciIHJ5PSIyMyIgdHJhbnNmb3JtPSJyb3RhdGUoMTIwKSIgb3BhY2l0eT0iMC43NiIvPjxlbGxpcHNlIHJ4PSI1NyIgcnk9IjIzIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzApIiBvcGFjaXR5PSIwLjc5Ii8+PGVsbGlwc2Ugcng9IjU3IiByeT0iMjMiIHRyYW5zZm9ybT0icm90YXRlKDE0MCkiIG9wYWNpdHk9IjAuODIwMDAwMDAwMDAwMDAwMSIvPjxlbGxpcHNlIHJ4PSI1NyIgcnk9IjIzIiB0cmFuc2Zvcm09InJvdGF0ZSgxNTApIiBvcGFjaXR5PSIwLjg1Ii8+PGVsbGlwc2Ugcng9IjU3IiByeT0iMjMiIHRyYW5zZm9ybT0icm90YXRlKDE2MCkiIG9wYWNpdHk9IjAuODgiLz48ZWxsaXBzZSByeD0iNTciIHJ5PSIyMyIgdHJhbnNmb3JtPSJyb3RhdGUoMTcwKSIgb3BhY2l0eT0iMC45MSIvPjwvZz48Y2lyY2xlIGZpbGw9IiNmOWRlYmYiIGN4PSI5MCIgY3k9IjUxIiByPSIxMCIvPjwvc3ZnPgo=', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxODAgMTAyIj48cGF0aCBmaWxsPSIjZDRkM2JhIiBkPSJNMCAwaDE4MHYxMDhIMHoiLz48Y2lyY2xlIGN4PSIxMzgiIGN5PSIyMyIgcj0iMTUiIGZpbGw9IiNlZjVhMzMiLz48cGF0aCBkPSJNMCA2N0w2NSAxNGw1OCA1M1YxMDhIMFoiIGZpbGw9IiM1MzZiNmEiLz48cGF0aCBkPSJtNjUgMTQgNTggNTN2NDFIODlaIiBmaWxsPSIjMjAzODNiIi8+PHBhdGggZD0ibTAgNzkgMTAxLTM4djY3SDB6IiBmaWxsPSIjZjFlNWNhIi8+PHBhdGggZD0ibTEwMSA0MSA3OSAzNXYzMmgtNzlaIiBmaWxsPSIjOGQ4Nzc4Ii8+PHBhdGggZD0iTTEwIDEwOHYtMTdhNiA2IDAgMSAxIDEyIDB2MTciIGZpbGw9IiMyYjQxNDQiLz48cGF0aCBkPSJNMjggMTA4di0yM2E2IDYgMCAxIDEgMTIgMHYyMyIgZmlsbD0iIzJiNDE0NCIvPjxwYXRoIGQ9Ik00NiAxMDh2LTI5YTYgNiAwIDEgMSAxMiAwdjI5IiBmaWxsPSIjMmI0MTQ0Ii8+PHBhdGggZD0iTTY0IDEwOHYtMzVhNiA2IDAgMSAxIDEyIDB2MzUiIGZpbGw9IiMyYjQxNDQiLz48cGF0aCBkPSJNODIgMTA4di00MWE2IDYgMCAxIDEgMTIgMHY0MSIgZmlsbD0iIzJiNDE0NCIvPjxwYXRoIGQ9Im0xMzIgMTA4IDQ4LTQ1djQ1IiBmaWxsPSIjZWE1NzJmIi8+PC9zdmc+Cg=='],wave=`<svg xmlns="http://www.w3.org/2000/svg" class="wave" aria-hidden="true" viewBox="0 0 920 160" preserveAspectRatio="none">
+<defs><linearGradient id="vxwave"><stop stop-color="currentColor" stop-opacity="0"/><stop offset=".26" stop-color="currentColor" stop-opacity=".35"/><stop offset=".64" stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity=".18"/></linearGradient>
+<pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r=".8" fill="currentColor" opacity=".24"/></pattern></defs>
+<path fill="url(#dots)" d="M40 10H920V158H40Z" opacity=".65"/><path d="M0 97 C110 97 110 60 199 60 S322 136 419 126 S553 0 640 21 S770 155 925 73" fill="none" stroke="url(#vxwave)" opacity="0.85" stroke-width="1.12"/>
+<path d="M0 97 C110 97 110 61 199 61 S322 134 419 124 S554 4 641 24 S771 151 925 73" fill="none" stroke="url(#vxwave)" opacity="0.81" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 62 199 62 S322 131 419 122 S555 8 642 26 S772 148 925 73" fill="none" stroke="url(#vxwave)" opacity="0.77" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 63 199 63 S322 129 419 120 S556 12 643 29 S773 144 925 72" fill="none" stroke="url(#vxwave)" opacity="0.73" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 65 199 65 S322 127 419 119 S557 16 645 31 S774 141 925 72" fill="none" stroke="url(#vxwave)" opacity="0.69" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 66 199 66 S322 124 419 117 S558 20 646 34 S775 137 925 72" fill="none" stroke="url(#vxwave)" opacity="0.66" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 67 199 67 S322 122 419 115 S559 24 647 36 S776 133 925 72" fill="none" stroke="url(#vxwave)" opacity="0.63" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 68 199 68 S322 120 419 113 S560 28 648 39 S777 130 925 71" fill="none" stroke="url(#vxwave)" opacity="0.59" stroke-width="1.12"/>
+<path d="M0 97 C110 97 110 69 199 69 S322 117 419 111 S561 32 649 41 S777 126 925 71" fill="none" stroke="url(#vxwave)" opacity="0.56" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 70 199 70 S322 115 419 109 S562 36 650 44 S778 123 925 71" fill="none" stroke="url(#vxwave)" opacity="0.54" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 72 199 72 S322 113 419 108 S563 40 652 46 S779 119 925 71" fill="none" stroke="url(#vxwave)" opacity="0.51" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 73 199 73 S322 110 419 106 S564 43 653 49 S780 115 925 70" fill="none" stroke="url(#vxwave)" opacity="0.49" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 74 199 74 S322 108 419 104 S565 47 654 51 S781 112 925 70" fill="none" stroke="url(#vxwave)" opacity="0.46" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 75 199 75 S322 106 419 102 S566 51 655 54 S782 108 925 70" fill="none" stroke="url(#vxwave)" opacity="0.44" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 76 199 76 S322 103 419 100 S567 55 656 56 S783 105 925 70" fill="none" stroke="url(#vxwave)" opacity="0.42" stroke-width="1.12"/>
+<path d="M0 97 C110 97 110 77 199 77 S322 101 419 98 S568 59 657 59 S784 101 925 70" fill="none" stroke="url(#vxwave)" opacity="0.40" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 79 199 79 S322 99 419 97 S569 63 659 61 S785 97 925 69" fill="none" stroke="url(#vxwave)" opacity="0.39" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 80 199 80 S322 96 419 95 S570 67 660 64 S786 94 925 69" fill="none" stroke="url(#vxwave)" opacity="0.37" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 81 199 81 S322 94 419 93 S571 71 661 66 S787 90 925 69" fill="none" stroke="url(#vxwave)" opacity="0.36" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 82 199 82 S322 92 419 91 S572 75 662 69 S788 87 925 69" fill="none" stroke="url(#vxwave)" opacity="0.35" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 83 199 83 S322 89 419 89 S573 79 663 71 S789 83 925 68" fill="none" stroke="url(#vxwave)" opacity="0.34" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 84 199 84 S322 87 419 87 S574 83 664 74 S790 79 925 68" fill="none" stroke="url(#vxwave)" opacity="0.33" stroke-width="1.12"/>
+<path d="M0 97 C110 97 110 86 199 86 S322 85 419 86 S574 87 666 76 S790 76 925 68" fill="none" stroke="url(#vxwave)" opacity="0.32" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 87 199 87 S322 83 419 84 S575 91 667 79 S791 72 925 68" fill="none" stroke="url(#vxwave)" opacity="0.31" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 88 199 88 S322 80 419 82 S576 95 668 81 S792 68 925 67" fill="none" stroke="url(#vxwave)" opacity="0.31" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 89 199 89 S322 78 419 80 S577 99 669 84 S793 65 925 67" fill="none" stroke="url(#vxwave)" opacity="0.30" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 90 199 90 S322 76 419 78 S578 103 670 86 S794 61 925 67" fill="none" stroke="url(#vxwave)" opacity="0.30" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 91 199 91 S322 73 419 76 S579 107 671 89 S795 58 925 67" fill="none" stroke="url(#vxwave)" opacity="0.30" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 93 199 93 S322 71 419 75 S580 111 673 91 S796 54 925 66" fill="none" stroke="url(#vxwave)" opacity="0.30" stroke-width="1.12"/>
+<path d="M0 97 C110 97 110 94 199 94 S322 69 419 73 S581 115 674 94 S797 50 925 66" fill="none" stroke="url(#vxwave)" opacity="0.30" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 95 199 95 S322 66 419 71 S582 119 675 96 S798 47 925 66" fill="none" stroke="url(#vxwave)" opacity="0.30" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 96 199 96 S322 64 419 69 S583 123 676 99 S799 43 925 66" fill="none" stroke="url(#vxwave)" opacity="0.31" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 97 199 97 S322 62 419 67 S584 127 677 101 S800 40 925 66" fill="none" stroke="url(#vxwave)" opacity="0.31" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 98 199 98 S322 59 419 65 S585 130 678 104 S801 36 925 65" fill="none" stroke="url(#vxwave)" opacity="0.32" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 100 199 100 S322 57 419 64 S586 134 680 106 S802 32 925 65" fill="none" stroke="url(#vxwave)" opacity="0.33" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 101 199 101 S322 55 419 62 S587 138 681 109 S803 29 925 65" fill="none" stroke="url(#vxwave)" opacity="0.34" stroke-width="1.12"/>
+<path d="M0 97 C110 97 110 102 199 102 S322 52 419 60 S588 142 682 111 S803 25 925 65" fill="none" stroke="url(#vxwave)" opacity="0.35" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 103 199 103 S322 50 419 58 S589 146 683 114 S804 22 925 64" fill="none" stroke="url(#vxwave)" opacity="0.36" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 104 199 104 S322 48 419 56 S590 150 684 116 S805 18 925 64" fill="none" stroke="url(#vxwave)" opacity="0.38" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 105 199 105 S322 45 419 54 S591 154 685 119 S806 14 925 64" fill="none" stroke="url(#vxwave)" opacity="0.39" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 107 199 107 S322 43 419 53 S592 158 687 121 S807 11 925 64" fill="none" stroke="url(#vxwave)" opacity="0.41" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 108 199 108 S322 41 419 51 S593 162 688 124 S808 7 925 63" fill="none" stroke="url(#vxwave)" opacity="0.43" stroke-width="0.78"/>
+<path d="M0 97 C110 97 110 109 199 109 S322 38 419 49 S594 166 689 126 S809 4 925 63" fill="none" stroke="url(#vxwave)" opacity="0.45" stroke-width="1.12"/>
+<path d="M0 97 C110 97 110 110 199 110 S322 36 419 47 S595 170 690 129 S810 0 925 63" fill="none" stroke="url(#vxwave)" opacity="0.47" stroke-width="0.78"/>
+</svg>
+`
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const btn=(a,t,i='',c='btn')=>`<button class="${c}" data-v="${a}" ${t?'':`aria-label="${({more:'更多操作',search:'搜索',back:'返回优化队列',close:'关闭',chev:'展开或收起',play:'播放',pause:'暂停'})[i]||i}"`}>${i?ico(i):''}${t}</button>`
+const time=s=>[Math.floor(s/60),Math.floor(s)%60].map(n=>String(n).padStart(2,'0')).join(':')
+const duration=s=>`${s>=3600?Math.floor(s/3600)+' 小时 ':''}${Math.floor(s%3600/60)} 分`
+const track=p=>`<div class="row track"><div class="progress"><b style="--p:${p}%"></b></div>${Math.floor(p)}%</div>`
+const statuses=['全部','优化中','等待中','已完成','需处理']
+const lessons='函数的基本概念|数列的极限|函数的极限|无穷小与无穷大|极限运算法则|两个重要极限|导数的概念|求导法则|高阶导数|隐函数求导|函数的微分|微分的应用|罗尔定理|拉格朗日中值定理|柯西中值定理|洛必达法则|泰勒公式|函数的极值|不定积分的概念|换元积分法|分部积分法|有理函数积分|积分表的使用|综合习题'.split('|')
+const ch=['第一章　函数与极限','第二章　导数与微分','第三章　微分中值定理','第四章　不定积分']
+const files=lessons.map((n,i)=>({i,name:`${String(i+1).padStart(2,'0')} ${n}.mp4`,sec:1784+(i*431+936)%1600,h:[480,480,720,360,480,1080,720,480][i%8],dir:ch[Math.floor(i/6)]}))
+const modes=['课程优化','板书优化','真人视频'],options={mode:modes,mult:['2 倍','3 倍','4 倍'],quality:['均衡','高画质','较小文件'],device:['自动选择','Intel Arc 130T'],codec:['H.264','H.265'],save:['与原视频相同','独立优化目录','自定义目录…']}
+const base={mode:modes[0],mult:'2 倍',quality:'均衡',device:'自动选择',codec:'H.264',save:'与原视频相同',suffix:'-优化',custom:'E:\\优化课程'}
+const jobs=[['线性代数 · MIT 公开课',3,18,1,36],['深度学习经典论文选读',2,12,2,0],['计算机网络基础',0,8,3,100],['城市摄影 · 光影构图',1,5,4,80]].map(([name,art,count,state,p],k)=>({name,art,state,p,opt:{...base,mode:k===3?modes[2]:modes[0],mult:k===3?'4 倍':'2 倍'},items:Array.from({length:count},(_,i)=>({name:`${String(i+1).padStart(2,'0')} ${['向量与矩阵','论文精读','网络协议','构图练习'][k]} · 第 ${i+1} 讲.mp4`,sec:1800,h:480,dir:''}))}))
+let draft=null,filter=0,q='',showSearch=false,timer,toastTimer,showDetail=null,playing=false,anim,prev,started=0,zoom=false,scroll=0
+const running=()=>jobs.find(j=>j.state===1)
+function message(t){let el=$('#vmsg');el.textContent=t;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,2600)}
+function info(){
+ $('#vstatus').textContent=running()?'1 个优化中':'暂无运行任务'
+ $('#vfoot .end').textContent='交互原型 · 示例数据'
+}
+function dialog(title,html,wide=false){
+ cancelAnimationFrame(anim);playing=false
+ pop.removeAttribute('style');pop.className=wide?'vwide':''
+ pop.innerHTML=`<div class="row" style="margin-bottom:10px"><h2 class="vclip grow" id="vtitle">${esc(title)}</h2>${btn('close','','close','icon')}</div>${html}`
+ if(!pop.open)pop.showModal()
+ pop.scrollTop=0
+}
+pop.onclose=()=>{playing=false;cancelAnimationFrame(anim);showDetail=null}
+function animateBox(){box.classList.remove("vin");void box.offsetWidth;box.classList.add("vin")}
+function queue(){animateBox();
+ draft=null;info()
+ box.innerHTML=`<div class="row vhead"><h1>视频优化<span class="vcompact"> / Video2X</span></h1><span class="end row sub vgpu">Intel Arc 130T</span></div>
+ <div class="speed"><div><div class="rate">${ico('gauge')}实时处理速度</div><div class="num"><b id="vrate" class="speedNo">${running()?'12.6':'0.0'}</b><span>FPS</span></div></div>${wave}</div>
+ <div class="entry" id="vdrop">${ico('video',22)}<span class="grow vclip">拖入视频或文件夹，批量优化课程画面</span>${btn('file','添加文件','plus')}${btn('folder','添加文件夹','folder','btn primary')}</div>
+ <div class="filters" id="vfilters"></div><div class="vscroll" id="vrows"></div>`
+ const drop=$('#vdrop')
+ drop.ondragover=e=>{e.preventDefault();drop.classList.add('is-drag')}
+ drop.ondragleave=()=>drop.classList.remove('is-drag')
+ drop.ondrop=e=>{e.preventDefault();message('原型使用示例目录，未读取拖入的文件');create(false)}
+ bars();rows();$('#vrows').scrollTop=scroll
+}
+function bars(){
+ $('#vfilters').innerHTML=statuses.map((t,i)=>`<label><input class="hide" name="vfilter" type="radio" value="${i}" ${filter===i?'checked':''}>${t}<small>${i?jobs.filter(j=>j.state===i).length:jobs.length}</small></label>`).join('')+`<div class="end row">${showSearch?`<input class="field" placeholder="搜索任务" aria-label="搜索任务" id="vq" style="width:145px" value="${esc(q)}">`:''}${btn('search','',showSearch?'close':'search','icon')}</div>`
+}
+function parts(j){
+ let total=j.items.reduce((s,f)=>s+f.sec,0),left=j.p*total/100,done=0
+ for(let f of j.items){if(left+.00001<f.sec)break;done++;left-=f.sec}
+ return {done,progress:Math.min(99,Math.floor(left*100/(j.items[done]?.sec||1))),remaining:duration(total*(1-j.p/100)*25/12.6)}
+}
+function rows(){
+ const list=$('#vrows')
+ list.innerHTML=jobs.map((j,k)=>{
+ if((filter&&j.state!==filter)||!j.name.toLowerCase().includes(q.toLowerCase()))return ''
+ const {done,remaining}=parts(j),s=j.state
+ return `<div class="task ${s===4?'problem':''}" id="vjob${k}"><div class="r">${cover(j.art)}
+ <div class="grow">${btn('detail:'+k,esc(j.name),'','name')}
+ <div class="meta">${j.opt.mode}　·　${j.opt.mult}放大　·　${done} / ${j.items.length} 个视频</div>${s!==3?track(j.p):''}</div>
+ <div class="stat"><b class="${s===1?'accent':s===4?'bad':''}">${ico(['','gauge','clock','ok','alert'][s],15)}${['','12.6 FPS','等待中','已完成','1 个失败'][s]}</b><small>${['','剩余约 '+remaining,'等待处理','已保存成品','可单独重试'][s]}</small></div>
+ <div class="row actions">${btn(['','detail','priority','detail','retry'][s]+':'+k,['','详情','优先','查看','重试'][s],['','file','play','folder','retry'][s])}${btn('more:'+k,'','more','icon')}</div></div></div>`
+ }).join('')||'<p class="sub" style="padding:70px 0;text-align:center">这里暂时没有任务</p>'
+}
+function detail(k){
+ let j=jobs[k],{done,progress}=parts(j)
+ showDetail=k
+ dialog(j.name,`<div class="sub">${j.opt.mode}　·　${j.opt.mult}放大　·　${j.opt.quality}　·　${j.opt.codec}　·　${j.opt.save==='自定义目录…'?esc(j.opt.custom):j.opt.save}</div>
+ <div style="margin-top:16px">已完成 ${done} / ${j.items.length} 个视频</div>${track(j.p)}
+ <div class="vlist">${j.items.map((f,i)=>`${f.dir&&f.dir!==j.items[i-1]?.dir?'<details open><summary>'+ico('chev',15)+ico('folder')+f.dir+'</summary>':''}<div class="vitem" ${i===done?'id="vcurrent"':''}><div class="row">${ico('video')}<span class="grow vclip" title="${esc(f.path||output(f,j.opt))}">${esc(output(f,j.opt))}</span><small class="${i===done&&j.state===4?'bad':''}">${i<done?'已完成':i===done&&j.state===4?'读取失败':i===done&&j.state===1?'优化中 · 12.6 FPS':'等待中'}</small></div>${i===done&&j.state===1?track(progress):''}</div>${f.dir&&f.dir!==j.items[i+1]?.dir?'</details>':''}`).join('')}</div>
+ <div class="row vbottom">${j.state===4?btn('retry:'+k,'重试失败视频','retry'):j.state===1?btn('locate','定位当前'):''}${btn('close','关闭','','btn primary')}</div>`)
+ $('#vcurrent')?.scrollIntoView({block:'nearest'})
+}
+function create(single){
+ scroll=$('#vrows')?.scrollTop||0
+ let list=single?[files[0]]:files
+ draft={list,title:single?files[0].name:'高等数学 · 微积分基础',sel:new Set(list.map(f=>f.i)),open:new Set([ch[0],ch[1]]),opt:{...base},search:'',find:false}
+ picker()
+}
+function selected(){return draft.list.filter(f=>draft.sel.has(f.i))}
+function output(f,opt){return f.out||f.name.replace(/\.[^.]+$/,'')+opt.suffix+'.mp4'}
+function pathFor(f){
+ const o=draft.opt
+ return (o.save===options.save[2]?o.custom:'D:\\学习')+'\\高等数学'+(o.save===options.save[1]?'-优化':'')+'\\'+f.dir+'\\'+output(f,o)
+}
+function picker(){animateBox();
+ let d=draft
+ box.innerHTML=`<div class="row vcrumb sub">${btn('cancel','','back','icon')}${btn('cancel','视频优化','','sub')} <span> / </span><strong style="color:var(--ink)">新建优化任务</strong></div>
+ <div class="row vintro">${cover(3)}<div class="grow"><h1>${d.title}</h1><p class="sub">D:\\学习\\高等数学　·　${d.list.length} 个视频　·　${duration(d.list.reduce((s,f)=>s+f.sec,0))}</p></div>${btn('change','重新选择','folder')}</div>
+ <div class="vsplit"><div class="vleft"><div class="row vbar" id="vbar"></div><div class="vscroll" id="vtree"></div></div>
+ <div class="vopt"><h3>优化设置</h3>${field('mode','优化方案')}${field('mult','放大倍率')}${field('quality','输出画质')}
+ <details><summary>${ico('chev',14)}更多优化参数</summary>${field('device','处理设备')}${field('codec','视频编码')}<p class="sub">MP4　·　保留原始帧率和音频</p></details>
+ <hr><h3>保存设置</h3>${field('save','保存位置')}
+ <label class="row">文件名后缀<input id="vsuffix" class="field" maxlength="24" value="${esc(d.opt.suffix)}"></label>
+ <div id="vpath" class="vpath"></div></div></div>
+ <div class="row vsubmit"><div class="grow" id="vcount"></div>${btn('trial','试优化 10 秒','video','btn vtrial')}${btn('cancel','取消')}${btn('commit','加入优化队列','','btn primary')}</div>`
+ toolbar();tree()
+}
+function field(key,label){
+ return `<div class="row">${label}<button class="field" data-v="field:${key}" aria-label="${label}"><span class="vclip" id="val${key}">${esc(draft.opt[key])}</span><span style="transform:rotate(90deg)">${ico('chev',14)}</span></button></div>`
+}
+function toolbar(){
+ let d=draft
+ $('#vbar').innerHTML=d.find?`<input id="vfind" class="field grow" placeholder="按视频名称搜索" aria-label="按视频名称搜索" value="${esc(d.search)}">${btn('find','','close','icon')}`:`${btn('all','全部选择','','')}${btn('low','仅低清视频','','')}${btn('none','清空','','sub')}<span class="end"></span>${btn('find','','search','icon')}`
+}
+function tree(){
+ let d=draft
+ $('#vtree').innerHTML=ch.map((name,n)=>{
+ const group=d.list.filter(f=>f.dir===name),found=group.filter(f=>f.name.includes(d.search))
+ if(!found.length)return ''
+ const count=group.filter(f=>d.sel.has(f.i)).length,open=d.open.has(name)||d.search
+ return `<div class="vfolder row"><button class="icon" data-v="expand:${n}" aria-label="${open?'收起':'展开'}${name}" style="transform:rotate(${open?90:0}deg)" ${d.search?'disabled':''}>${ico('chev',16)}</button><label><input type="checkbox" data-group="${n}" ${count===group.length?'checked':count?'data-partial':''}>${ico('folder')}<span class="grow vclip">${name}</span><small>${count} / ${group.length}</small></label></div>`+(open?found.map(f=>`<label class="vfile"><input type="checkbox" data-file="${f.i}" ${d.sel.has(f.i)?'checked':''}>${ico('video',16)}<span class="grow vclip">${f.name}</span><small>${f.h}p</small><small>${time(f.sec)}</small></label>`).join(''):'')
+ }).join('')||'<p class="sub">没有匹配的视频</p>'
+ document.querySelectorAll('[data-partial]').forEach(x=>x.indeterminate=true)
+ summary()
+}
+function valid(){let x=draft.opt.suffix;return x.trim()&&!/[<>:"/\\|?*]/.test(x)}
+function summary(){
+ let d=draft,a=selected(),t=a.reduce((s,f)=>s+f.sec,0),f=a[0]
+ $('#vcount').innerHTML=`<strong>已选 ${a.length} 个视频</strong><small class="sub"> · ${duration(t)} · ${(t/3200).toFixed(1)} GB</small>`
+ $('#vpath').innerHTML=!valid()?'<span class="bad">请输入有效的文件名后缀</span>':f?`<div class="sub">输出示例　${f.h}p → ${f.h*parseInt(d.opt.mult)}p</div>${esc(output(f,d.opt))}<div class="sub vclip" title="${esc(pathFor(f))}">${esc(pathFor(f).slice(0,-output(f,d.opt).length))}</div>`:'请先选择视频'
+ $('[data-v="commit"]').disabled=!f||!valid()
+ $('[data-v="trial"]').disabled=!f
+ if(!d.find)for(let [k,on] of Object.entries({all:a.length===d.list.length,low:a.length>0&&d.list.every(f=>d.sel.has(f.i)===(f.h<720)),none:!a.length}))$(`[data-v="${k}"]`).classList.toggle('is-on',on)
+}
+
+function trial(f=selected()[0]){
+ prev={f,start:Math.min(756,f.sec-10),pos:0};zoom=false
+ dialog('试优化 10 秒',`<div class="row"><select aria-label="预览视频" id="vsource" style="margin:0">${selected().map(x=>`<option value="${x.i}" ${f===x?'selected':''}>${x.name}</option>`).join('')}</select><span class="sub">${draft.opt.mode}　·　${draft.opt.mult}放大　·　${draft.opt.quality}</span><span class="end"></span>${btn('zoom','放大细节','search')}</div>
+ <div class="vframes">${['原始画面','优化后'].map((t,i)=>`<div><div class="row"><strong class="${i?'accent':''}">${t}</strong><small class="end">${f.h*(i?parseInt(draft.opt.mult):1)}p</small></div><canvas id="vcan${i}" width="1120" height="630" aria-label="${t}模拟板书"></canvas></div>`).join('')}</div>
+ <div class="row">${btn('play','','play','icon')}<span id="vclock">00:00</span><input id="vpos" aria-label="对比播放进度" class="grow" type="range" min="0" max="10" value="0" step=".01"><span>00:10</span></div>
+ <div class="row" style="margin-top:12px">片段起点<input id="vstart" aria-label="片段起点" class="grow" type="range" min="0" max="${f.sec-10}" value="${prev.start}"><span id="vspan"></span></div>
+ <div class="row vbottom"><span class="sub grow">模拟板书对比 · 示例速度 12.6 FPS · 本节预计 ${duration(f.sec*25/12.6)}</span>${btn('close','调整参数')}${btn('apply','使用当前参数','','btn primary')}</div>`,true)
+ paint()
+}
+function paint(){
+ const {start,pos}=prev,t=start+pos
+ $('#vclock').textContent=time(pos);$('#vpos').value=pos;$('#vspan').textContent=time(start)+' – '+time(start+10)
+ const baseFrame=document.createElement('canvas');baseFrame.width=1120;baseFrame.height=630
+ let c=baseFrame.getContext('2d')
+ const g=c.createLinearGradient(0,0,1080,620);g.addColorStop(0,'#1b4e45');g.addColorStop(1,'#0a2928');c.fillStyle=g;c.fillRect(0,0,1120,630)
+ if(zoom){c.translate(-70,-210);c.scale(1.7,1.7)}
+ c.fillStyle='#fff9df';c.font='bold 43px "KaiTi",serif'
+ const n=2+Math.floor(start/60)%3
+ c.fillText('函数的导数与切线',58,83)
+ c.strokeStyle='#b8e4d971';c.lineWidth=2;c.beginPath();c.moveTo(60,112);c.lineTo(1060,112);c.stroke()
+ c.font='italic 49px "Cambria Math",serif';c.fillStyle='#f6dc97'
+ c.fillText('f (x) = x'+['','','²','³','⁴'][n],66,203)
+ c.fillStyle='#f0f3e7';c.font='italic 40px "Cambria Math",serif';c.fillText('f ′(x) = '+n+'x'+['','','','²','³'][n],69,287)
+ c.fillText('y − f (a) = f ′(a) (x − a)',65,385)
+ c.font='32px "KaiTi",serif';c.fillStyle='#acdccc';c.fillText('切线斜率随点的位置变化',65,505)
+ function line(a,b,x,y,color,w=3){c.strokeStyle=color;c.lineWidth=w;c.beginPath();c.moveTo(a,b);c.lineTo(x,y);c.stroke()}
+ const white='#e5f4e3';line(592,475,1050,475,white);line(755,548,755,145,white);line(745,164,755,145,white);line(765,164,755,145,white);line(1033,465,1050,475,white);line(1033,485,1050,475,white)
+ c.font='italic 35px Georgia';c.fillStyle=white;c.fillText('x',1031,515);c.fillText('y',712,160);c.fillText('O',712,516)
+ c.save();c.beginPath();c.rect(584,145,470,410);c.clip()
+ c.beginPath();for(let x=-1.05;x<1.6;x+=.01)c.lineTo(755+185*x,475-156*Math.pow(x,n));c.strokeStyle='#bceaea';c.lineWidth=5;c.stroke()
+ let a=.84+.26*Math.sin(t*.6),px=755+a*185,py=475-156*a**n,s=156*n*a**(n-1)/185
+ c.setLineDash([9,8]);line(px,py,px,475,'#faf1ab',2);c.setLineDash([]);line(px-260,py+s*260,px+260,py-s*260,'#ffe196',5)
+ c.beginPath();c.arc(px,py,10,0,Math.PI*2);c.fillStyle='#ffae73';c.fill();c.restore();c.fillStyle='#fff1ae';c.fillText('a',px-10,514)
+ for(let i=0;i<2;i++){
+ let dst=$('#vcan'+i).getContext('2d')
+ if(i)dst.drawImage(baseFrame,0,0)
+ else {let tmp=document.createElement('canvas');tmp.width=zoom?240:380;tmp.height=tmp.width*9/16;tmp.getContext('2d').drawImage(baseFrame,0,0,tmp.width,tmp.height);dst.filter='blur(2.1px)';dst.drawImage(tmp,0,0,1120,630)}
+ }
+}
+function togglePlay(){
+ cancelAnimationFrame(anim);playing=!playing
+ if(playing&&prev.pos>=10)prev.pos=0
+ started=performance.now()-prev.pos*1000
+ const b=$('[data-v="play"]');b.innerHTML=ico(playing?'pause':'play');b.setAttribute('aria-label',playing?'暂停':'播放')
+ function tick(ms){
+ if(!playing)return
+ prev.pos=Math.min(10,Math.max(0,(ms-started)/1000));paint()
+ if(prev.pos>=10)togglePlay();else anim=requestAnimationFrame(tick)
+ }
+ if(playing)anim=requestAnimationFrame(tick)
+}
+function commit(){
+ if(!valid()||!selected().length)return
+ let names=new Set(jobs.flatMap(job=>job.items.map(f=>f.path?.toLowerCase())))
+ let renames=0
+ let items=selected().map(f=>{
+ let original=pathFor(f),path=original,i=2
+ while(names.has(path.toLowerCase()))path=original.slice(0,-4)+' ('+(i++)+').mp4'
+ names.add(path.toLowerCase());if(path!==original)renames++
+ return {...f,path,out:path.split('\\').pop()}
+ })
+ if(renames&&!pop.open){dialog('输出文件重名',`<p>队列中有 ${renames} 个相同的输出路径。自动编号后保留已有文件。</p><div class="vpath" style="margin-top:12px">${esc(items.find(f=>f.out!==output(files[f.i],draft.opt)).path)}</div><div class="row vbottom">${btn('close','返回修改')}${btn('commit','自动编号并加入','','btn primary')}</div>`);return}
+ pop.close()
+ let j={name:draft.title,items,art:3,state:running()?2:1,p:0,opt:{...draft.opt}}
+ jobs.push(j);filter=0;showSearch=false;q='';queue()
+ let r=$('#vjob'+(jobs.length-1));r.scrollIntoView({block:'nearest'});r.classList.add('vfocus');setTimeout(()=>r.classList.remove('vfocus'),2100)
+ message(`已加入优化队列 · ${j.items.length} 个视频`)
+}
+function act(raw){
+ let [a,b,x]=raw.split(':'),k=+b,d=draft,j=jobs[k]
+ if(a==='close')return pop.close()
+ if(a==='folder'||a==='file'){pop.close();create(a==='file')}
+ if(a==='change')dialog('重新选择来源',`<p class="sub">重新选择将清除本次草稿。原型使用示例文件。</p><div class="row vbottom">${btn('file','添加文件','file')}${btn('folder','添加文件夹','folder','btn primary')}</div>`)
+ if(a==='cancel'){queue()}
+ if(a==='detail')detail(k)
+ if(a==='locate'){let row=$('#vcurrent');let folder=row?.closest('details');if(folder)folder.open=true;row?.scrollIntoView({block:'center'})}
+ if(a==='more')dialog(j.name,`${btn('detail:'+k,'查看任务详情','file','row vitem')}${j.state===2?btn('priority:'+k,'优先处理','play','row vitem'):''}${btn('remove:'+k,j.state===1?'停止并从队列移除':'从队列移除','minus','row vitem')}<p class="sub" style="margin-top:12px">只改变模拟队列，保留原始文件和已有成品。</p>`)
+ if(['priority','retry','remove'].includes(a)){
+ pop.close()
+ jobs.splice(k,1)
+ if(a==='retry'){j.state=2;jobs.push(j);filter=0}
+ if(a==='priority'){jobs.splice(running()?jobs.indexOf(running())+1:0,0,j);filter=0}
+ advance();queue();message(a==='priority'?'将优先处理此任务':a==='remove'?'已从队列移除':'失败视频已重新排队')
+ }
+ if(a==='search'){showSearch=!showSearch;q='';bars();rows();$('#vq')?.focus()}
+ if(a==='find'){d.find=!d.find;d.search='';toolbar();tree();$('#vfind')?.focus()}
+ if(['all','none','low'].includes(a)){d.sel=new Set(d.list.filter(f=>a==='all'||a==='low'&&f.h<720).map(f=>f.i));tree()}
+ if(a==='expand'){d.open.has(ch[k])?d.open.delete(ch[k]):d.open.add(ch[k]);tree()}
+ if(a==='field'){
+ let vals=b==='mult'&&d.opt.mode===modes[2]?['4 倍']:options[b]
+ dialog($(`[data-v="${raw}"]`).getAttribute('aria-label'),vals.map(v=>btn('set:'+b+':'+options[b].indexOf(v),`${v}<span class="end accent">${d.opt[b]===v?ico('ok'):''}</span>`,'','row vitem')).join('')+(vals.length===1?'<p class="sub">当前示例模型仅支持 4 倍放大。</p>':''))
+ let r=$('[data-v="field:'+b+'"]').getBoundingClientRect()
+ pop.className='vchoice';pop.firstElementChild.hidden=true
+ pop.style.width=Math.max(194,r.width)+'px'
+ pop.style.left=(r.right-pop.offsetWidth)+'px';pop.style.top=(r.bottom+pop.offsetHeight+6>innerHeight?r.top-pop.offsetHeight-4:r.bottom+4)+'px'
+ pop.querySelector('button.vitem:has(svg)')?.focus({preventScroll:true})
+ }
+ if(a==='set'){
+ if(b==='save'&&+x===2){dialog('选择输出位置',`<p class="sub">选择一个示例目录，保留课程的子目录层级。</p>${['E:\\优化课程','D:\\学习\\成品'].map((v,i)=>btn('custom:'+i,v,'folder','row vitem')).join('')}`);return}
+ d.opt[b]=options[b][+x]
+ if(b==='mode'){d.opt.mult=+x===2?'4 倍':'2 倍';$('#valmult').textContent=d.opt.mult}
+ $('#val'+b).textContent=d.opt[b];summary();pop.close()
+ }
+ if(a==='custom'){d.opt.custom=k?'D:\\学习\\成品':'E:\\优化课程';d.opt.save=options.save[2];$('#valsave').textContent=d.opt.custom;summary();pop.close()}
+ if(a==='trial')trial()
+ if(a==='play')togglePlay()
+ if(a==='zoom'){zoom=!zoom;$('[data-v="zoom"]').innerHTML=ico('search')+(zoom?'完整画面':'放大细节');paint()}
+ if(a==='apply'){pop.close();message('已保留当前参数，可继续勾选并加入队列')}
+ if(a==='commit')commit()
+}
+pop.addEventListener('click',e=>{if(e.target===pop&&pop.classList.contains('vchoice'))pop.close()})
+ pop.addEventListener('keydown',e=>{if(!pop.classList.contains('vchoice')||!['ArrowDown','ArrowUp'].includes(e.key))return;e.preventDefault();let opts=[...pop.querySelectorAll('.vitem')];opts[(opts.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1)+opts.length)%opts.length].focus()})
+ function advance(){
+ const next=jobs.find(j=>j.state===2)
+ if(!running()&&next)next.state=1
+ info()
+}
+for(let node of [box,pop]){
+ node.addEventListener('click',e=>{let b=e.target.closest('button[data-v]');if(!b)return;act(b.dataset.v)})
+ node.addEventListener('input',e=>{
+ let t=e.target,d=draft
+ if(t.id==='vsuffix'){d.opt.suffix=t.value;summary()}
+ if(t.id==='vq'){q=t.value;rows()}
+ if(t.id==='vfind'){d.search=t.value;tree()}
+ if(t.id==='vstart'||t.id==='vpos'){
+ if(playing)togglePlay()
+ if(t.id==='vstart'){prev.start=+t.value;prev.pos=0}else prev.pos=+t.value
+ paint()
+ }
+ })
+ node.addEventListener('change',e=>{
+ let t=e.target,d=draft
+ if(t.name==='vfilter'){filter=+t.value;rows()}
+ if(t.id==='vsource')trial(files[+t.value])
+ if(t.hasAttribute('data-file')||t.hasAttribute('data-group')){
+ const isGroup=t.hasAttribute('data-group'),idx=+(isGroup?t.dataset.group:t.dataset.file)
+ for(let f of d.list)if(isGroup?f.dir===ch[idx]:f.i===idx)t.checked?d.sel.add(f.i):d.sel.delete(f.i)
+ tree();$(`[data-${isGroup?'group':'file'}="${idx}"]`)?.focus({preventScroll:true})
+ }
+ })
+}
+$('#vcard').onclick=()=>{if(draft)queue();else{filter=0;scroll=0;showSearch=false;q='';queue()}}
+window.addEventListener('hashchange',()=>{if(pop.open)pop.close();$('#vmsg').hidden=true})
+setInterval(()=>{
+ let j=running();if(!j)return
+ j.p=Math.min(100,j.p+0.013)
+ let changed=j.p===100
+ if(changed){j.state=3;advance()}
+ if(!draft&&!pop.open&&location.hash==='#v2'&&!$('#vrows').contains(document.activeElement)&&!$('#vrows').matches(':hover')){
+ if(changed){bars();$('#vrate').textContent=running()?'12.6':'0.0'}
+ rows()
+ }
+},1500)
+queue()
+
+})()
+</script></body></html>
