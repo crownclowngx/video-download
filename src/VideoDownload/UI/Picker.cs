@@ -644,7 +644,7 @@ public partial class MainWindow
             }
         }
         else if (preview?.Text is { } content)
-            await Dialog(node.Title, Wrap(content.Length <= 4000 ? content : content[..4000] + "\n…"));
+            await Dialog(node.Title, Wrap(content), width: Math.Min(760, Bounds.Width - 80));
     }
 
     /// <summary>展示每条失败地址及对应操作。重试单条链接时保留当前选择和已有成功结果。</summary>

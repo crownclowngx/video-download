@@ -16,6 +16,8 @@
 
 ## 本地清单
 
+阅读页的[双语说明](screens/manifest-description.png)和[浅色效果](screens/manifest-description-light.png)由清单测试生成。标题可换行，说明默认预览三行。点击「展开全文」阅读原段落，点击章节标题单独切换目录。对应验收 L08。
+
 「资源库」支持打开与新建清单。[交互路径](preview.html#library)演示折叠阅读、列表下载与编辑。[桌面效果图](gallery.html#local-reader)由[清单专项测试](../tests/Manifests.cs)加载[流体力学示例](../docs/subscriptions/fluids.json)生成。阅读时点击标题展开。[课程链接](gallery.html#local-links)与子条目列表可分别进入选择页。编辑时常规窗口并排显示大纲和表单，紧凑窗口按页切换。验收见 L01–L07。
 
 ![深色队列与五种任务状态](screens/queue.png)

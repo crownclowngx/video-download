@@ -72,6 +72,7 @@ public partial class MainWindow
                 var info = V(6, T(string.IsNullOrWhiteSpace(doc.Title) ? "未命名清单" : doc.Title, 17, "Text", true),
                     T($"{doc.Outline().Count()} 个条目   ·   " + (entry.Source ??
                         (entry.Changed ? "有尚未导出的修改" : "已导出")), 13, "SecondaryText"));
+                AddDescription(info, doc.DescriptionText, doc.Title, "library", entry.Key.ToString(), lines: 2);
                 if (group.Key == 1)
                     info.Children.Add(T(SubscriptionStatus(entry, subscriptions!.For(entry)), 13, "Accent"));
                 if (entry.Error != null) info.Children.Add(T(entry.Error, 13, "Error"));

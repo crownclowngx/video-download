@@ -7,7 +7,7 @@ public sealed class GiteeDirectory(SubscriptionSources http) : IRecommendationDi
 {
     private const string Repo = "crownclowngx/download-resource";
     private const string Api = "https://gitee.com/api/v5/repos/" + Repo + "/";
-    public string Key => $"https://gitee.com/{Repo}/tree/master";
+    public string Key => $"https://gitee.com/{Repo}/tree/master#full-descriptions";
 
     public async Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct)
     {
@@ -56,7 +56,7 @@ public sealed class GiteeDirectory(SubscriptionSources http) : IRecommendationDi
                 if (!doc.CanEdit) continue;
                 var tags = doc.Tags?.ToArray() ?? [];
                 var author = string.IsNullOrWhiteSpace(doc.Author) ? tags.FirstOrDefault() ?? Repo : doc.Author;
-                var summary = doc.DescriptionText?.Split(['\r', '\n'], 2)[0] ?? string.Join(" · ", tags);
+                var summary = doc.DescriptionText?.Trim() ?? string.Join(" · ", tags);
                 items.Add(new(doc.Id, doc.Title, author, summary, version, source.Key, tags));
             }
             catch (Exception ex) when (ex is InvalidDataException or JsonException)

@@ -128,8 +128,8 @@ public partial class MainWindow
                 if (entry?.Modified == true) status += " · 本地已修改";
                 if (entry?.Working != null) status += " · 编辑待保存";
                 var meta = V(5, T(item.Title, 17, "Text", true),
-                    T($"{item.Publisher}   ·   {Bytes(item.Version.Bytes)}", 13, "SecondaryText"),
-                    T(item.Summary, 13, "SecondaryText"));
+                    T($"{item.Publisher}   ·   {Bytes(item.Version.Bytes)}", 13, "SecondaryText"));
+                AddDescription(meta, item.Summary, item.Title, "recommended", catalog.Address, lines: 2);
                 var state = V(5, T(status, 13, changed ? "Accent" : "SecondaryText"),
                     T("版本 " + ShortVersion(entry?.Installed?.Version ?? item.Version), 13, "SecondaryText"));
                 if (changed) state.Children.Add(T("发布 " + ShortVersion(item.Version), 13, "SecondaryText"));

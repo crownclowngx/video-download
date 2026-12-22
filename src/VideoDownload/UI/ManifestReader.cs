@@ -143,7 +143,7 @@ public partial class MainWindow
         details.Children.Add(T(string.Join("   ·   ", new[] { origin,
             doc.Author, doc.Revision, doc.Tags == null ? null : string.Join("  ", doc.Tags), check }
             .Where(s => !string.IsNullOrWhiteSpace(s))), 13, "SecondaryText"));
-        if (!string.IsNullOrWhiteSpace(doc.DescriptionText)) details.Children.Add(Wrap(doc.DescriptionText, "Text"));
+        AddDescription(details, doc.DescriptionText, doc.Title, "reader", entry.Key.ToString());
         details.Margin = new Thickness(0, 14);
         var body = Rows("Auto,Auto,*", details, empty, list);
         var scroll = Scroll(body);
@@ -168,6 +168,8 @@ public partial class MainWindow
             _ => Kind(n)
         };
         var title = T(Caption(n), group ? 16 : 15, "Text", group);
+        title.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        title.MaxLines = open ? 0 : 2;
         ToolTip.SetTip(title, n.Title);
         Control heading = title;
         if (group)
@@ -194,6 +196,9 @@ public partial class MainWindow
             actions.Children.Add(button);
         }
         var row = V(5, Col("*,Auto", heading, actions));
+        AddDescription(row, n.DescriptionText, Caption(n), "reader", entry.Key.ToString(), n.Id);
+        if ((!group || open) && n.Tags is { Count: > 0 })
+            row.Children.Add(Wrap(string.Join("   ·   ", n.Tags), "SecondaryText", 13));
         if (n.Type == "link" || group && open)
         {
             // 两条课程链接可分别打开，大陆优先只调整展示顺序，不改动章节内的文件。
@@ -203,11 +208,6 @@ public partial class MainWindow
                 if (!string.IsNullOrWhiteSpace(url))
                     row.Children.Add(ReaderLink(entry, position, alternative ? "大陆链接" : n.UrlLabel, url));
             }
-        }
-        if (!group || open && readerQuery.Length == 0)
-        {
-            if (n.DescriptionText?.Length > 0) row.Children.Add(Wrap(n.DescriptionText));
-            if (n.Tags is { Count: > 0 }) row.Children.Add(T(string.Join("   ·   ", n.Tags), 13, "SecondaryText"));
         }
         if (n.Type == "source" && n.Address(mainland) is { } address)
             row.Children.Add(LinkText(address));

@@ -19,8 +19,9 @@ static void Check(bool success, string title)
 
 static byte[] Data(string name, string id = "book") => ManifestFormat.Export(new Manifest
 {
-    SchemaVersion = 1, Title = name, Id = id, Author = "教师", Tags = ["数学"], DescriptionText = "导读",
+    SchemaVersion = 1, Title = name, Id = id, Author = "教师", Tags = ["数学"], DescriptionText = "导读\n\nCourse overview",
     Items = [new ManifestNode { Id = "topic-1", Type = "group", Title = name,
+        Tags = ["曲面", "Surfaces"], DescriptionText = "中文简介\n\nEnglish overview" + new string('长', 4500),
         Children = [new ManifestNode { Id = "lesson", Type = "source", Title = "第一讲",
             Url = "https://player.vimeo.com/video/1234", DescriptionText = "讲者\nhttps://www.slmath.org/workshops/1/schedules/2" }] }]
 });
@@ -41,7 +42,8 @@ try
     http.Files["helper.zip"] = [1];
     await courses.Check(default);
     var first = courses.Rows().Single();
-    Check(first.Matches("数学") && first.Item.Summary == "导读" && first.Item.Publisher == "教师" &&
+    Check(first.Matches("数学") && first.Item.Summary == "导读\n\nCourse overview" && first.Matches("overview") &&
+        first.Item.Publisher == "教师" &&
         http.Raw == 1 && library.Entries.Count == 0, "读取标题、作者、简介和标签，忽略 ZIP，不自动安装");
     var installed = await first.Catalog.Fetch(first.Item, first.Item.Version, default);
     first.Catalog.Install(installed, null, installed.Original);
@@ -78,8 +80,13 @@ try
     var (node, output) = selection.Plan(temp.FullName).Single();
     library.Load();
     var preview = await site.Preview(node.File!, output.Options, default);
-    Check(preview!.Text!.Contains("第一讲") && preview.Text.Contains("讲者") && output.Path.EndsWith(".md"),
+    Check(preview!.Text!.Contains("第一讲") && preview.Text.Contains("讲者") && output.Path.EndsWith(".md") &&
+        preview.Text.Contains("中文简介") && preview.Text.Contains("English overview") && preview.Text.Contains("曲面 · Surfaces"),
         "仅选综合时不解析视频，重启可预览");
+    Directory.CreateDirectory(Path.GetDirectoryName(output.Path)!);
+    await site.Download(output, temp.FullName, false, new Progress<Transfer>(), default);
+    Check(File.ReadAllText(output.Path) == preview.Text && preview.Text.IndexOf("/schedules/2") > 4500,
+        "综合 Markdown 保留双语介绍、标签和长文末尾的讲次链接");
     File.AppendAllText(entry.Source!, " ");
     try { await site.Inspect(node.File!, output.Options, default); throw new Exception("未复查清单"); }
     catch (InvalidDataException) { Check(true, "清单变化后拒绝旧文档任务"); }

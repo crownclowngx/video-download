@@ -109,6 +109,7 @@ public partial class MainWindow
                 buttons.Children.Add(B("", () => _ = ManageSubscription(entry), "settings", "muted", "管理订阅"));
                 var info = V(6, T(entry.Document.Title, 17, "Text", true), T(catalog.Address, 13, "SecondaryText"),
                     T(SubscriptionStatus(entry, state), 13, state.Error != null ? "Error" : state.Changed ? "Accent" : "SecondaryText"));
+                AddDescription(info, entry.Document.DescriptionText, entry.Document.Title, "subscriptions", catalog.Address, lines: 2);
                 var check = catalog.Index?.Checked;
                 var last = V(5, T("版本 " + ShortVersion(entry.Installed!.Version), 13),
                     T(check > DateTimeOffset.MinValue ? $"上次检查 {check:MM-dd HH:mm}" : "尚未检查", 13, "SecondaryText"));

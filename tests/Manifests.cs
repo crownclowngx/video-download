@@ -150,12 +150,17 @@ try
     File.WriteAllBytes(topicPath, ManifestFormat.Export(new Manifest
     {
         SchemaVersion = 1, Id = "slmath-2026", Title = "SLMath",
-        Items = [new ManifestNode { Id = "topic-1", Type = "group", Title = "几何测度论",
-            Children = [new ManifestNode { Id = "video-1", Type = "source", Title = "第一讲",
-                Url = "https://player.vimeo.com/video/1234", DescriptionText = "讲者与时长" }] }]
+        Items = [new ManifestNode { Id = "topic-1", Type = "group", Title = "几何测度论 / Geometric Measure Theory",
+            Url = "https://www.slmath.org/summer-schools/1154", Tags = ["几何测度论", "Geometric measure theory"],
+            DescriptionText = "2026-06-08 至 2026-06-18  ·  1 段录像 / 1 recording  ·  Camillo De Lellis\n\n" +
+                "几何测度论研究几何变分问题以及集合和测度的精细结构。课程从欧氏空间中的集合与测度出发，介绍流形链与正则性理论。\n" +
+                "先修要求｜实分析与测度论基础。\n\nGeometric measure theory studies geometric variational problems and the fine structure of sets and measures. The course begins with sets and measures in Euclidean space.\nPrerequisites · Real analysis and measure theory.",
+            Children = [new ManifestNode { Id = "videos", Type = "group", Title = "视频 / Videos",
+                Children = [new ManifestNode { Id = "video-1", Type = "source", Title = "第一讲",
+                    Url = "https://player.vimeo.com/video/1234", DescriptionText = "讲者与时长" }] },
+                new ManifestNode { Id = "files", Type = "group", Title = "文件资源 / Files", Children = [] }] }]
     }));
     var slmath = shelf.Open(topicPath);
-    shelf.Open(file);
     var workspace = new Workspace(new WorkspaceFile(ui), new OutputStorage());
     var temp = new TemporaryCleanup(workspace, new TemporaryDirectory());
     var sites = new Sites([new Books()], []);
@@ -203,7 +208,25 @@ try
     }
     Click("资源库");
     Click("阅读");
-    Click("下载列表 几何测度论");
+    var title = slmath.Document.Items.Single().Title;
+    Click("展开全文 " + title);
+    Check(Visible<TextBlock>().Any(t => t.MaxLines == 0 && t.Text?.Contains("Prerequisites") == true)
+        && !Visible<TextBlock>().Any(t => t.Text == "视频 / Videos"), "说明展开不改变章节状态");
+    Click("收起全文 " + title);
+    Check(Visible<TextBlock>().Any(t => t.MaxLines == 3 && t.Text?.Contains("Prerequisites") == true),
+        "长说明恢复三行预览");
+    Visible<TextBox>().Single().Text = "Prerequisites";
+    Spin();
+    Check(Visible<TextBlock>().Any(t => t.Text == title), "搜索折叠说明末尾的英文");
+    Visible<TextBox>().Single().Text = "";
+    Spin();
+    Click("展开全文 " + title);
+    Click("展开 " + title);
+    Screen("manifest-description");
+    Click("切换主题");
+    Screen("manifest-description-light");
+    Click("切换主题");
+    Click("下载列表 " + title);
     Click("综合");
     Click("预览 综合 综合");
     Check(Visible<TextBlock>().Any(t => t.Text?.Contains("讲者与时长") == true) && queue.Jobs.Count == 0,
@@ -211,6 +234,7 @@ try
     Click("关闭");
     Click("返回清单");
     shelf.Remove(shelf.Entries.Single(e => e.Key == slmath.Key));
+    shelf.Open(file);
     Click("资源库");
     Click("阅读");
     Check(!Visible<SelectableTextBlock>().Any(), "首次阅读只显示顶层目录");
