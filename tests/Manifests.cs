@@ -169,7 +169,7 @@ try
     sites.All.Add(downloads.Id, downloads);
     var queue = new DownloadQueue(sites, workspace, temp);
     var demo = new DemoPublication();
-    var subscriptions = new Subscriptions(demo, new PublicationStore(ui), shelf);
+    var subscriptions = new Subscriptions(demo, new PublicationStore(ui), shelf, demo);
     var recommendations = new RecommendedCourses(demo, new PublicationStore(ui), subscriptions);
     var window = new MainWindow(sites, queue, workspace, new MediaTools(ui, workspace.Preferences),
         resolver, new Bandwidth(), temp, shelf, recommendations: recommendations, subscriptions: subscriptions);
@@ -323,10 +323,14 @@ try
     Click("保存");
     Check(shelf.Entries.Single().Working == null && ManifestFormat.Parse(File.ReadAllBytes(file)).Outline().Count() == 10, "原文件保存未创建新行");
     Click("资源库");
+    Check(demo.Checks == 0 && demo.Downloads == 0, "启动和浏览资源库不查询推荐");
     Click("推荐课程库");
     Screen("courses-compact");
+    Check(demo.Checks == 1 && demo.Downloads == 0, "首次进入只检查目录");
     Click("下载清单");
-    Check(shelf.Entries.Count == 2 && queue.Jobs.Count == 0, "只安装清单一次，不下载课程");
+    Check(shelf.Entries.Count == 2 && queue.Jobs.Count == 0 && demo.Downloads == 1 &&
+        subscriptions.Find(demo.Key)!.Installed is { Recommended: true, Options.Startup: false },
+        "只安装选中清单一次，不下载课程，默认不在启动时联网");
     window.Width = 1280;
     window.Height = 850;
     Click("切换主题");
@@ -417,8 +421,9 @@ sealed class Books : ISite, IManifestFileSource
 
 sealed class DemoPublication(string address = "https://github.com/example/books/blob/main/books.json") : IPublicationSource, ISubscriptionResolver, IRecommendationDirectory
 {
-    public int Number = 1;
+    public int Number = 1, Checks, Downloads;
     public string Key => address;
+    IPublicationSource IRecommendationDirectory.Open(string url) => Open(url);
     string IRecommendationDirectory.Key => "https://example.org/directory";
     public bool HasHistory => address.Contains("github.com");
     public IPublicationSource Open(string url, string? digest = null) =>
@@ -430,13 +435,19 @@ sealed class DemoPublication(string address = "https://github.com/example/books/
         Items = [new ManifestNode { Type = "link", Title = "课程目录", Id = "contents", Url = "https://example.org/books" }]
     });
     private static Edition Version(int n) => new($"abcd000{n}", n.ToString(), Data(n).Length, $"2026-12-0{n}", "更新阅读目录");
-    public Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct) =>
-        Task.FromResult(new PublicationIndex(Number.ToString(), null, DateTimeOffset.Parse("2026-12-21T09:30:00+08:00"),
+    public Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct)
+    {
+        Checks++;
+        return Task.FromResult(new PublicationIndex(Number.ToString(), null, DateTimeOffset.Parse("2026-12-21T09:30:00+08:00"),
             [new Recommendation("books", "数学经典著作选读", "开放学习小组", "按年代编排  ·  文献与导读", Version(Number), Key)]));
+    }
     public Task<Edition[]> History(string id, Edition current, CancellationToken ct) =>
         Task.FromResult(Enumerable.Range(1, Number).Reverse().Select(Version).ToArray());
     public Task<Edition> Resolve(string id, Edition edition, CancellationToken ct) => Task.FromResult(edition);
-    public Task<RemoteFile> Fetch(string id, Edition? version, CancellationToken ct) =>
-        Task.FromResult(new RemoteFile(version ?? Version(Number), Data(version == null ? Number : int.Parse(version.ContentId))));
+    public Task<RemoteFile> Fetch(string id, Edition? version, CancellationToken ct)
+    {
+        Downloads++;
+        return Task.FromResult(new RemoteFile(version ?? Version(Number), Data(version == null ? Number : int.Parse(version.ContentId))));
+    }
     public Task<bool> IsForward(string id, Edition installed, Edition next, CancellationToken ct) => Task.FromResult(true);
 }

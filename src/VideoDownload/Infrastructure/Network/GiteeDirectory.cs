@@ -1,69 +1,107 @@
+using LibGit2Sharp;
 using VideoDownload.Manifests;
 
 namespace VideoDownload.Infrastructure.Network;
 
-/// <summary>仅扫描应用指定的公开仓库。地址来自固定提交的目录，清单正文不能指定订阅目标。</summary>
-public sealed class GiteeDirectory(SubscriptionSources http) : IRecommendationDirectory
+public sealed class GiteeDirectory(GiteeRepository git) : IRecommendationDirectory
 {
-    private const string Repo = "crownclowngx/download-resource";
-    private const string Api = "https://gitee.com/api/v5/repos/" + Repo + "/";
-    public string Key => $"https://gitee.com/{Repo}/tree/master#full-descriptions";
+    internal const string Root = "https://gitee.com/crownclowngx/download-resource";
+    private const string Prefix = Root + "/blob/master/";
+    public string Key => Root + "/tree/master#git-directory";
 
-    public async Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct)
+    // 随应用发放的摘要仅用于完全相同的文件对象。新文件也能直接发现，无须发布者维护索引。
+    private sealed record Summary(string Id, string Title, string Publisher, string SummaryText, string[] Tags, long Bytes);
+    private static readonly Dictionary<string, Summary> Summaries = JsonSerializer.Deserialize<Dictionary<string, Summary>>(
+        typeof(GiteeDirectory).Assembly.GetManifestResourceStream("recommended.json")!)!;
+
+    private static string Address(string path) => Prefix + string.Join('/', path.Split('/').Select(Uri.EscapeDataString));
+
+    public IPublicationSource Open(string address)
     {
-        var branch = await http.Request(Api + "branches/master", ct, validator: cached?.Validator,
-            gitHost: "gitee.com").ConfigureAwait(false);
-        if (branch.Data == null) return cached! with { Checked = DateTimeOffset.Now };
-        var commit = JsonSerializer.Deserialize<JsonElement>(branch.Data).GetProperty("commit");
-        var revision = GitCourses.ObjectId(commit.GetProperty("sha").GetString());
-        if (cached?.Revision == revision)
-            return cached with { Checked = DateTimeOffset.Now, Validator = branch.Validator };
-        var response = await http.Request(Api + "git/trees/" + revision + "?recursive=1", ct,
-            gitHost: "gitee.com").ConfigureAwait(false);
-        var root = JsonSerializer.Deserialize<JsonElement>(response.Data!);
-        if (root.GetProperty("truncated").GetBoolean() || root.GetProperty("sha").GetString() != revision)
-            throw new InvalidDataException("仓库目录不完整，已保留上次推荐。");
+        if (!address.StartsWith(Prefix, StringComparison.Ordinal)) throw new InvalidDataException("推荐地址无效。");
+        var path = Uri.UnescapeDataString(address[Prefix.Length..]);
+        if (Address(path) != address || !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+            path.Split('/').Any(s => string.IsNullOrWhiteSpace(s) || s is "." or ".." || s.Contains('\\') || s.Any(char.IsControl)))
+            throw new InvalidDataException("推荐文件路径无效。");
+        return new FileSource(git, address, path);
+    }
 
-        var previous = cached?.Items.ToDictionary(i => i.Address!);
-        List<Recommendation> items = [];
-        foreach (var file in root.GetProperty("tree").EnumerateArray())
+    private static Recommendation Item(string path, string revision, string blob)
+    {
+        var address = Address(path);
+        if (Summaries.TryGetValue(blob, out var s))
+            return new(s.Id, s.Title, s.Publisher, s.SummaryText, new(revision, blob, s.Bytes, "", ""), address, s.Tags);
+        var name = Path.GetFileNameWithoutExtension(path);
+        return new("", string.IsNullOrWhiteSpace(name) ? path : name, "Gitee", path,
+            new(revision, blob, 0, "", "", MetadataOnly: true), address);
+    }
+
+    public Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct) =>
+        git.Read(null, true, (_, commit) =>
         {
-            ct.ThrowIfCancellationRequested();
-            var path = file.GetProperty("path").GetString();
-            if (path == null || !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
-                file.GetProperty("type").GetString() != "blob" ||
-                file.GetProperty("mode").GetString() is not ("100644" or "100755")) continue;
-            var size = file.GetProperty("size").GetInt64();
-            if (size is <= 0 or > ManifestFormat.MaxBytes) continue;
-            var segments = path.Split('/');
-            if (segments.Any(p => string.IsNullOrWhiteSpace(p) || p is "." or ".." || p.Contains('\\') ||
-                p.Any(char.IsControl))) continue;
-            var source = new GitCourses(http, "gitee.com", Repo, "master", segments);
-            if (source.Key.Length > 4096 || !ManifestFormat.ValidUrl(source.Key)) continue;
-            var blob = GitCourses.ObjectId(file.GetProperty("sha").GetString());
-            var version = new Edition(revision, blob, size, "", "");
-            if (previous?.GetValueOrDefault(source.Key) is { } known && known.Version.ContentId == blob)
+            if (cached?.Revision == commit.Sha) return cached with { Checked = DateTimeOffset.Now };
+            List<Recommendation> items = [];
+            foreach (var (path, blob) in GiteeRepository.Files(commit.Tree, ct))
             {
-                items.Add(known with { Version = version });
-                continue;
+                var item = Item(path, commit.Sha, blob);
+                if (item.Address!.Length <= 4096 && ManifestFormat.ValidUrl(item.Address)) items.Add(item);
             }
+            return new PublicationIndex(commit.Sha, null, DateTimeOffset.Now, [.. items]);
+        }, ct);
 
-            var raw = await source.Fetch("", version, ct).ConfigureAwait(false);
-            if (raw.Bytes.LongLength != size) throw new InvalidDataException("仓库文件大小与目录不符。");
-            try
+    private sealed class FileSource(GiteeRepository git, string address, string path) : IPublicationSource
+    {
+        public string Key => address;
+        private string Blob(Commit c) => GiteeRepository.BlobId(c, path) ??
+            throw new InvalidDataException("提交中找不到推荐文件。");
+
+        public Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct) =>
+            git.Read(null, false, (_, commit) =>
             {
-                var doc = ManifestFormat.Parse(raw.Bytes);
-                if (!doc.CanEdit) continue;
-                var tags = doc.Tags?.ToArray() ?? [];
-                var author = string.IsNullOrWhiteSpace(doc.Author) ? tags.FirstOrDefault() ?? Repo : doc.Author;
-                var summary = doc.DescriptionText?.Trim() ?? string.Join(" · ", tags);
-                items.Add(new(doc.Id, doc.Title, author, summary, version, source.Key, tags));
-            }
-            catch (Exception ex) when (ex is InvalidDataException or JsonException)
+                var item = Item(path, commit.Sha, Blob(commit));
+                if (item.Id.Length == 0 && cached?.Items is [var prior]) item = item with { Id = prior.Id };
+                return new PublicationIndex(commit.Sha, null, DateTimeOffset.Now, [item]);
+            }, ct);
+
+        public Task<bool> IsForward(string id, Edition installed, Edition next, CancellationToken ct) =>
+            git.Read(next.Revision, false, (repo, commit) =>
             {
-                // 普通配置文件、损坏或不支持的清单不影响同一提交中的其他文件。
-            }
+                foreach (var ancestor in repo.Commits.QueryBy(new CommitFilter { IncludeReachableFrom = commit }))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (ancestor.Sha == installed.Revision) return true;
+                }
+                return false;
+            }, ct);
+
+        public Task<Edition[]> History(string id, Edition current, CancellationToken ct) =>
+            git.Read(current.Revision, false, (repo, head) =>
+            {
+                List<Edition> entries = [];
+                foreach (var commit in repo.Commits.QueryBy(new CommitFilter { IncludeReachableFrom = head }))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var blob = GiteeRepository.BlobId(commit, path);
+                    if (blob == null || commit.Parents.Any(p => GiteeRepository.BlobId(p, path) == blob)) continue;
+                    var note = commit.MessageShort;
+                    entries.Add(new(commit.Sha, blob, 0, commit.Committer.When.ToString("yyyy-MM-dd"),
+                        note[..Math.Min(note.Length, 200)], MetadataOnly: true));
+                    if (entries.Count == 30) break;
+                }
+                return entries.ToArray();
+            }, ct);
+
+        public Task<Edition> Resolve(string id, Edition version, CancellationToken ct) =>
+            git.Read(version.Revision, false, (_, commit) => version with { ContentId = Blob(commit) }, ct);
+
+        public async Task<RemoteFile> Fetch(string id, Edition? version, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(version);
+            var expected = await Resolve(id, version, ct).ConfigureAwait(false);
+            if (expected.ContentId != version.ContentId) throw new InvalidDataException("推荐文件与所选提交不匹配。");
+            var bytes = await git.Blob(expected.ContentId, ct).ConfigureAwait(false);
+            if (!version.MetadataOnly && bytes.LongLength != version.Bytes) throw new InvalidDataException("推荐文件长度不符。");
+            return new(version with { Bytes = bytes.LongLength, MetadataOnly = false }, bytes);
         }
-        return new(revision, branch.Validator, DateTimeOffset.Now, [.. items]);
     }
 }

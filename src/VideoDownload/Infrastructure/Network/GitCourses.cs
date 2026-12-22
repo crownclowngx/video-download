@@ -91,11 +91,16 @@ internal sealed class GitCourses(SubscriptionSources http, string host, string r
         var url = host == "github.com" ? $"https://{rawHost}/{repo}/{revision}/{file}" :
             $"https://{rawHost}/{repo}/raw/{revision}/{file}";
         var bytes = (await http.Request(url, ct, ManifestFormat.MaxBytes, gitHost: rawHost)).Data!;
+        VerifyBlob(bytes, version.ContentId);
+        return new(version, bytes);
+    }
+
+    internal static void VerifyBlob(byte[] bytes, string blob)
+    {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
         hash.AppendData(Encoding.ASCII.GetBytes(FormattableString.Invariant($"blob {bytes.Length}\0")));
         hash.AppendData(bytes);
-        if (Convert.ToHexStringLower(hash.GetHashAndReset()) != version.ContentId)
+        if (Convert.ToHexStringLower(hash.GetHashAndReset()) != blob)
             throw new InvalidDataException("内容与所选版本不符，请重新检查更新。");
-        return new(version, bytes);
     }
 }

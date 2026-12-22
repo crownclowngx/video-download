@@ -128,7 +128,8 @@ public partial class MainWindow
                 if (entry?.Modified == true) status += " · 本地已修改";
                 if (entry?.Working != null) status += " · 编辑待保存";
                 var meta = V(5, T(item.Title, 17, "Text", true),
-                    T($"{item.Publisher}   ·   {Bytes(item.Version.Bytes)}", 13, "SecondaryText"));
+                    T(item.Version.MetadataOnly ? item.Publisher : $"{item.Publisher}   ·   {Bytes(item.Version.Bytes)}",
+                        13, "SecondaryText"));
                 AddDescription(meta, item.Summary, item.Title, "recommended", catalog.Address, lines: 2);
                 var state = V(5, T(status, 13, changed ? "Accent" : "SecondaryText"),
                     T("版本 " + ShortVersion(entry?.Installed?.Version ?? item.Version), 13, "SecondaryText"));
@@ -181,19 +182,6 @@ public partial class MainWindow
     private async Task UpdateCourse(Recommendations catalog, Recommendation item, Edition? historical = null)
     {
         var entry = catalog.Find(item.Id);
-        if (entry == null)
-        {
-            var matches = manifests.Entries.Where(e => !e.IsDraft && e.Installed == null && e.Document.Id == item.Id).ToArray();
-            if (matches.Length != 0)
-            {
-                var paths = new ComboBox { ItemsSource = matches.Select(x => x.Source).ToArray(), SelectedIndex = 0,
-                    HorizontalAlignment = HorizontalAlignment.Stretch };
-                if (!await Dialog("关联已有清单？", V(12, Wrap("资源库已有相同编号。关联后继续使用同一文件和同一行。"), paths),
-                    "核对并关联", "取消")) return;
-                entry = matches[paths.SelectedIndex];
-                if (entry.Installed != null) { await Tell("无法关联", "此清单已关联其他来源。"); return; }
-            }
-        }
         if (entry != null)
         {
             manifests.Refresh(entry);
@@ -213,6 +201,23 @@ public partial class MainWindow
             completed = true;
         });
         if (closing || !completed || incoming == null) return;
+        // Git 树只有路径和对象 ID。取得正文后才能可靠匹配同编号的本地文件。
+        if (entry == null)
+        {
+            var matches = manifests.Entries.Where(e => !e.IsDraft && e.Installed == null && e.Document.Id == incoming.Original.Id).ToArray();
+            if (matches.Length != 0)
+            {
+                var paths = new ComboBox { ItemsSource = matches.Select(x => x.Source).ToArray(), SelectedIndex = 0,
+                    HorizontalAlignment = HorizontalAlignment.Stretch };
+                if (!await Dialog("关联已有清单？", V(12, Wrap("资源库已有相同编号。关联后继续使用同一文件和同一行。"), paths),
+                    "核对并关联", "取消")) return;
+                entry = matches[paths.SelectedIndex];
+                if (entry.Installed != null) { await Tell("无法关联", "此清单已关联其他来源。"); return; }
+                manifests.Refresh(entry);
+                if (entry.Error != null) { await Tell("无法关联", entry.Error); return; }
+                if (entry.Working != null) { await Tell("请先完成编辑", "保存或放弃当前编辑后再关联。"); return; }
+            }
+        }
         try
         {
             var historicalVersion = historical != null && incoming.Version.ContentId != item.Version.ContentId;

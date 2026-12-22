@@ -42,6 +42,7 @@ public partial class App : Application
                 .AddSingleton<SubscriptionSources>()
                 .AddSingleton<ISubscriptionResolver>(p => p.GetRequiredService<SubscriptionSources>())
                 .AddSingleton<IPublicationStore, PublicationStore>()
+                .AddSingleton<GiteeRepository>()
                 .AddSingleton<IRecommendationDirectory, GiteeDirectory>()
                 .AddSingleton<RecommendedCourses>()
                 .AddSingleton<Subscriptions>()

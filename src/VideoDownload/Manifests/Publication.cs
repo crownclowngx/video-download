@@ -35,12 +35,14 @@ public interface IPublicationStore
     string NewPath();
 }
 
-public sealed class Recommendations(IPublicationSource source, IPublicationStore store, ManifestLibrary library)
+public sealed class Recommendations(IPublicationSource source, IPublicationStore store, ManifestLibrary library,
+    bool recommended = false)
 {
+    private string CacheKey => recommended ? source.Key + "#recommended" : source.Key;
     public string Address => source.Key;
     public bool HasHistory => source.HasHistory;
     public PublicationIndex? Index { get; private set; }
-    public void Load() => Index = store.Load(source.Key);
+    public void Load() => Index = store.Load(CacheKey);
 
     internal void FromDirectory(Recommendation item, DateTimeOffset check)
     {
@@ -58,7 +60,7 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
             Find(candidate.Id)?.Installed is { } saved && candidate.Version.Validator == saved.Version.Validator &&
             candidate.Version.MetadataOnly)
             index = index with { Items = [candidate with { Version = saved.Version }] };
-        store.Save(source.Key, index);
+        store.Save(CacheKey, index);
         Index = index;
     }
 
@@ -88,7 +90,7 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
     public async Task<InstalledEdition> Fetch(Recommendation item, Edition version, CancellationToken ct)
     {
         if (version.ContentId.Length == 0) version = await source.Resolve(item.Id, version, ct).ConfigureAwait(false);
-        return await Read(item.Id, version, ct).ConfigureAwait(false);
+        return await Read(recommended && item.Id.Length == 0 ? null : item.Id, version, ct).ConfigureAwait(false);
     }
 
     private async Task<InstalledEdition> Read(string? id, Edition? expected, CancellationToken ct)
@@ -98,7 +100,10 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
         var doc = ManifestFormat.Parse(bytes);
         if (id != null && doc.Id != id || !doc.CanEdit || bytes.LongLength != version.Bytes)
             throw new InvalidDataException("发布的清单与目录不匹配或含不支持的字段。");
-        return new(source.Key, version, doc, ManifestLibrary.Hash(bytes));
+        return new(source.Key, version, doc, ManifestLibrary.Hash(bytes))
+        {
+            Recommended = recommended, Options = new(Startup: !recommended)
+        };
     }
 
     internal void Remember(InstalledEdition release)
@@ -106,7 +111,7 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
         var doc = release.Original;
         var index = new PublicationIndex(release.Version.Revision, null, DateTimeOffset.Now,
             [new(doc.Id, doc.Title, doc.Author ?? "", "", release.Version)]);
-        store.Save(source.Key, index);
+        store.Save(CacheKey, index);
         Index = index;
     }
 
@@ -144,6 +149,7 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
 
 public sealed record InstalledEdition(string Source, Edition Version, Manifest Original, string Hash, bool Pinned = false)
 {
+    public bool Recommended { get; init; }
     public SubscriptionOptions Options { get; init; } = new();
 }
 public sealed record SavedState(Manifest Document, InstalledEdition? Installed);
@@ -249,7 +255,7 @@ public sealed partial class ManifestLibrary
             throw new InvalidDataException("请先处理未保存编辑，或确认有可恢复的版本。");
         var old = last.Installed;
         if (old?.Source != entry.Installed?.Source) old = entry.Installed;
-        if (old != null && entry.Installed != null) old = old with { Options = entry.Installed.Options };
+        if (old != null && entry.Installed != null) old = old with { Options = entry.Installed.Options, Recommended = entry.Installed.Recommended };
         if (old != null && old.Version.ContentId != entry.Installed?.Version.ContentId)
             old = old with { Pinned = true };
         Replace(entry, last.Document, old, entry.LastHash!);

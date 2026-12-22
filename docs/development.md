@@ -76,7 +76,7 @@
 
 文件级标识默认只随这份文件使用。登录依赖、分页状态、加载失败也应能在混合来源目录中独立处理。用 [Protocols.cs](../tests/Protocols.cs) 的非站点样本固定这些行为。
 
-执行 `dotnet build -c Release -p:CheckBoundaries=true` 可验证依赖方向。工程先独立编译 Core，再加入 Infrastructure，两次仅引用 .NET 基础库。最后加入窗口和 UI，三次均排除 Providers 和组装入口。该检查捕获编译依赖。对于依赖某个站点的标识、文案或目录形态的隐含规则，仍需用不同来源的回归样本检查。
+执行 `dotnet build -c Release -p:CheckBoundaries=true` 可验证依赖方向。Core 和 Manifests 分别仅引用 .NET 基础库。加入 Infrastructure 时额外引用 LibGit2Sharp。最后加入窗口和 UI，检查均排除 Providers 和组装入口。该检查捕获编译依赖。对于依赖某个站点的标识、文案或目录形态的隐含规则，仍需用不同来源的回归样本检查。
 
 采用编译期已知的站点实现，在启动时显式注册。允许增加一个静态注册的通用媒体入口，暂不实现动态插件或将下载委托给外部解析工具。用户只选择内容、输出和保存位置。
 
@@ -164,6 +164,8 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 ### 本地清单与下载的边界
 
 [推荐课程库](subscriptions/recommended.md)通过清单模块的 IPublicationSource 查询版本、判断更新方向和获取指定版本，IPublicationStore 保存目录缓存并分配安装路径。[地址解析器](../src/VideoDownload/Infrastructure/Network/SubscriptionSources.cs)实现 ISubscriptionResolver，按规范化地址构建公开 HTTPS 或 [Git 来源](../src/VideoDownload/Infrastructure/Network/GitCourses.cs)。[订阅服务](../src/VideoDownload/Manifests/Subscriptions.cs)按来源隔离，管理设置、后台检查和自动更新。HTTP 条件请求、摘要校验、Git 提交、文件对象和跳转均留在基础设施层。来源由 App 注入，网络读取使用共享预算。检查目录不读取课程站点，不使用本机 Git 或站点登录信息。
+
+手贴链接沿用原解析器。推荐目录通过 IRecommendationDirectory.Open 提供单文件来源，InstalledEdition.Recommended 记录安装入口，重启后按原入口检查更新。推荐默认关闭启动检查。首次进入推荐页时，[Git 传输](../src/VideoDownload/Infrastructure/Network/GitUploadPack.cs)仅请求分支、提交和树，由 [GiteeRepository](../src/VideoDownload/Infrastructure/Network/GiteeRepository.cs) 使用内置 libgit2 缓存在专用裸仓库。用户明确下载时才按所选提交和路径读取一个文件对象。清单编号尚未知时，先取正文再匹配已有本地文件，已安装项始终核对原编号。升级 LibGit2Sharp 时同步核对固定原生库及 GitPackIndex 的接口，运行 [推荐目录回归](../tests/RecommendedDirectory.cs) 和真实仓库回归。
 
 已关联文件的编辑进度保存在原 ShelfEntry 的 Working 中。保存、更新和恢复前校验磁盘摘要，写入前登记 Pending，成功后保存上一份文档和对应发布基准。启动时按文件摘要完成或撤回中断的写入。合并用发布原文、本地文档、目标原文，不能取混合结果作为发布基准。运行 [Subscriptions](../tests/Subscriptions.cs)、[Publication](../tests/Publication.cs)、[Manifests](../tests/Manifests.cs) 和联网的 [RecommendedPublic](../tests/RecommendedPublic.cs) 核对中断恢复、编辑及发布流程。
 

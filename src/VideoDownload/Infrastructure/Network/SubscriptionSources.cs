@@ -52,7 +52,7 @@ public sealed class SubscriptionSources(ITransferBudget budget, HttpMessageHandl
 
     internal sealed record Response(byte[]? Data, string? Validator, long? Length);
     internal async Task<Response> Request(string url, CancellationToken ct, int limit = 1024 * 1024,
-        string? validator = null, bool head = false, string? gitHost = null)
+        string? validator = null, bool head = false, string? gitHost = null, byte[]? uploadPack = null)
     {
         var uri = new Uri(url);
         for (int hop = 0; hop < 5; hop++)
@@ -64,6 +64,14 @@ public sealed class SubscriptionSources(ITransferBudget budget, HttpMessageHandl
                 throw new InvalidDataException("订阅地址发生不受支持的跳转。");
             using var lease = await budget.Acquire(uri.IdnHost, ct, TransferPurpose.Metadata).ConfigureAwait(false);
             using var req = new HttpRequestMessage(head ? HttpMethod.Head : HttpMethod.Get, uri);
+            if (uploadPack != null)
+            {
+                req.Method = HttpMethod.Post;
+                req.Headers.Add("Git-Protocol", "version=2");
+                req.Headers.Accept.Add(new("application/x-git-upload-pack-result"));
+                req.Content = new ByteArrayContent(uploadPack);
+                req.Content.Headers.ContentType = new("application/x-git-upload-pack-request");
+            }
             req.Headers.UserAgent.ParseAdd("Shiliu/1.0");
             if (EntityTagHeaderValue.TryParse(validator, out var tag))
                 req.Headers.IfNoneMatch.Add(tag);
@@ -76,6 +84,7 @@ public sealed class SubscriptionSources(ITransferBudget budget, HttpMessageHandl
                 return new(null, validator, null);
             if ((int)r.StatusCode is 301 or 302 or 303 or 307 or 308 && r.Headers.Location is { } location)
             {
+                if (uploadPack != null) throw new InvalidDataException("推荐仓库发生跳转。");
                 uri = new Uri(uri, location);
                 continue;
             }

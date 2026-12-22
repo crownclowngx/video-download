@@ -12,7 +12,8 @@ public sealed class PublicationStore(LocalData local) : IPublicationStore
         var path = Index(source);
         if (!File.Exists(path)) return null;
         var index = JsonSerializer.Deserialize<PublicationIndex>(File.ReadAllBytes(path));
-        if (index?.Items == null || index.Items.Any(i => i?.Version == null || string.IsNullOrEmpty(i.Id) ||
+        if (index?.Items == null || index.Items.Any(i => i?.Version == null || i.Id == null ||
+            i.Id.Length == 0 && (!i.Version.MetadataOnly || i.Address == null) ||
             string.IsNullOrEmpty(i.Title) || string.IsNullOrEmpty(i.Version.Revision)))
             throw new InvalidDataException("推荐目录缓存损坏，请重新检查。");
         return index;

@@ -14,9 +14,9 @@
 
 在「资源库 → 添加订阅」粘贴朋友分享的 Gitee、GitHub 文件链接或其他公开 HTTPS 清单地址。点「解析并预览」，核对来源、标题和条目后确认。发布者可直接把拾流导出的 [v1 清单](docs/subscriptions/fluids.json)放在公开网址，后续更新同一文件并保持清单和条目 ID 稳定。
 
-[我的订阅](design/screens/subscriptions.png)集中管理更新。启动时默认后台检查，发现新版本时资源库会亮点提示。点齿轮可复制发布地址、更换来源、设置自动更新或取消订阅。没有轻量版本信息时，默认需点击「下载并比较」。退订后仍能打开本地 JSON。
+[我的订阅](design/screens/subscriptions.png)集中管理更新。手动添加的订阅默认在启动时后台检查，发现新版本时资源库会亮点提示。点齿轮可复制发布地址、更换来源、设置自动更新或取消订阅。没有轻量版本信息时，默认需点击「下载并比较」。退订后仍能打开本地 JSON。
 
-在「资源库 → 推荐课程库」点击「检查更新」，即可发现 [Gitee 资源仓库](https://gitee.com/crownclowngx/download-resource/tree/master) 中新增的课程。首次检查读取清单信息，后续复用未变化的清单。点击「下载清单」后可离线阅读，点击时钟图标可查看最近的提交和恢复历史版本。详见[推荐课程库](docs/subscriptions/recommended.md)。
+首次进入「资源库 → 推荐课程库」时，拾流通过内置 Git 获取 [Gitee 资源仓库](https://gitee.com/crownclowngx/download-resource/tree/master) 的目录。点击「下载清单」才获取所选 JSON，之后可离线阅读。推荐默认不在启动时联网。点「检查更新」刷新目录，点时钟查看历史版本。详见[推荐课程库](docs/subscriptions/recommended.md)。
 
 SLMath 清单中，点击主题旁的「下载列表 → 综合」可预览或单独保存 `综合.md`，包含该主题的讲题、讲者、时长和资料链接。也可在大类上选择「综合」，按主题分别生成。文档由本地清单生成，无需访问 Vimeo。视频下载能力见下表。
 

@@ -10,6 +10,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="LibGit2Sharp" Version="0.32.0" GeneratePathProperty="true" />
+    <PackageReference Include="LibGit2Sharp.NativeBinaries" Version="2.0.324" GeneratePathProperty="true" />
+    <None Include="$(PkgLibGit2Sharp)/App_Readme/LICENSE.md" Link="licenses/LibGit2Sharp.md" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgLibGit2Sharp_NativeBinaries)/libgit2/libgit2.license.txt" Link="licenses/libgit2.txt" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Infrastructure/Network/recommended.json" LogicalName="recommended.json" />
     <PackageReference Include="AngleSharp" Version="1.11.2" />
     <PackageReference Include="Avalonia" Version="12.1.6" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
@@ -42,6 +47,7 @@
       <DesktopSources Include="@(InfrastructureSources);MainWindow.cs;UI/**/*.cs" />
       <DesktopFiles Include="@(AdditionalFiles)" Exclude="App.axaml" />
       <FileWrites Include="$(IntermediateOutputPath)Core.Check.dll;$(IntermediateOutputPath)Infrastructure.Check.dll;$(IntermediateOutputPath)Desktop.Check.dll" />
+      <GitRefs Include="@(ReferencePath)" Condition="'%(ReferencePath.Filename)' == 'LibGit2Sharp'" />
       <FrameworkRefs Include="@(ReferencePath)" Condition="'%(ReferencePath.FrameworkReferenceName)' == 'Microsoft.NETCore.App'" />
     </ItemGroup>
     <Csc Sources="@(ManifestSources)" References="@(FrameworkRefs)" TargetType="Library"
@@ -50,10 +56,10 @@
     <Csc Sources="@(ContractSources)" References="@(FrameworkRefs)" TargetType="Library"
          NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
          OutputAssembly="$(IntermediateOutputPath)Core.Check.dll" />
-    <Csc Sources="@(InfrastructureSources)" References="@(FrameworkRefs)" TargetType="Library"
+    <Csc Sources="@(InfrastructureSources)" References="@(FrameworkRefs);@(GitRefs)" DisabledWarnings="$(NoWarn)" TargetType="Library"
          NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
          OutputAssembly="$(IntermediateOutputPath)Infrastructure.Check.dll" />
-    <Csc Sources="@(DesktopSources)" References="@(ReferencePath)" TargetType="Library"
+    <Csc Sources="@(DesktopSources)" References="@(ReferencePath)" DisabledWarnings="$(NoWarn)" TargetType="Library"
          NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
          Analyzers="@(Analyzer)" AdditionalFiles="@(DesktopFiles)" AnalyzerConfigFiles="@(EditorConfigFiles)"
          OutputAssembly="$(IntermediateOutputPath)Desktop.Check.dll" />

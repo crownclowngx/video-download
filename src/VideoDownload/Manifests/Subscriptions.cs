@@ -12,7 +12,7 @@ public sealed class Subscription(Recommendations catalog)
 
 /// <summary>按规范化后的发布地址隔离订阅。同一清单的工作文件、个人编辑和历史仍归原资源库条目所有。</summary>
 public sealed class Subscriptions(ISubscriptionResolver resolver, IPublicationStore store,
-    ManifestLibrary library)
+    ManifestLibrary library, IRecommendationDirectory? directory = null)
 {
     private readonly Dictionary<string, Subscription> sources = new(StringComparer.Ordinal);
 
@@ -21,6 +21,9 @@ public sealed class Subscriptions(ISubscriptionResolver resolver, IPublicationSt
         var source = resolver.Open(address, digest);
         return new Recommendations(source, store, library);
     }
+
+    internal Recommendations OpenRecommended(string address) =>
+        new((directory ?? throw new InvalidDataException("推荐来源不可用。")).Open(address), store, library, recommended: true);
 
     public ShelfEntry? Find(string address) => library.Entries.FirstOrDefault(e => e.Installed?.Source == address);
     public bool HasUpdates => sources.Values.Any(s => s.Changed && s.Error == null && !s.NeedsFullCheck);
@@ -32,7 +35,7 @@ public sealed class Subscriptions(ISubscriptionResolver resolver, IPublicationSt
     {
         var installed = entry.Installed ?? throw new InvalidOperationException();
         if (sources.TryGetValue(installed.Source, out var state)) return state;
-        var catalog = Open(installed.Source, installed.Options.Digest);
+        var catalog = installed.Recommended ? OpenRecommended(installed.Source) : Open(installed.Source, installed.Options.Digest);
         try { catalog.Load(); }
         catch (Exception e) when (ManifestLibrary.FileProblem(e)) { /* 可从已安装版本重新检查。 */ }
         catalog.Seed(installed);
