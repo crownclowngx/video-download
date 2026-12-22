@@ -234,6 +234,35 @@ try
     Click("关闭");
     Click("返回清单");
     shelf.Remove(shelf.Entries.Single(e => e.Key == slmath.Key));
+
+    // 短目录行离开视口时，带「展开全文」的长行陆续进入，逐格滚动不能被重新布局抵消。
+    var reading = Manifest.Create();
+    for (int i = 0; i < 20; i++)
+        reading.Items.Add(new ManifestNode
+        {
+            Id = $"chapter-{i}", Type = "group", Title = $"章节 {i}", Children = [],
+            DescriptionText = i is >= 4 and < 15 ? "日期\n摘要\n主题\n参考资料" : "简述"
+        });
+    var readingPath = ui.Location("scroll.json");
+    File.WriteAllBytes(readingPath, ManifestFormat.Export(reading));
+    var readingEntry = shelf.Open(readingPath);
+    Click("资源库");
+    Click("阅读");
+    var list = Visible<VirtualizingStackPanel>().Single();
+    var viewer = list.GetVisualAncestors().OfType<ScrollViewer>().First();
+    var point = viewer.TranslatePoint(new Rect(viewer.Bounds.Size).Center, window)!.Value;
+    Check(Visible<Button>().Any(b => AutomationProperties.GetName(b) == "展开全文 章节 4") &&
+        !Visible<Button>().Any(b => AutomationProperties.GetName(b) == "展开全文 章节 0"), "只有长说明显示全文按钮");
+    for (int i = 0; i < 60 && viewer.Offset.Y < viewer.ScrollBarMaximum.Y; i++)
+    {
+        var before = viewer.Offset.Y;
+        window.MouseWheel(point, new Vector(0, -1), Avalonia.Input.RawInputModifiers.None);
+        Spin(15);
+        if (viewer.Offset.Y <= before) throw new Exception($"阅读页向下滚动发生回退 {before} → {viewer.Offset.Y}");
+    }
+    Check(viewer.Offset.Y == viewer.ScrollBarMaximum.Y && Visible<TextBlock>().Any(t => t.Text == "章节 19"),
+        "混合行高的清单可逐格滚动到末尾");
+    shelf.Remove(readingEntry);
     shelf.Open(file);
     Click("资源库");
     Click("阅读");
