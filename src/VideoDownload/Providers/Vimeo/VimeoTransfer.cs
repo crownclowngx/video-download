@@ -80,7 +80,13 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
         return (null, tag);
     }
 
-    internal async Task<Manifest> Read(PlaybackTrack track, double duration, CancellationToken ct)
+    internal Task<Manifest> Read(PlaybackTrack track, double duration, CancellationToken ct) =>
+        ReadManifest(track.ManifestAddress ?? track.Address, duration, track, 0, ct);
+
+    internal Task<Manifest> ReadHls(Uri master, double duration, int limit, CancellationToken ct) =>
+        ReadManifest(master, duration, null, limit, ct);
+
+    private async Task<Manifest> ReadManifest(Uri address, double duration, PlaybackTrack? track, int limit, CancellationToken ct)
     {
         async Task<(Uri Address, string Content)> Text(Uri address)
         {
@@ -90,10 +96,13 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
         }
         try
         {
-            var (uri, text) = await Text(track.ManifestAddress ?? track.Address);
-            int width = track.Width!.Value, height = track.Height!.Value;
-            var result = track.Protocol == "http_dash_segments" ? Manifest.Dash(uri, text, width, height)
+            var (uri, text) = await Text(address);
+            var (width, height) = track == null ? Manifest.AvcSize(text, limit) : (track.Width!.Value, track.Height!.Value);
+            var result = track?.Protocol == "http_dash_segments" ? Manifest.Dash(uri, text, width, height)
                 : await Manifest.Hls(uri, text, Text, width, height);
+            // SLMath 嵌入播放器按整秒截断时长。仅在同一秒内采用清单精度，音画差仍单独检查。
+            if (track == null && (double)decimal.Floor(result.Picture.Seconds) == duration)
+                duration = (double)result.Picture.Seconds;
             result.Check(duration);
             if (result.Inputs.Any(r => r.Parts.Any(p => !Allowed(p.Address))
                 || r.Init != null && !Allowed(r.Init.Address))) throw new InvalidDataException("分片地址越界。");

@@ -41,6 +41,24 @@ internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, 
     private static long Number(string? text) =>
         long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : throw Invalid();
 
+    internal static (int Width, int Height) AvcSize(string text, int limit)
+    {
+        var sizes = from line in Lines(text)
+                    where line.StartsWith("#EXT-X-STREAM-INF:", StringComparison.Ordinal)
+                    let attributes = Attributes(line)
+                    let codecs = attributes.GetValueOrDefault("CODECS")?.Split(',') ?? []
+                    where codecs.Any(c => c.StartsWith("avc1.", StringComparison.Ordinal)) && codecs.Contains("mp4a.40.2")
+                    let size = attributes.GetValueOrDefault("RESOLUTION")?.Split('x')
+                    where size is { Length: 2 }
+                    let width = checked((int)Number(size[0]))
+                    let height = checked((int)Number(size[1]))
+                    let quality = Math.Min(width, height)
+                    where quality > 0 && (limit == 0 || quality <= limit)
+                    orderby quality descending
+                    select (width, height);
+        return sizes.FirstOrDefault() is (> 0, > 0) result ? result : throw Invalid();
+    }
+
     public static async Task<Manifest> Hls(Uri uri, string text, Func<Uri,Task<(Uri Address, string Content)>> read,
         int width, int height)
     {

@@ -64,6 +64,7 @@ public partial class App : Application
                 .AddSingleton<BimsaClient>()
                 .AddSingleton<ISite, BimsaSite>()
                 .AddSingleton<ISite, PirsaSite>()
+                .AddSingleton<ISite, SlmathSite>()
                 .AddSingleton<CourseHttp>()
                 .AddSingleton<CourseTransfer>()
                 .AddSingleton<StudyAccount>()

@@ -190,6 +190,14 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 | 资源库 | 管理收藏和本地清单。清单协议 v1 支持跨站入口编排，按用户确认的公开地址订阅，编辑和读取继续复用本地清单。 |
 | 应用设置 | 管理保存目录、命名等通用偏好。优先级从高到低为单文件覆盖、本次统一设置、站点偏好、全局设置、来源默认值。 |
 
+### SLMath 课程清单与 Vimeo 录像
+
+[SlmathSite](../src/VideoDownload/Providers/Slmath/SlmathSite.cs) 通过 `IManifestFileSource` 离线识别清单中的单条录像。地址使用官网讲次页，并附拾流定义的 `#vimeo-数字编号` 片段。同一讲次有多段录像时按编号区分。活动主页继续用作参考网页。普通 Vimeo 链接不由此入口接管。
+
+预检与执行时从活动视频或日程接口核对讲次、录像编号和可播放状态，再读取 SLMath 公布的 Vimeo 播放器。访问参数和分段地址只在内存中使用。只接受有时长、无加密的 HLS 点播，按画质上限选 H.264 与 AAC，复用 VimeoTransfer、共享预算及 MediaTools。该路径使用访客权限，服务器拒绝、来源变化或缺少受支持的轨道时停止。播放器给出整秒时长，允许同一秒内的清单精度差异。音画差、断点及发布检查仍独立执行。
+
+运行 `dotnet run --file tests/Slmath.cs -c Release` 核对入口绑定和来源限制，使用 `tests/Vimeo.cs` 复查分段、刷新、恢复与本地封装。真实清单复验需分别记录播放器可用、预检通过和队列发布的数量。仅有播放器配置不能证明全部分段可下载。
+
 ## 用实际场景核对边界
 
 B 站 V1.0 的实施顺序见 [阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。构建、离线用例和真实账号待验项见 [阶段 A 验收记录](bilibili/phase-a-verification.md)。新增内容入口的路线与实测见 [阶段 B 实施计划](bilibili/phase-b-implementation-plan.md) 和 [阶段 B 验收记录](bilibili/phase-b-verification.md)。首版解析与传输设计、阶段 0 交付记录见 [Bilibili 下载适配器开发计划（历史）](bilibili/bilibili-download-adapter.md)。
