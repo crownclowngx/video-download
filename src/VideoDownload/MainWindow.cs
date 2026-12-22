@@ -54,10 +54,12 @@ public partial class MainWindow : Window
 
     public MainWindow(Sites sites, DownloadQueue queue, IUserWorkspace workspace, MediaTools mediaTools,
         InputResolver inputs, Bandwidth bandwidth, ITemporaryStorage temporary, ManifestLibrary manifests,
-        IExtractionManagement? extraction = null, Recommendations? recommendations = null)
+        IExtractionManagement? extraction = null, Recommendations? recommendations = null,
+        Subscriptions? subscriptions = null)
     {
         this.manifests = manifests;
         this.recommendations = recommendations;
+        this.subscriptions = subscriptions;
         this.sites = sites;
         this.inputs = inputs;
         this.queue = queue;
@@ -83,6 +85,7 @@ public partial class MainWindow : Window
             ready = true;
             LoadManifests();
             Draw();
+            if (subscriptions != null) _ = StartupChecks(lifetime.Token);
             timer.Start();
             if (extraction != null) _ = MonitorUpdates(extraction, lifetime.Token);
             queue.Pump();
@@ -256,6 +259,8 @@ public partial class MainWindow : Window
             Body.Content = Picker(selection);
         else if (openedManifest != null)
             Body.Content = editor != null && !preview ? EditorPage(editor) : ReaderPage(openedManifest);
+        else if (showRecommended && mySubscriptions)
+            Body.Content = SubscriptionsPage();
         else if (showRecommended)
             Body.Content = RecommendedPage();
         else
@@ -281,10 +286,21 @@ public partial class MainWindow : Window
             var b = B(titles[i], () => Navigate(target), icons[i], page == i ? "accent" : "muted");
             b.Padding = new Thickness(7, 0);
             b.Height = 62;
+            Control navItem = b;
+            if (i == 2 && subscriptions != null)
+            {
+                subscriptionIndicator = new Border
+                {
+                    Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 15, 0, 0),
+                    Background = C("Accent"), IsVisible = subscriptions.HasUpdates, IsHitTestVisible = false,
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top
+                };
+                navItem = new Grid { Children = { b, subscriptionIndicator } };
+            }
             nav.Children.Add(
                 new Border
                 {
-                    Child = b,
+                    Child = navItem,
                     BorderThickness = new Thickness(0, 0, 0, 3),
                     BorderBrush = page == i ? C("Accent") : Brushes.Transparent,
                 }

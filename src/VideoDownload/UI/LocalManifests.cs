@@ -39,9 +39,10 @@ public partial class MainWindow
         foreach (var group in manifests.Entries.Where(entry =>
             entry.Document.Matches(searchText) ||
             entry.Document.Author?.Contains(searchText, StringComparison.OrdinalIgnoreCase) == true ||
-            entry.Document.Outline().Any(p => p.Node.Matches(searchText))).GroupBy(e => e.IsDraft).OrderByDescending(g => g.Key))
+            entry.Document.Outline().Any(p => p.Node.Matches(searchText))).GroupBy(e => e.IsDraft ? 0 :
+                subscriptions != null && Subscriptions.IsSubscribed(e) ? 1 : 2).OrderBy(g => g.Key))
         {
-            list.Add(Pad(T(group.Key ? "我的草稿" : "本地清单", 14, "SecondaryText", true), 0, 15));
+            list.Add(Pad(T(group.Key switch { 0 => "我的草稿", 1 => "我的订阅", _ => "本地清单" }, 14, "SecondaryText", true), 0, 15));
             foreach (var entry in group)
             {
                 var doc = entry.Document;
@@ -58,7 +59,9 @@ public partial class MainWindow
                     actions.Children.Add(B("刷新", () => { manifests.Refresh(entry); UpdateList(); }, "retry", "muted"));
                     actions.Children.Add(B("重新定位", () => _ = OpenManifest(entry), "folder", "muted"));
                 }
-                actions.Children.Add(B("", async () =>
+                if (group.Key == 1)
+                    actions.Children.Add(B("", () => _ = ManageSubscription(entry), "settings", "muted", "管理订阅"));
+                else actions.Children.Add(B("", async () =>
                 {
                     if (entry.Working != null) { await Tell("还有未保存的编辑", "请先继续编辑并保存，或放弃编辑。"); return; }
                     if (!await Tell(entry.IsDraft ? "删除草稿？" : "移除关联？",
@@ -69,9 +72,8 @@ public partial class MainWindow
                 var info = V(6, T(string.IsNullOrWhiteSpace(doc.Title) ? "未命名清单" : doc.Title, 17, "Text", true),
                     T($"{doc.Outline().Count()} 个条目   ·   " + (entry.Source ??
                         (entry.Changed ? "有尚未导出的修改" : "已导出")), 13, "SecondaryText"));
-                if (entry.Installed is { } installed)
-                    info.Children.Add(T("推荐清单   ·   " + ShortVersion(installed.Version) +
-                        (entry.Modified ? "   ·   本地已修改" : "") + (installed.Pinned ? "   ·   已恢复历史版" : ""), 13, "Accent"));
+                if (group.Key == 1)
+                    info.Children.Add(T(SubscriptionStatus(entry, subscriptions!.For(entry)), 13, "Accent"));
                 if (entry.Error != null) info.Children.Add(T(entry.Error, 13, "Error"));
                 list.Add(Line(Pad(Col("*,Auto", info, actions), 0, 16)));
             }

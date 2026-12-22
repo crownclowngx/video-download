@@ -53,7 +53,7 @@ public partial class MainWindow
         var redo = B("重做", () => EditStep(() => session.Undo(true)), "", "muted");
         undo.IsEnabled = session.CanUndo;
         redo.IsEnabled = session.CanRedo;
-        var header = Col("Auto,*,Auto", B(narrow && showDetail ? "大纲" : showRecommended ? "推荐课程库" : "资源库", ManifestBack, "back", "muted"),
+        var header = Col("Auto,*,Auto", B(narrow && showDetail ? "大纲" : LibraryBackTitle, ManifestBack, "back", "muted"),
             Pad(heading, 14), H(6, undo, redo, B(session.Draft.OriginalPath == null ? "预览与导出" : "预览与保存", () =>
             {
                 SaveDraft();

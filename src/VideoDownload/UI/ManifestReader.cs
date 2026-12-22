@@ -63,7 +63,7 @@ public partial class MainWindow
                 catch (Exception ex) when (ManifestLibrary.FileProblem(ex)) { _ = Tell("无法编辑", LocalData.Reason(ex)); }
             }, "plus", "primary"));
         else actions.Children.Add(T("包含未知字段或节点，仅可阅读", 13, "SecondaryText"));
-        var header = Col("Auto,*,Auto", B(preview ? "返回编辑" : showRecommended ? "推荐课程库" : "资源库", ManifestBack, "back", "muted"),
+        var header = Col("Auto,*,Auto", B(preview ? "返回编辑" : LibraryBackTitle, ManifestBack, "back", "muted"),
             Pad(T(Caption(doc), 22, "Text", true), 14), actions);
 
         var counts = new Dictionary<ManifestNode, int>();
@@ -133,8 +133,15 @@ public partial class MainWindow
         source.IsVisible = alternatives != 0;
         var summary = $"{doc.Items.Count} 个顶层条目   ·   {resourceCount:N0} 个资源";
         if (alternatives > 0) summary += $"   ·   {alternatives} 个大陆入口";
-        details.Children.Add(T(string.Join("   ·   ", new[] { preview ? "读者预览" : "本地清单",
-            doc.Author, doc.Revision, doc.Tags == null ? null : string.Join("  ", doc.Tags), "未联网检查" }
+        var origin = preview ? "读者预览" : "本地清单";
+        var check = "未联网检查";
+        if (!preview && subscriptions != null && Subscriptions.IsSubscribed(entry))
+        {
+            origin = "订阅清单   ·   " + SubscriptionStatus(entry, subscriptions.For(entry));
+            check = "资源未联网检查";
+        }
+        details.Children.Add(T(string.Join("   ·   ", new[] { origin,
+            doc.Author, doc.Revision, doc.Tags == null ? null : string.Join("  ", doc.Tags), check }
             .Where(s => !string.IsNullOrWhiteSpace(s))), 13, "SecondaryText"));
         if (!string.IsNullOrWhiteSpace(doc.DescriptionText)) details.Children.Add(Wrap(doc.DescriptionText, "Text"));
         details.Margin = new Thickness(0, 14);

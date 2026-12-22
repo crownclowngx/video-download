@@ -155,8 +155,9 @@ try
     var queue = new DownloadQueue(sites, workspace, temp);
     var demo = new DemoPublication();
     var recommendations = new Recommendations(demo, new PublicationStore(ui), shelf);
+    var subscriptions = new Subscriptions(demo, new PublicationStore(ui), shelf, recommendations);
     var window = new MainWindow(sites, queue, workspace, new MediaTools(ui, workspace.Preferences),
-        resolver, new Bandwidth(), temp, shelf, recommendations: recommendations);
+        resolver, new Bandwidth(), temp, shelf, recommendations: recommendations, subscriptions: subscriptions);
     window.Show();
     void Spin(int ms = 65)
     {
@@ -305,6 +306,38 @@ try
     Click("确认更新");
     Check(recommendations.Find("books")!.Document is { Title: "本地书单", Revision: "3" }, "新版保留本地编辑");
     Click("资源库");
+    Click("添加订阅");
+    Field("课程源地址").Text = "invalid";
+    Click("解析并预览");
+    Click("关闭");
+    Field("课程源地址").Text = "https://courses.example.org/books.json";
+    Screen("subscription-add");
+    Click("解析并预览");
+    Screen("subscription-preview");
+    Check(subscriptions.Entries.Count() == 1, "预览不保存");
+    Click("确认订阅");
+    Check(subscriptions.Entries.Count() == 2 && queue.Jobs.Count == 0, "不同作者可各自发布相同编号");
+    demo.Number++;
+    Click("检查更新");
+    Screen("subscriptions");
+    Click("管理订阅");
+    Screen("subscription-settings");
+    Click("关闭");
+    window.Width = 900;
+    window.Height = 640;
+    Click("切换主题");
+    Screen("subscriptions-compact");
+    Click("管理订阅");
+    Click("取消订阅");
+    Click("取消订阅");
+    Check(subscriptions.Entries.Count() == 1 && shelf.Entries.Count == 3, "退订转为本地文件");
+    Click("添加订阅");
+    Field("课程源地址").Text = demo.Key;
+    Click("解析并预览");
+    Visible<ComboBox>().Single().SelectedIndex = 1;
+    Click("确认订阅");
+    Check(subscriptions.Find(demo.Key)?.Document.Title == "本地书单" && shelf.Entries.Count == 3, "重新关联保留原行和本地编辑");
+    Click("资源库");
     Click("新建清单");
     Click("添加章节");
     var pending = shelf.Entries.First();
@@ -338,13 +371,17 @@ sealed class Books : ISite, IManifestFileSource
         CancellationToken token) => throw new NotSupportedException();
 }
 
-sealed class DemoPublication : IPublicationSource
+sealed class DemoPublication(string address = "https://github.com/example/books/blob/main/books.json") : IPublicationSource, ISubscriptionResolver
 {
     public int Number = 1;
-    public string Key => "books";
+    public string Key => address;
+    public bool HasHistory => address.Contains("github.com");
+    public IPublicationSource Open(string url, string? digest = null) =>
+        !url.StartsWith("https://") ? throw new InvalidDataException("请输入公开链接。") :
+        url == Key ? this : new DemoPublication(url);
     private static byte[] Data(int n) => ManifestFormat.Export(new Manifest
     {
-        SchemaVersion = 1, Id = "books", Title = "数学经典著作选读", Revision = n.ToString(),
+        SchemaVersion = 1, Id = "books", Title = "数学经典著作选读", Author = "开放学习小组", Revision = n.ToString(),
         Items = [new ManifestNode { Type = "link", Title = "课程目录", Id = "contents", Url = "https://example.org/books" }]
     });
     private static Edition Version(int n) => new($"abcd000{n}", n.ToString(), Data(n).Length, $"2026-12-0{n}", "更新阅读目录");
@@ -354,6 +391,7 @@ sealed class DemoPublication : IPublicationSource
     public Task<Edition[]> History(string id, Edition current, CancellationToken ct) =>
         Task.FromResult(Enumerable.Range(1, Number).Reverse().Select(Version).ToArray());
     public Task<Edition> Resolve(string id, Edition edition, CancellationToken ct) => Task.FromResult(edition);
-    public Task<byte[]> Fetch(string id, Edition version, CancellationToken ct) => Task.FromResult(Data(int.Parse(version.ContentId)));
+    public Task<RemoteFile> Fetch(string id, Edition? version, CancellationToken ct) =>
+        Task.FromResult(new RemoteFile(version ?? Version(Number), Data(version == null ? Number : int.Parse(version.ContentId))));
     public Task<bool> IsForward(string id, Edition installed, Edition next, CancellationToken ct) => Task.FromResult(true);
 }

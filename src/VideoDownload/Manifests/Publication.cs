@@ -2,18 +2,28 @@ using System.Text.Json;
 
 namespace VideoDownload.Manifests;
 
-public sealed record Edition(string Revision, string ContentId, long Bytes, string Date, string Note);
+public sealed record Edition(string Revision, string ContentId, long Bytes, string Date, string Note,
+    string? Validator = null, bool MetadataOnly = false);
 public sealed record Recommendation(string Id, string Title, string Publisher, string Summary, Edition Version);
 public sealed record PublicationIndex(string Revision, string? Validator, DateTimeOffset Checked, Recommendation[] Items);
+public sealed record RemoteFile(Edition Version, byte[] Bytes);
+public sealed record SubscriptionOptions(bool Startup = true, bool Automatic = false, bool FullCheck = false, string? Digest = null);
+public interface ISubscriptionResolver
+{
+    IPublicationSource Open(string address, string? digest = null);
+}
+
+public sealed class FullCheckRequired() : IOException("来源不提供轻量版本信息，可选择下载并比较。");
 
 /// <summary>版本标识仅由来源解释。正文只能取自被选中的版本。</summary>
 public interface IPublicationSource
 {
     string Key { get; }
+    bool HasHistory => true;
     Task<PublicationIndex> Check(PublicationIndex? cached, CancellationToken ct);
     Task<Edition[]> History(string id, Edition current, CancellationToken ct);
     Task<Edition> Resolve(string id, Edition version, CancellationToken ct);
-    Task<byte[]> Fetch(string id, Edition version, CancellationToken ct);
+    Task<RemoteFile> Fetch(string id, Edition? version, CancellationToken ct);
     Task<bool> IsForward(string id, Edition installed, Edition next, CancellationToken ct);
 }
 
@@ -24,15 +34,28 @@ public interface IPublicationStore
     string NewPath();
 }
 
-public sealed class Recommendations(IPublicationSource source, IPublicationStore store, ManifestLibrary library)
+public sealed record CourseListing(string Id, string Title, string Publisher, string Summary);
+
+public sealed class Recommendations(IPublicationSource source, IPublicationStore store, ManifestLibrary library,
+    CourseListing? listing = null)
 {
+    public string Address => source.Key;
+    public bool HasHistory => source.HasHistory;
     public PublicationIndex? Index { get; private set; }
-    public void Load() => Index = store.Load(source.Key);
+    public void Load() => Index = Describe(store.Load(source.Key));
+    private PublicationIndex? Describe(PublicationIndex? index) =>
+        listing == null || index?.Items is not [var item] ? index :
+            index with { Items = [new(listing.Id, listing.Title, listing.Publisher, listing.Summary, item.Version)] };
 
     public async Task Check(CancellationToken ct)
     {
-        var index = await source.Check(Index, ct);
+        var index = Describe(await source.Check(Index, ct))!;
         ct.ThrowIfCancellationRequested();
+        if (index.Items.Length == 0) throw new InvalidDataException("发布地址没有可用清单，已保留本地内容。");
+        if (index.Items is [var candidate] && candidate.Version.Validator != null &&
+            Find(candidate.Id)?.Installed is { } saved && candidate.Version.Validator == saved.Version.Validator &&
+            candidate.Version.MetadataOnly)
+            index = index with { Items = [candidate with { Version = saved.Version }] };
         store.Save(source.Key, index);
         Index = index;
     }
@@ -49,20 +72,52 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
     public Task<bool> Forward(ShelfEntry entry, Recommendation item, CancellationToken ct) =>
         source.IsForward(item.Id, entry.Installed!.Version, item.Version, ct);
 
+    public async Task<InstalledEdition> Preview(CancellationToken ct)
+    {
+        Edition? version = null;
+        if (HasHistory)
+        {
+            var index = await source.Check(null, ct).ConfigureAwait(false);
+            version = index.Items.Single().Version;
+        }
+        return await Read(listing?.Id, version, ct).ConfigureAwait(false);
+    }
+
     public async Task<InstalledEdition> Fetch(Recommendation item, Edition version, CancellationToken ct)
     {
         if (version.ContentId.Length == 0) version = await source.Resolve(item.Id, version, ct).ConfigureAwait(false);
-        var bytes = await source.Fetch(item.Id, version, ct).ConfigureAwait(false);
+        return await Read(item.Id, version, ct).ConfigureAwait(false);
+    }
+
+    private async Task<InstalledEdition> Read(string? id, Edition? expected, CancellationToken ct)
+    {
+        var (version, bytes) = await source.Fetch(id ?? "", expected, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         var doc = ManifestFormat.Parse(bytes);
-        if (doc.Id != item.Id || !doc.CanEdit || bytes.LongLength != version.Bytes)
+        if (id != null && doc.Id != id || !doc.CanEdit || bytes.LongLength != version.Bytes)
             throw new InvalidDataException("发布的清单与目录不匹配或含不支持的字段。");
         return new(source.Key, version, doc, ManifestLibrary.Hash(bytes));
     }
 
+    internal void Remember(InstalledEdition release)
+    {
+        var doc = release.Original;
+        var index = Describe(new PublicationIndex(release.Version.Revision, null, DateTimeOffset.Now,
+            [new(doc.Id, doc.Title, doc.Author ?? "", "", release.Version)]))!;
+        store.Save(source.Key, index);
+        Index = index;
+    }
+
+    internal void Seed(InstalledEdition release)
+    {
+        if (Index?.Items is [var item] && item.Id == release.Original.Id) return;
+        Index = new(release.Version.Revision, null, DateTimeOffset.MinValue,
+            [new(release.Original.Id, release.Original.Title, release.Original.Author ?? "", "", release.Version)]);
+    }
+
     public ShelfEntry Install(InstalledEdition release, ShelfEntry? existing, Manifest document)
     {
-        if (Find(release.Original.Id) is { } current && current != existing)
+        if (release.Source != source.Key || Find(release.Original.Id) is { } current && current != existing)
             throw new InvalidDataException("此清单已下载，请刷新后重试。");
         if (existing == null)
             return library.Install(store.NewPath(), release);
@@ -74,12 +129,21 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
             library.Associate(existing, release);
             return existing;
         }
+        if (existing.Installed != null) release = release with { Options = existing.Installed.Options };
+        if (!HasHistory) Remember(release);
         library.Replace(existing, document, release, existing.LastHash!);
         return existing;
     }
+
+    public bool CanAutoUpdate(ShelfEntry entry) => !entry.Modified && entry.Working == null &&
+        entry.Error == null && entry.Pending == null && entry.Installed is { Pinned: false } installed &&
+        installed.Source == Address && Index?.Items.SingleOrDefault()?.Id == entry.Document.Id;
 }
 
-public sealed record InstalledEdition(string Source, Edition Version, Manifest Original, string Hash, bool Pinned = false);
+public sealed record InstalledEdition(string Source, Edition Version, Manifest Original, string Hash, bool Pinned = false)
+{
+    public SubscriptionOptions Options { get; init; } = new();
+}
 public sealed record SavedState(Manifest Document, InstalledEdition? Installed);
 public sealed record PendingWrite(string Hash, InstalledEdition? Installed);
 
@@ -182,6 +246,8 @@ public sealed partial class ManifestLibrary
         if (entry.Working != null || entry.Previous is not { } last)
             throw new InvalidDataException("请先处理未保存编辑，或确认有可恢复的版本。");
         var old = last.Installed;
+        if (old?.Source != entry.Installed?.Source) old = entry.Installed;
+        if (old != null && entry.Installed != null) old = old with { Options = entry.Installed.Options };
         if (old != null && old.Version.ContentId != entry.Installed?.Version.ContentId)
             old = old with { Pinned = true };
         Replace(entry, last.Document, old, entry.LastHash!);

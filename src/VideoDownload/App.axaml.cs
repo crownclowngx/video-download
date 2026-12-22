@@ -38,9 +38,14 @@ public partial class App : Application
                 .AddSingleton(LocalData.Default())
                 .AddSingleton<IManifestFiles, ManifestFiles>()
                 .AddSingleton<ManifestLibrary>()
-                .AddSingleton<IPublicationSource, GiteeCourses>()
+                .AddSingleton<ISubscriptionResolver, SubscriptionSources>()
                 .AddSingleton<IPublicationStore, PublicationStore>()
-                .AddSingleton<Recommendations>()
+                .AddSingleton(p => new Recommendations(
+                    p.GetRequiredService<ISubscriptionResolver>().Open(SubscriptionSources.Featured),
+                    p.GetRequiredService<IPublicationStore>(), p.GetRequiredService<ManifestLibrary>(),
+                    new("pirsa-courses", "PIRSA 物理课程 / Physics Courses", "Perimeter Institute",
+                        "按主题与开课年份编排  ·  中英双语  ·  视频与课件")))
+                .AddSingleton<Subscriptions>()
                 .AddSingleton<IWorkspaceStore, WorkspaceFile>()
                 .AddSingleton<IOutputStorage, OutputStorage>()
                 .AddSingleton<Workspace>()

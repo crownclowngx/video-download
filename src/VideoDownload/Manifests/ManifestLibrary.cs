@@ -96,7 +96,7 @@ public sealed partial class ManifestLibrary(IManifestFiles files)
         var entry = new ShelfEntry
         {
             Key = previous?.Key ?? Guid.NewGuid(), Source = path,
-            Installed = previous?.Installed, Working = previous?.Working,
+            Installed = previous?.Installed, Working = previous?.Working, Previous = previous?.Previous,
             Document = ManifestFormat.Parse(bytes), LastHash = Hash(bytes)
         };
         if (entry.Installed != null && entry.Installed.Original.Id != entry.Document.Id)

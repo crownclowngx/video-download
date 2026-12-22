@@ -16,7 +16,10 @@ public sealed class PublicMediaHandler : DelegatingHandler
     }.Select(IPNetwork.Parse).ToArray();
 
     public PublicMediaHandler(Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null)
-        : base(new SocketsHttpHandler
+        : base(PublicTransport(resolve)) { }
+
+    internal static SocketsHttpHandler PublicTransport(Func<string, CancellationToken, Task<IPAddress[]>>? resolve = null) =>
+        new()
         {
             UseProxy = false, UseCookies = false, AllowAutoRedirect = false,
             ConnectTimeout = TimeSpan.FromSeconds(12), MaxResponseHeadersLength = 32,
@@ -38,7 +41,7 @@ public sealed class PublicMediaHandler : DelegatingHandler
                 }
                 throw new HttpRequestException("无法连接到媒体服务器。");
             }
-        }) { }
+        };
 
     private static bool Public(IPAddress ip) =>
         (ip.AddressFamily == AddressFamily.InterNetwork || ip.AddressFamily == AddressFamily.InterNetworkV6

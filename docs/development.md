@@ -152,11 +152,11 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 
 ### 本地清单与下载的边界
 
-[推荐课程库](subscriptions/recommended.md)通过清单模块的 IPublicationSource 查询版本、判断更新方向和获取指定版本，IPublicationStore 保存目录缓存并分配安装路径。只有 [Gitee 来源](../src/VideoDownload/Infrastructure/Network/GiteeCourses.cs) 解释提交号、文件对象和跳转。来源由 App 注入，网络读取使用共享预算。检查目录不读取课程站点，不使用本机 Git 或站点登录信息。
+[推荐课程库](subscriptions/recommended.md)通过清单模块的 IPublicationSource 查询版本、判断更新方向和获取指定版本，IPublicationStore 保存目录缓存并分配安装路径。[地址解析器](../src/VideoDownload/Infrastructure/Network/SubscriptionSources.cs)实现 ISubscriptionResolver，按规范化地址构建公开 HTTPS 或 [Git 来源](../src/VideoDownload/Infrastructure/Network/GitCourses.cs)。[订阅服务](../src/VideoDownload/Manifests/Subscriptions.cs)按来源隔离，管理设置、后台检查和自动更新。HTTP 条件请求、摘要校验、Git 提交、文件对象和跳转均留在基础设施层。来源由 App 注入，网络读取使用共享预算。检查目录不读取课程站点，不使用本机 Git 或站点登录信息。
 
-已关联文件的编辑进度保存在原 ShelfEntry 的 Working 中。保存、更新和恢复前校验磁盘摘要，写入前登记 Pending，成功后保存上一份文档和对应发布基准。启动时按文件摘要完成或撤回中断的写入。合并用发布原文、本地文档、目标原文，不能取混合结果作为发布基准。运行 [Publication](../tests/Publication.cs)、[Manifests](../tests/Manifests.cs) 和联网的 [RecommendedPublic](../tests/RecommendedPublic.cs) 核对中断恢复、编辑及发布流程。
+已关联文件的编辑进度保存在原 ShelfEntry 的 Working 中。保存、更新和恢复前校验磁盘摘要，写入前登记 Pending，成功后保存上一份文档和对应发布基准。启动时按文件摘要完成或撤回中断的写入。合并用发布原文、本地文档、目标原文，不能取混合结果作为发布基准。运行 [Subscriptions](../tests/Subscriptions.cs)、[Publication](../tests/Publication.cs)、[Manifests](../tests/Manifests.cs) 和联网的 [RecommendedPublic](../tests/RecommendedPublic.cs) 核对中断恢复、编辑及发布流程。
 
-资源库并列展示站点收藏、本地清单和草稿。清单不需要公共下载流程做新判断，因而不修改 Core、站点契约、Workspace 或队列快照。[Manifests](../src/VideoDownload/Manifests/) 在边界构建时只引用 .NET，独立检查协议、编辑会话、文件关联和冲突判断。[ManifestFiles](../src/VideoDownload/Infrastructure/Storage/ManifestFiles.cs) 实现清单模块声明的 IManifestFiles，由 App 注入。每个关联或草稿保存到独立私有文件。外部 JSON 不能指定客户端读写路径。
+资源库并列展示站点收藏、订阅、本地清单和草稿。清单不需要公共下载流程做新判断，因而不修改 Core、站点契约、Workspace 或队列快照。[Manifests](../src/VideoDownload/Manifests/) 在边界构建时只引用 .NET，独立检查协议、编辑会话、文件关联和冲突判断。[ManifestFiles](../src/VideoDownload/Infrastructure/Storage/ManifestFiles.cs) 实现清单模块声明的 IManifestFiles，由 App 注入。每个关联或草稿保存到独立私有文件。外部 JSON 不能指定客户端读写路径。
 
 阅读和草稿预览默认收起分组，展开和搜索不联网。已关联清单提供「下载列表」和「下载」，草稿预览和排期没有下载操作。搜索只改变展示，下载列表仍定位整个分组的资源条目。返回清单保留展开状态、搜索和来源选择。
 
@@ -174,7 +174,7 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 | 站点适配与下载策略 | 组合上述站点能力，隔离站点协议和具体执行细节。 |
 | 下载任务管理 | 管理队列、调度、暂停、恢复、进度和失败重试。一次提交可包含多个独立重试的文件。 |
 | 历史记录 | 记录完成结果、来源和保存位置。再次下载时重新检查权限和资源地址。 |
-| 资源库 | 管理收藏和本地清单。清单协议 v1 支持跨站入口编排，远程订阅另行设计。 |
+| 资源库 | 管理收藏和本地清单。清单协议 v1 支持跨站入口编排，按用户确认的公开地址订阅，编辑和读取继续复用本地清单。 |
 | 应用设置 | 管理保存目录、命名等通用偏好。优先级从高到低为单文件覆盖、本次统一设置、站点偏好、全局设置、来源默认值。 |
 
 ## 用实际场景核对边界

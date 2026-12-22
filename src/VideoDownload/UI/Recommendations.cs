@@ -20,6 +20,7 @@ public partial class MainWindow
 
     private async Task ShowRecommendations()
     {
+        mySubscriptions = false;
         showRecommended = true;
         message = "";
         Draw();
@@ -29,6 +30,11 @@ public partial class MainWindow
     private async Task CheckCourses()
     {
         var catalog = recommendations!;
+        if (subscriptions?.Find(catalog.Address) is { } entry)
+        {
+            await CheckSubscriptions([entry]);
+            return;
+        }
         courseNotice = "";
         var checkedIndex = false;
         await Run("正在检查课程清单…", async ct =>
@@ -76,8 +82,11 @@ public partial class MainWindow
         var all = index?.Items ?? [];
         var updates = all.Where(catalog.Changed).Where(c => catalog.Find(c.Id) is
             { Modified: false, Working: null, Error: null, Installed.Pinned: false }).ToArray();
-        var actions = H(8, B("检查更新", () => _ = CheckCourses(), "retry", updates.Length == 0 ? "primary" : "outline"));
-        if (updates.Length > 0) actions.Children.Add(B($"全部更新（{updates.Length}）", () => _ = UpdateAll(updates), "", "primary"));
+        var actions = H(8);
+        if (subscriptions != null) actions.Children.Add(B("我的订阅", ShowSubscriptions, "", "muted"));
+        actions.Children.Add(B("检查更新", () => _ = CheckCourses(), "retry", updates.Length == 0 ? "primary" : "outline"));
+        if (updates.Length > 0) actions.Children.Add(B($"全部更新（{updates.Length}）", () =>
+            _ = UpdateAll(updates.Select(item => (catalog, item)).ToArray()), "", "primary"));
         var title = V(5, T("推荐课程库", 23, "Text", true), T("下载清单后可离线浏览，视频和课件按需下载。", 13, "SecondaryText"));
         title.VerticalAlignment = VerticalAlignment.Center;
         var header = Col("Auto,*,Auto", B("", () => Navigate(2), "back", "muted", "返回资源库"), Pad(title, 10), actions);
@@ -111,12 +120,13 @@ public partial class MainWindow
             {
                 var entry = catalog.Find(item.Id);
                 var changed = catalog.Changed(item);
-                var rowActions = H(5, B("", () => _ = CourseHistory(item), "history", "muted", "版本历史"));
+                var rowActions = H(5, B("", () => _ = CourseHistory(catalog, item), "history", "muted", "版本历史"));
+                if (subscriptions != null) rowActions.Children.Add(B("", () => _ = CopySubscription(catalog.Address), "link", "muted", "复制订阅地址"));
                 if (entry != null)
                     rowActions.Children.Add(B("打开", () => ReadManifest(entry), "lib", "outline"));
                 if (entry == null || changed)
                     rowActions.Children.Add(B(entry == null ? "下载清单" : entry.Modified ? "查看差异" : "更新清单",
-                        () => _ = UpdateCourse(item), entry == null ? "queue" : "retry", "soft"));
+                        () => _ = UpdateCourse(catalog, item), entry == null ? "queue" : "retry", "soft"));
                 var status = entry == null ? "未下载" : changed ? "有更新" : "已是最新";
                 if (entry?.Installed?.Pinned == true) status = "已恢复历史版";
                 if (entry?.Modified == true) status += " · 本地已修改";
@@ -148,12 +158,12 @@ public partial class MainWindow
             Line(Col("*,Auto", T(courseNotice, 14), T(last, 13, "SecondaryText")), true));
     }
 
-    private async Task CourseHistory(Recommendation item)
+    private async Task CourseHistory(Recommendations catalog, Recommendation item)
     {
         Edition[]? versions = null;
-        await Run("正在读取版本历史…", async ct => versions = await recommendations!.History(item, ct));
+        await Run("正在读取版本历史…", async ct => versions = await catalog.History(item, ct));
         if (versions == null || closing) return;
-        var entry = recommendations!.Find(item.Id);
+        var entry = catalog.Find(item.Id);
         var rows = V(8, Wrap(item.Title), Wrap("最近 30 次文件提交。选择版本可先预览差异。"));
         Edition? chosen = null;
         foreach (var version in versions)
@@ -169,16 +179,15 @@ public partial class MainWindow
         }
         if (versions.Length == 0) rows.Children.Add(Wrap("暂无可用历史版本。"));
         await Dialog("版本历史", rows, width: 610);
-        if (chosen != null && !closing) await UpdateCourse(item, chosen);
+        if (chosen != null && !closing) await UpdateCourse(catalog, item, chosen);
     }
 
-    private async Task UpdateCourse(Recommendation item, Edition? historical = null)
+    private async Task UpdateCourse(Recommendations catalog, Recommendation item, Edition? historical = null)
     {
-        var catalog = recommendations!;
         var entry = catalog.Find(item.Id);
         if (entry == null)
         {
-            var matches = manifests.Entries.Where(e => !e.IsDraft && e.Document.Id == item.Id).ToArray();
+            var matches = manifests.Entries.Where(e => !e.IsDraft && e.Installed == null && e.Document.Id == item.Id).ToArray();
             if (matches.Length != 0)
             {
                 var paths = new ComboBox { ItemsSource = matches.Select(x => x.Source).ToArray(), SelectedIndex = 0,
@@ -210,7 +219,7 @@ public partial class MainWindow
         if (closing || !completed || incoming == null) return;
         try
         {
-            var historicalVersion = incoming.Version.ContentId != item.Version.ContentId;
+            var historicalVersion = historical != null && incoming.Version.ContentId != item.Version.ContentId;
             var target = incoming with { Pinned = historicalVersion };
             var document = target.Original;
             if (entry != null)
@@ -226,31 +235,38 @@ public partial class MainWindow
                 }
                 else if (basis != null && (entry.Modified || historical != null || !forward || entry.Installed!.Pinned))
                 {
-                    var merge = new ManifestMerge(basis, entry.Document, target.Original);
                     var hint = !forward ? "无法确认版本先后，请核对后继续。" : "保存前将备份原文件，保留独立的本地修改。";
-                    var info = V(10, Wrap($"{ShortVersion(entry.Installed!.Version)}  →  {ShortVersion(target.Version)}    {hint}"), Summary(merge));
-                    if (!await Dialog("核对清单变化", info, merge.Conflicts.Count > 0 ? "处理冲突" : "确认更新", "取消", 640)) return;
-                    List<bool> decisions = [];
-                    foreach (var conflict in merge.Conflicts)
-                    {
-                        var choice = new ComboBox { ItemsSource = new[] { "保留本地", "采用发布版" }, SelectedIndex = 0 };
-                        if (!await Dialog($"处理冲突  {decisions.Count + 1} / {merge.Conflicts.Count}",
-                            V(10, Wrap(conflict.Path, "Text"), Wrap("本地   " + conflict.Local),
-                                Wrap("发布版   " + conflict.Remote), choice), "确认选择", "取消", 620)) return;
-                        decisions.Add(choice.SelectedIndex == 1);
-                    }
-                    document = merge.Resolve(decisions);
+                    var resolved = await MergePreview(entry, target, hint);
+                    if (resolved == null) return;
+                    document = resolved;
                 }
             }
             if (closing) return;
             catalog.Install(target, entry, document);
-            courseNotice = entry == null ? "已下载清单，可在资源库离线打开。" : "已保存到原文件，可在资源库恢复上次版本。";
+            courseNotice = entry == null ? "已订阅，可在资源库离线打开。" : "已保存到原文件，可在资源库恢复上次版本。";
             Draw();
         }
         catch (Exception ex) when (ManifestLibrary.FileProblem(ex))
         {
             await Tell("未能保存清单", LocalData.Reason(ex));
         }
+    }
+
+    private async Task<Manifest?> MergePreview(ShelfEntry entry, InstalledEdition target, string hint)
+    {
+        var merge = new ManifestMerge(entry.Installed!.Original, entry.Document, target.Original);
+        var info = V(10, Wrap($"{ShortVersion(entry.Installed!.Version)}  →  {ShortVersion(target.Version)}    {hint}"), Summary(merge));
+        if (!await Dialog("核对清单变化", info, merge.Conflicts.Count > 0 ? "处理冲突" : "确认更新", "取消", 640)) return null;
+        List<bool> decisions = [];
+        foreach (var conflict in merge.Conflicts)
+        {
+            var choice = new ComboBox { ItemsSource = new[] { "保留本地", "采用发布版" }, SelectedIndex = 0 };
+            if (!await Dialog($"处理冲突  {decisions.Count + 1} / {merge.Conflicts.Count}",
+                V(10, Wrap(conflict.Path, "Text"), Wrap("本地   " + conflict.Local),
+                    Wrap("发布版   " + conflict.Remote), choice), "确认选择", "取消", 620)) return null;
+            decisions.Add(choice.SelectedIndex == 1);
+        }
+        return merge.Resolve(decisions);
     }
 
     private static Control Summary(ManifestMerge merge)
@@ -263,24 +279,23 @@ public partial class MainWindow
             scroll, Wrap(merge.Changes.Count > 80 ? "仅展示前 80 项。" : ""));
     }
 
-    private async Task UpdateAll(Recommendation[] items)
+    private async Task UpdateAll((Recommendations Catalog, Recommendation Item)[] items)
     {
         int done = 0, skipped = 0;
         var failed = new List<string>();
         await Run("正在更新清单…", async ct =>
         {
-            foreach (var item in items)
+            foreach (var (catalog, item) in items)
             {
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var entry = recommendations!.Find(item.Id)!;
+                    var entry = catalog.Find(item.Id)!;
                     manifests.Refresh(entry);
-                    if (entry.Error != null || entry.Working != null || entry.Modified ||
-                        !await recommendations.Forward(entry, item, ct)) { skipped++; continue; }
-                    var target = await recommendations.Fetch(item, item.Version, ct);
+                    if (!catalog.CanAutoUpdate(entry) || !await catalog.Forward(entry, item, ct)) { skipped++; continue; }
+                    var target = await catalog.Fetch(item, item.Version, ct);
                     ct.ThrowIfCancellationRequested();
-                    recommendations.Install(target, entry, target.Original);
+                    catalog.Install(target, entry, target.Original);
                     done++;
                 }
                 catch (Exception) when (!ct.IsCancellationRequested) { failed.Add(item.Title); }

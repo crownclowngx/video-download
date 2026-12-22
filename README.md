@@ -10,7 +10,11 @@
 
 以上为 Avalonia 桌面应用使用测试数据生成的截图。点击可查看原图。
 
-## 离线整理课程
+## 订阅与整理课程
+
+在「资源库 → 添加订阅」粘贴朋友分享的 Gitee、GitHub 文件链接或其他公开 HTTPS 清单地址。点「解析并预览」，核对来源、标题和条目后确认。发布者可直接把拾流导出的 [v1 清单](docs/subscriptions/fluids.json)放在公开网址，后续更新同一文件并保持清单和条目 ID 稳定。
+
+[我的订阅](design/screens/subscriptions.png)集中管理更新。启动时默认后台检查，发现新版本时资源库会亮点提示。点齿轮可复制发布地址、更换来源、设置自动更新或取消订阅。没有轻量版本信息时，默认需点击「下载并比较」。退订后仍能打开本地 JSON。
 
 在「资源库 → 推荐课程库」点击「下载清单」即可获取 [PIRSA 双语课程](https://gitee.com/crownclowngx/download-resource/blob/master/PIRSA.json)。不用安装 Git 或登录。清单可离线阅读，视频和课件在课程目录中另选。「检查更新」只检查版本与文件目录，点击时钟图标可查看最近的提交和恢复历史版本。详见[推荐课程库](docs/subscriptions/recommended.md)。
 
@@ -147,6 +151,8 @@ dotnet run --file tests/QueueWorkspace.cs
 dotnet run --file tests/Desktop.cs
 dotnet run --file tests/Pirsa.cs -c Release
 dotnet run --file tests/Manifests.cs -c Release
+dotnet run --file tests/Publication.cs -c Release
+dotnet run --file tests/Subscriptions.cs -c Release
 dotnet run --file tests/PhaseC.cs
 ```
 

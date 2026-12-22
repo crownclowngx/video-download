@@ -4,6 +4,10 @@
 
 **[打开全部效果图](gallery.html)　[体验交互原型](preview.html)　[回到项目首页](../README.md)**
 
+## 课程订阅
+
+在资源库第二行进入[我的订阅](screens/subscriptions.png)或[添加订阅](screens/subscription-add.png)。[预览](screens/subscription-preview.png)展示实际地址、发布者、条目和更新选项。[设置](screens/subscription-settings.png)提供分享、换址和退订。[浅色紧凑窗口](screens/subscriptions-compact.png)保留检查和打开入口。实际应用由清单桌面回归生成，验收见 U01–U05。
+
 ## 推荐课程库
 
 [体验多份清单](preview.html#recommended) · [首次使用](preview.html?first=1#recommended) · [效果图](gallery.html#recommended) · [发布与更新设计](../docs/subscriptions/recommended.md)
