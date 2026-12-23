@@ -1,0 +1,55 @@
+{
+  "collectionFirst": {
+    "meta": { "name": "示例合集" },
+    "archives": [{ "aid": 1, "title": "第一条" }, { "aid": 2, "title": "第二条" }],
+    "page": { "page_num": 1, "page_size": 2, "total": 3 }
+  },
+  "collectionNext": {
+    "archives": [{ "aid": 2, "title": "重复条目" }, { "aid": 3, "title": "第三条" }],
+    "page": { "page_num": 2, "page_size": 2, "total": 3 }
+  },
+  "series": {
+    "archives": [{ "aid": 1, "title": "系列投稿" }],
+    "page": { "num": 1, "size": 20, "total": 1 }
+  },
+  "season": {
+    "season_id": 42,
+    "title": "示例剧集",
+    "episodes": [{ "id": 97, "cid": 301, "aid": 4, "title": "第一集" }],
+    "section": [
+      {
+        "title": "特别篇",
+        "episodes": [{ "id": 98, "cid": 302, "aid": 5, "title": "特别篇" }]
+      },
+      {
+        "title": "附加内容",
+        "episodes": [{ "id": 99, "title": "尚未发布的内容" }]
+      }
+    ]
+  },
+  "dash": {
+    "timelength": 10000,
+    "dash": {
+      "video": [
+        { "id": 80, "codecs": "avc1.640028", "width": 1920, "height": 1080, "frame_rate": "30000/1001", "bandwidth": 1000000, "base_url": "https://fixture.bilivideo.com/1080" },
+        { "id": 125, "codecs": "av01.0.08M.10", "width": 3840, "height": 2160, "frame_rate": "60", "bandwidth": 5000000, "base_url": "https://fixture.bilivideo.com/hdr" }
+      ],
+      "audio": [
+        { "id": 30232, "codecs": "mp4a.40.2", "bandwidth": 128000, "track_id": "a1", "lang": "zh", "base_url": "https://fixture.bilivideo.com/zh" },
+        { "id": 30232, "codecs": "mp4a.40.2", "bandwidth": 128000, "track_id": "a2", "lang": "en", "base_url": "https://fixture.bilivideo.com/en" }
+      ],
+      "flac": {
+        "audio": { "id": 30251, "codecs": "fLaC", "bandwidth": 600000, "base_url": "https://fixture.bilivideo.com/lossless" }
+      }
+    }
+  },
+  "player": {
+    "subtitle": {
+      "subtitles": [
+        { "id_str": "1", "lan": "zh-CN", "lan_doc": "简体中文", "subtitle_url": "https://fixture.hdslb.com/zh.json" },
+        { "id_str": "2", "lan": "en", "lan_doc": "English", "ai_type": 1, "subtitle_url": "https://fixture.hdslb.com/en.json" }
+      ]
+    },
+    "view_points": [{ "from": 0, "to": 5, "content": "开场" }]
+  }
+}

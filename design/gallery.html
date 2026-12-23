@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拾流 · 桌面端效果图</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1650px;padding:24px clamp(20px,4vw,68px) 80px;background:#111315;color:#f1f3f5;font:14px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+a{color:#bafa65;text-decoration:none}a:hover{text-decoration:underline}a:focus-visible{outline:2px solid #bafa65;outline-offset:3px}
+header,nav,figcaption{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #33373b;padding-bottom:16px}
+header a{padding:7px 16px;color:#142009;background:#bafa65;font-weight:600;border-radius:8px}
+h1{font-size:24px;margin:0}h2{margin:34px 0 16px;font-size:19px}
+nav{gap:24px;padding:12px 0}p,small{color:#a2a9b2;margin:6px 0}small{font-size:13px}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 32px}
+figure{margin:0;scroll-margin:16px}
+figure>a{display:block;background:#16181b;border:1px solid #33373b;border-radius:8px;overflow:hidden}
+figure>a:hover{border-color:#bafa65}img{display:block;width:100%;height:auto}
+figcaption{margin-top:10px;font-size:16px;font-weight:600;gap:8px}figcaption small{margin-left:auto;font-weight:400}
+b{color:#bafa65} @media(max-width:960px){section{grid-template-columns:1fr}}
+</style></head>
+<body><header><h1>拾流　/　桌面端效果图</h1><a href="preview.html">打开交互原型 →</a></header>
+<p>设计基准 1.0　·　29 张原图　·　点击图片查看原始尺寸。下方说明可用于在原型中复现画面。</p>
+<nav><a href="#g0">队列与输入</a><a href="#g1">内容选择</a><a href="#g2">资源库</a><a href="#g3">历史与设置</a><a href="#g4">站点登录</a><a href="#optimization">视频优化</a></nav>
+<h2 id="optimization">视频优化 · Avalonia 实拍</h2>
+<section>
+<figure><a href="screens/optimization-picker.png"><img src="screens/optimization-picker.png" alt="目录选择与优化参数"></a><figcaption>目录选择与优化参数<small>1280 × 850</small></figcaption><p>用本地测试片段和替代处理器复现，参见 V01。</p></figure>
+<figure><a href="screens/optimization-compare.png"><img src="screens/optimization-compare.png" alt="同步片段对比 · 测试画面"></a><figcaption>同步片段对比 · 测试画面<small>1280 × 850</small></figcaption><p>用本地测试片段和替代处理器复现，参见 V02。</p></figure>
+<figure><a href="screens/optimization-compact.png"><img src="screens/optimization-compact.png" alt="浅色紧凑选择器"></a><figcaption>浅色紧凑选择器<small>900 × 640</small></figcaption><p>用本地测试片段和替代处理器复现，参见 V03。</p></figure>
+<figure><a href="screens/optimization-queue.png"><img src="screens/optimization-queue.png" alt="队列与当前进度"></a><figcaption>队列与当前进度<small>900 × 640</small></figcaption><p>用本地测试片段和替代处理器复现，参见 V04。</p></figure>
+</section>
+<h2 id="g0">队列与输入</h2>
+<section>
+<figure id="queue">
+<a href="screens/queue.png"><img src="screens/queue.png" width="1280" height="850" alt="下载队列 · 深色"></a>
+<figcaption><b>01</b> 下载队列 · 深色<small>1280 × 850</small></figcaption>
+<p>打开原型，保持「全部」。核对两条下载中、已暂停、等待中和单份课件失败的行内动作。</p></figure>
+<figure id="queue-light">
+<a href="screens/queue-light.png"><img src="screens/queue-light.png" width="1280" height="850" alt="下载队列 · 浅色"></a>
+<figcaption><b>02</b> 下载队列 · 浅色<small>1280 × 850</small></figcaption>
+<p>从深色首页点右上角太阳。字体、列宽、行距不变，主色改用深绿。</p></figure>
+<figure id="examples">
+<a href="screens/examples.png"><img src="screens/examples.png" width="1280" height="850" alt="链接识别示例"></a>
+<figcaption><b>03</b> 链接识别示例<small>1280 × 850</small></figcaption>
+<p>点击「示例」。这是离线稿的演示入口，正式版自动识别。</p></figure>
+<figure id="retry">
+<a href="screens/retry.png"><img src="screens/retry.png" width="1280" height="850" alt="部分失败 · 补下"></a>
+<figcaption><b>04</b> 部分失败 · 补下<small>1280 × 850</small></figcaption>
+<p>点击「建筑与城市空间」的补下。保留已完成文件，只列出一份网络超时的课件待重试。</p></figure>
+</section>
+<h2 id="g1">内容选择</h2>
+<section>
+<figure id="single">
+<a href="screens/single.png"><img src="screens/single.png" width="1280" height="850" alt="单视频"></a>
+<figcaption><b>05</b> 单视频<small>1280 × 850</small></figcaption>
+<p>选择「哔哩哔哩 · 单视频」。直接显示 MP4、SRT 和 JPG，不额外包一层视频节点。</p></figure>
+<figure id="youtube">
+<a href="screens/youtube.png"><img src="screens/youtube.png" width="1280" height="850" alt="播放列表"></a>
+<figcaption><b>06</b> 播放列表<small>1280 × 850</small></figcaption>
+<p>选择「YouTube · 播放列表」。三集平铺，合计五个文件。</p></figure>
+<figure id="bili">
+<a href="screens/bili.png"><img src="screens/bili.png" width="1280" height="850" alt="合集 · 链接指向 P2"></a>
+<figcaption><b>07</b> 合集 · 链接指向 P2<small>1280 × 850</small></figcaption>
+<p>从队列的示例进入「合集与分 P」。只选 P2，父级半选，底栏合计三个文件。</p></figure>
+<figure id="expanded">
+<a href="screens/expanded.png"><img src="screens/expanded.png" width="1280" height="850" alt="分 P · 文件明细"></a>
+<figcaption><b>08</b> 分 P · 文件明细<small>1280 × 850</small></figcaption>
+<p>在 P2 行点箭头。核对视频、字幕和素材包，单独取消附件不改变其他分 P。</p></figure>
+<figure id="files">
+<a href="screens/files.png"><img src="screens/files.png" width="1280" height="850" alt="全部文件 · 路径"></a>
+<figcaption><b>09</b> 全部文件 · 路径<small>1280 × 850</small></figcaption>
+<p>保持仅当前 P，点击「全部文件」。预览三个路径和相同的 02 序号。</p></figure>
+<figure id="compact">
+<a href="screens/compact.png"><img src="screens/compact.png" width="900" height="640" alt="紧凑窗口"></a>
+<figcaption><b>10</b> 紧凑窗口<small>900 × 640</small></figcaption>
+<p>窗口缩至 900 × 640。左右分区可滚动，底部提交和取消常驻。</p></figure>
+<figure id="light">
+<a href="screens/light.png"><img src="screens/light.png" width="1280" height="850" alt="MOOC · 浅色"></a>
+<figcaption><b>11</b> MOOC · 浅色<small>1280 × 850</small></figcaption>
+<p>在队列示例中选课程与章节，再切换浅色。折叠第三章仍统计六节课、九个文件。</p></figure>
+<figure id="sl">
+<a href="screens/sl.png"><img src="screens/sl.png" width="1280" height="850" alt="论文专题"></a>
+<figcaption><b>12</b> 论文专题<small>1280 × 850</small></figcaption>
+<p>资源库进入「深度学习经典论文选读」。文献命名、补充材料和按主题分文件夹取代视频选项。</p></figure>
+</section>
+<h2 id="g2">资源库</h2>
+<section>
+<figure id="subscriptions">
+<a href="screens/subscriptions.png"><img src="screens/subscriptions.png" width="1280" height="850" alt="我的订阅与可更新的清单"></a>
+<figcaption>我的订阅 · 桌面回归<small>1280 × 850</small></figcaption>
+<p><a href="screens/subscriptions-compact.png">浅色 900 × 640</a> · <a href="screens/subscription-settings.png">分享和管理</a></p></figure>
+<figure id="subscription-preview">
+<a href="screens/subscription-preview.png"><img src="screens/subscription-preview.png" width="1280" height="850" alt="添加订阅前核对来源与启动设置"></a>
+<figcaption>订阅预览 · 桌面回归<small>1280 × 850</small></figcaption>
+<p>从资源库<a href="screens/subscription-add.png">粘贴公开地址</a>，核对清单后决定是否订阅。</p></figure>
+<figure id="published-courses">
+<a href="screens/courses-list.png"><img src="screens/courses-list.png" width="1280" height="850" alt="桌面端检查到书单新版本"></a>
+<figcaption>推荐课程库 · 桌面回归<small>1280 × 850</small></figcaption>
+<p>以书单验证通用更新。<a href="screens/courses-compact.png">浅色 900 × 640</a> · <a href="screens/courses-history.png">按文件查看版本历史</a></p></figure>
+<figure id="recommended">
+<a href="screens/recommended.png"><img src="screens/recommended.png" width="1280" height="850" alt="推荐课程库清单与下载状态"></a>
+<figcaption>推荐课程库 · 交互提案<small>1280 × 850</small></figcaption>
+<p><a href="preview.html#recommended">试用离线原型</a>，检查更新或下载单份清单。<a href="screens/recommended-light.png">浅色 900 × 640</a> · <a href="screens/recommended-changes.png">版本与更新说明</a></p></figure>
+<figure id="local-reader">
+<a href="screens/manifest-reader.png"><img src="screens/manifest-reader.png" width="1280" height="850" alt="本地清单默认收起"></a>
+<figcaption>清单阅读与下载<small>1280 × 850</small></figcaption>
+<p>点击标题展开，点击「下载列表」选择整组或其中的文件。<a href="screens/manifest-reader-light.png">浅色展开状态</a></p></figure>
+<figure>
+<a href="screens/manifest-description.png"><img src="screens/manifest-description.png" width="1280" height="850" alt="双语课程介绍、标签和主题主页"></a>
+<figcaption>双语课程介绍</figcaption>
+<p>预览三行，点击「展开全文」保留原始分段。目录独立展开。<a href="screens/manifest-description-light.png">浅色效果</a></p></figure>
+<figure id="local-links">
+<a href="screens/manifest-course-links.png"><img src="screens/manifest-course-links.png" width="1280" height="850" alt="章节和参考网页的双链接"></a>
+<figcaption>课程链接与分集选择<small>1280 × 850</small></figcaption>
+<p>可在<a href="screens/manifest-chapter.png">章节</a>或<a href="screens/manifest-link.png">参考网页</a>填写大陆链接。点击「从链接下载」选择分集。</p></figure>
+<figure id="local-editor">
+<a href="screens/manifest-editor.png"><img src="screens/manifest-editor.png" width="1280" height="850" alt="本地清单编辑器"></a>
+<figcaption>清单编辑器 · 深色<small>1280 × 850</small></figcaption>
+<p>编辑目录默认收起。<a href="screens/manifest-search.png">查找“守恒”</a>并选择质量守恒。<a href="screens/manifest-editor-light.png">切换浅色</a></p></figure>
+<figure>
+<a href="screens/manifest-compact.png"><img src="screens/manifest-compact.png" width="900" height="640" alt="紧凑窗口条目表单"></a>
+<figcaption>编辑条目 · 浅色<small>900 × 640</small></figcaption>
+<p>修改标题后缩小窗口，通过大纲返回同一条目。<a href="screens/manifest-compact-dark.png">切换深色</a></p></figure>
+<figure>
+<a href="screens/manifest-preview.png"><img src="screens/manifest-preview.png" width="1280" height="850" alt="读者预览和导出"></a>
+<figcaption>读者预览 · 深色<small>1280 × 850</small></figcaption>
+<p>草稿预览初始收起，展开后可核对链接和排期。<a href="screens/manifest-publication.png">本地登记 B 站发布状态</a> · <a href="screens/manifest-recommended.png">推荐入口只读</a></p></figure>
+<figure>
+<a href="screens/manifest-reader-compact.png"><img src="screens/manifest-reader-compact.png" width="900" height="640" alt="大陆优先紧凑预览"></a>
+<figcaption>大陆优先 · 浅色<small>900 × 640</small></figcaption>
+<p>新增资源，定位并修正无效链接，再切换为大陆优先。</p></figure>
+</section>
+<section>
+<figure id="library">
+<a href="screens/library.png"><img src="screens/library.png" width="1280" height="850" alt="资源库首页"></a>
+<figcaption><b>13</b> 资源库首页<small>1280 × 850</small></figcaption>
+<p>顶部导航进入资源库。上方放多级目录入口，下方放可直接打开的专题。</p></figure>
+<figure id="archive">
+<a href="screens/archive.png"><img src="screens/archive.png" width="1230" height="820" alt="SLMath · 年度目录"></a>
+<figcaption><b>14</b> SLMath · 年度目录<small>1230 × 820</small></figcaption>
+<p>进入 SLMath，停在 2025 年。年份、日期、活动标题和报告数量可同时扫读。</p></figure>
+<figure id="talks">
+<a href="screens/talks.png"><img src="screens/talks.png" width="1280" height="1010" alt="会议 · 混合来源"></a>
+<figcaption><b>15</b> 会议 · 混合来源<small>1280 × 1010</small></figcaption>
+<p>进入「图与网络中的谱方法」，勾选 01、02、05。行内下载与批量下载分开，未发布条目不可选。</p></figure>
+<figure id="review">
+<a href="screens/review.png"><img src="screens/review.png" width="1280" height="850" alt="报告 · 下载所选"></a>
+<figcaption><b>16</b> 报告 · 下载所选<small>1280 × 850</small></figcaption>
+<p>勾选上述三场，点「下载所选」。两个视频、三份 PDF 和一份字幕合为一个任务。</p></figure>
+<figure id="docs">
+<a href="screens/docs.png"><img src="screens/docs.png" width="1280" height="850" alt="报告 · 仅下载讲义"></a>
+<figcaption><b>17</b> 报告 · 仅下载讲义<small>1280 × 850</small></figcaption>
+<p>返回报告列表，保持上述选择，点「仅下载讲义」。三个文件，保留 01、02、05 序号。</p></figure>
+</section>
+<h2 id="g3">历史与设置</h2>
+<section>
+<figure id="history">
+<a href="screens/history.png"><img src="screens/history.png" width="1280" height="850" alt="历史记录"></a>
+<figcaption><b>18</b> 历史记录<small>1280 × 850</small></figcaption>
+<p>顶部进入历史记录。日期分组，文件已移走时保留再次下载入口。</p></figure>
+<figure id="settings">
+<a href="screens/settings.png"><img src="screens/settings.png" width="1280" height="850" alt="全局设置"></a>
+<figcaption><b>19</b> 全局设置<small>1280 × 850</small></figcaption>
+<p>首页点齿轮。管理默认位置、同时下载数量、附件偏好和订阅。</p></figure>
+<figure id="subscription">
+<a href="screens/subscription.png"><img src="screens/subscription.png" width="1280" height="850" alt="添加订阅"></a>
+<figcaption><b>20</b> 添加订阅<small>1280 × 850</small></figcaption>
+<p>早期示意。当前桌面流程见<a href="#subscription-preview">订阅预览</a>。</p></figure>
+</section>
+<h2 id="parallel">并发下载与列表核对</h2>
+<section>
+<figure><a href="screens/parallel-dark.png"><img loading="lazy" src="screens/parallel-dark.png" alt="深色下载设置"></a><figcaption>深色 · 1280 × 850</figcaption><p>任务、单任务文件、单文件分块与列表核对分别限量。</p></figure>
+<figure><a href="screens/parallel-compact.png"><img loading="lazy" src="screens/parallel-compact.png" alt="浅色下载设置"></a><figcaption>浅色 · 900 × 640</figcaption><p>同规格视频默认跨目录跳过，关闭后可另存。</p></figure>
+</section>
+<h2 id="g4">站点登录</h2>
+<section>
+<figure id="accounts">
+<a href="screens/accounts.png"><img src="screens/accounts.png" width="1280" height="850" alt="站点账号"></a>
+<figcaption><b>21</b> 全部站点与账号<small>1280 × 850</small></figcaption>
+<p>设置中按站点名、状态查找，查看身份并单独登录或退出。公开目录无需登录。</p></figure>
+<figure id="sign-in-mooc">
+<a href="screens/sign-in-mooc.png"><img src="screens/sign-in-mooc.png" width="1280" height="850" alt="读取课程前登录"></a>
+<figcaption><b>22</b> 读取课程前登录<small>1280 × 850</small></figcaption>
+<p>刷新原型，从队列示例选择 MOOC。模拟成功后回到 6 节课、9 个文件的选择页。</p></figure>
+<figure id="sign-in-submit">
+<a href="screens/sign-in-submit.png"><img src="screens/sign-in-submit.png" width="1280" height="850" alt="提交前补登录"></a>
+<figcaption><b>23</b> 提交前补登录<small>1280 × 850</small></figcaption>
+<p>刷新后从资源库进入 MOOC，点只选课件，取消新建课程文件夹，再点加入队列。登录后保留选择，等待确认。</p></figure>
+<figure id="expired">
+<a href="screens/expired.png"><img src="screens/expired.png" width="1280" height="850" alt="下载中登录过期"></a>
+<figcaption><b>24</b> 下载中登录过期<small>1280 × 850</small></figcaption>
+<p>在全部站点与账号点「演示下载中登录过期」。B 站任务保留 32% 进度，需处理变为 2。</p></figure>
+<figure id="sign-in-bili">
+<a href="screens/sign-in-bili.png"><img src="screens/sign-in-bili.png" width="1280" height="850" alt="重新登录 · 手机确认"></a>
+<figcaption><b>25</b> 重新登录 · 手机确认<small>1280 × 850</small></figcaption>
+<p>在过期任务行点重新登录。保留任务名和进度，按站点可用方式切换。</p></figure>
+<figure id="timeout">
+<a href="screens/timeout.png"><img src="screens/timeout.png" width="1280" height="850" alt="登录超时"></a>
+<figcaption><b>26</b> 登录超时<small>1280 × 850</small></figcaption>
+<p>在扫码示例中点模拟超时。可以重新尝试或稍后再说，无需重新粘贴地址。</p></figure>
+<figure id="login-links">
+<a href="screens/login-links.png"><img src="screens/login-links.png" width="1280" height="850" alt="读取前 · 待登录站点"></a>
+<figcaption><b>27</b> 读取前 · 待登录站点<small>1280 × 850</small></figcaption>
+<p>刷新原型，点「示例 → 多条链接」。同一站点只出现一次，四条链接中一条可直接查看。</p></figure>
+<figure id="login-progress">
+<a href="screens/login-progress.png"><img src="screens/login-progress.png" width="1280" height="850" alt="一个站点登录完成"></a>
+<figcaption><b>28</b> 一个站点登录完成<small>1280 × 850</small></figcaption>
+<p>在上一屏点 MOOC → 模拟登录成功。保留原列表，可读取数量从 1 条增至 3 条。</p></figure>
+<figure id="login-files">
+<a href="screens/login-files.png"><img src="screens/login-files.png" width="1280" height="850" alt="提交前 · 按文件汇总"></a>
+<figcaption><b>29</b> 提交前 · 按文件汇总<small>1280 × 850</small></figcaption>
+<p>刷新后复现第 16 图，再点加入队列。可先取三份公开讲义，或分别登录两个视频来源。</p></figure>
+</section>
+<h2 id="web-login">网页登录 · 官方页面加载中</h2>
+<section>
+<figure><a href="screens/web-login-dark.png"><img loading="lazy" src="screens/web-login-dark.png" alt="网页登录深色外框"></a><figcaption>登录站点、官网入口和身份复查<small>1280 × 850</small></figcaption></figure>
+<figure><a href="screens/web-login-compact.png"><img loading="lazy" src="screens/web-login-compact.png" alt="登录浅色紧凑外框"></a><figcaption>紧凑窗口保留返回和复查操作<small>900 × 640</small></figcaption></figure>
+</section>
+<h2 id="desktop">Avalonia 首版 · 固定响应下的桌面控件</h2>
+<p><a href="preview.html?media=1#bili">试用更多媒体选项 →</a>　下图使用单独的测试数据，界面由实际桌面程序渲染。</p>
+<section>
+<figure><a href="screens/desktop-media.png"><img loading="lazy" src="screens/desktop-media.png" alt="深色主题展开媒体选项"></a><figcaption>深色 · 更多媒体选项<small>1280 × 850</small></figcaption></figure>
+<figure><a href="screens/desktop-compact.png"><img loading="lazy" src="screens/desktop-compact.png" alt="浅色主题小窗口"></a><figcaption>浅色 · 紧凑窗口<small>900 × 640</small></figcaption></figure>
+</section>
+<h2 id="outputs">按文件设置输出格式</h2>
+<p>会议资料中，数据表统一选择 JSON，再将第二场单独改为 CSV。录音无视频选项，讲义直接保存。</p>
+<section>
+<figure><a href="screens/outputs-dark.png"><img loading="lazy" src="screens/outputs-dark.png" alt="深色主题的录音与数据表设置"></a><figcaption>深色 · 单文件覆盖<small>1280 × 850</small></figcaption></figure>
+<figure><a href="screens/outputs-compact.png"><img loading="lazy" src="screens/outputs-compact.png" alt="浅色主题的混合文件设置"></a><figcaption>浅色 · 紧凑窗口<small>900 × 640</small></figcaption></figure>
+</section>
+<h2 id="book">有声书 · 来源声明章节能力</h2>
+<p>使用桌面回归的 book 样本，展开更多媒体选项。仅音频支持写入章节，切到仅视频时隐藏该选项。</p>
+<section>
+<figure><a href="screens/book-dark.png"><img loading="lazy" src="screens/book-dark.png" width="1280" height="850" alt="深色有声书选择页，勾选写入章节"></a><figcaption>深色 · 仅音频<small>1280 × 850</small></figcaption></figure>
+<figure><a href="screens/book-compact.png"><img loading="lazy" src="screens/book-compact.png" width="900" height="640" alt="浅色紧凑窗口的有声书章节设置"></a><figcaption>浅色 · 仅音频<small>900 × 640</small></figcaption></figure>
+</section>
+<h2 id="spec-review">历史规格变化和音频容器</h2>
+<p>有声书再次下载时失去章节能力，需确认变化。广播样本在保留 AAC 编码时可以更换输出容器。</p>
+<section>
+<figure><a href="screens/spec-change.png"><img loading="lazy" src="screens/spec-change.png" alt="深色主题确认有声书章节能力变化"></a><figcaption>深色 · 规格变化<small>1280 × 850</small></figcaption></figure>
+<figure><a href="screens/spec-change-compact.png"><img loading="lazy" src="screens/spec-change-compact.png" alt="浅色主题确认有声书章节能力变化"></a><figcaption>浅色 · 规格变化<small>900 × 640</small></figcaption></figure>
+<figure><a href="screens/audio-container.png"><img loading="lazy" src="screens/audio-container.png" alt="深色主题独立选择音频容器和编码"></a><figcaption>深色 · 录音容器<small>1280 × 850</small></figcaption></figure>
+<figure><a href="screens/audio-container-compact.png"><img loading="lazy" src="screens/audio-container-compact.png" alt="浅色主题独立选择音频容器和编码"></a><figcaption>浅色 · 录音容器<small>900 × 640</small></figcaption></figure>
+</section>
+<h2 id="batch-preview">批量核对和跨站预览</h2>
+<section>
+<figure><a href="screens/preflight-compact.png"><img loading="lazy" src="screens/preflight-compact.png" alt="提交前已核对四份文件中的两份"></a><figcaption>浅色 · 提交前核对<small>900 × 640</small></figcaption></figure>
+<figure><a href="screens/preflight-dark.png"><img loading="lazy" src="screens/preflight-dark.png" alt="核对进度、已用时间和当前文件标题"></a><figcaption>深色 · 提交前核对<small>1280 × 850</small></figcaption></figure>
+<figure><a href="screens/batch-compact.png"><img loading="lazy" src="screens/batch-compact.png" alt="两张数据表统一选择 JSON 后逐项核对"></a><figcaption>浅色 · 逐项核对<small>900 × 640</small></figcaption></figure>
+<figure><a href="screens/preview-login-dark.png"><img loading="lazy" src="screens/preview-login-dark.png" alt="预览共享讲义时提示登录合作站点"></a><figcaption>深色 · 跨站预览<small>1280 × 850</small></figcaption></figure>
+</section>
+<h2 id="phase-a">B 站阶段 A · 媒体规格核对</h2>
+<p>使用桌面回归的 B 站固定响应，选择整条视频及最高 720p，点击「逐项核对」，检查覆盖数量和保存清单。</p>
+<section>
+<figure><a href="screens/phase-a-dark.png"><img loading="lazy" src="screens/phase-a-dark.png" width="1280" height="850" alt="深色主题的批量媒体规格核对"></a><figcaption>深色 · 规格核对<small>1280 × 850</small></figcaption></figure>
+<figure><a href="screens/phase-a-compact.png"><img loading="lazy" src="screens/phase-a-compact.png" width="900" height="640" alt="浅色紧凑窗口的批量媒体规格核对"></a><figcaption>浅色 · 紧凑窗口<small>900 × 640</small></figcaption></figure>
+</section>
+<h2 id="external-tools">设置 · 外部工具</h2>
+<p>从设置进入外部工具。候选版本通过验证后才可切换，旧版清理保留上一版本。</p>
+<section>
+<figure><a href="screens/tools-dark.png"><img loading="lazy" src="screens/tools-dark.png" width="1280" height="850" alt="检查解析工具更新"></a><figcaption>深色 · 发现新版本</figcaption></figure>
+<figure><a href="screens/tools-compact.png"><img loading="lazy" src="screens/tools-compact.png" width="900" height="640" alt="外部工具回滚和清理"></a><figcaption>浅色 · 回滚与清理</figcaption></figure>
+</section>
+<h2 id="temporary">阶段 C · 管理暂存文件</h2>
+<p>在设置中调整任务数及限速，再打开「管理暂存文件」。浅色样本包含一份登记的暂存，确认后显示释放量。</p>
+<section>
+<figure><a href="screens/temporary-dark.png"><img loading="lazy" src="screens/temporary-dark.png" alt="深色主题暂存管理空状态"></a><figcaption>深色 · 暂无待清理文件<small>1280 × 850</small></figcaption></figure>
+<figure><a href="screens/temporary-compact.png"><img loading="lazy" src="screens/temporary-compact.png" alt="浅色紧凑窗口确认清理名单和占用大小"></a><figcaption>浅色 · 确认清理<small>900 × 640</small></figcaption></figure>
+</section>
+<h2 id="details">桌面端 · 局部交互设计稿</h2>
+<section>
+<figure><a href="screens/desktop-details.svg"><img src="screens/desktop-details.svg" alt="按保存目录展开活动文件和下载进度"></a><figcaption>文件明细 · 下载中</figcaption><p>点击队列标题，折叠目录后点「定位当前」。</p></figure>
+<figure><a href="screens/desktop-tools.svg"><img src="screens/desktop-tools.svg" alt="设置中的 FFmpeg 工具目录"></a><figcaption>设置 · 媒体工具</figcaption><p>选择 FFmpeg 工具目录后可恢复自动查找。</p></figure>
+</section>
+</body></html>

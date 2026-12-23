@@ -1,0 +1,16 @@
+# Local browser captures. Reviewed references live under design/screens/.
+/output/playwright/
+/output/releases/
+
+# .NET and local IDE files
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+
+# Local catalogues and backups stay private. Only the updater is distributed.
+/课程分类/*
+!/课程分类/pirsa-update.zip
+/tools/skills/**/__pycache__/

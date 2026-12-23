@@ -1,0 +1,15 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="VideoDownload.ShellView">
+    <Panel>
+        <Grid x:Name="Shell" RowDefinitions="66,*,42">
+            <ContentControl x:Name="Header" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+            <ContentControl x:Name="Body" Grid.Row="1" HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch" MaxWidth="1432"/>
+            <ContentControl x:Name="Footer" Grid.Row="2" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        </Grid>
+        <Border x:Name="Shade" IsVisible="False" Background="#86000000" Padding="24">
+            <ContentControl x:Name="Modal" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+    </Panel>
+</UserControl>

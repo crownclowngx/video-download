@@ -1,0 +1,73 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LibGit2Sharp" Version="0.32.0" GeneratePathProperty="true" />
+    <PackageReference Include="LibGit2Sharp.NativeBinaries" Version="2.0.324" GeneratePathProperty="true" />
+    <None Include="$(PkgLibGit2Sharp)/App_Readme/LICENSE.md" Link="licenses/LibGit2Sharp.md" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgLibGit2Sharp_NativeBinaries)/libgit2/libgit2.license.txt" Link="licenses/libgit2.txt" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Infrastructure/Network/recommended.json" LogicalName="recommended.json" />
+    <PackageReference Include="AngleSharp" Version="1.11.2" />
+    <PackageReference Include="Avalonia" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" PrivateAssets="all" />
+    <PackageReference Include="QRCoder" Version="1.8.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+    <EmbeddedResource Include="../../design/assets/icons.json" LogicalName="icons" />
+    <EmbeddedResource Include="../../design/assets/wave.svg" LogicalName="wave" />
+    <EmbeddedResource Include="../../design/tokens.json" LogicalName="tokens" />
+    <EmbeddedResource Include="Infrastructure/Extraction/worker.py" LogicalName="extraction.worker" />
+    <EmbeddedResource Include="Infrastructure/Extraction/runtime.json" LogicalName="extraction.runtime" />
+    <EmbeddedResource Include="Infrastructure/Extraction/requirements.txt" LogicalName="extraction.pins" />
+  </ItemGroup>
+  <!-- 只使用原生控制器，移除 SDK 默认附带的 WPF 和 WinForms 宿主。 -->
+  <Target Name="UseWebViewCore" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf' Or '%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+    </ItemGroup>
+  </Target>
+  <!-- 独立编译仅用于检查依赖方向，检查产物留在 obj，不参与发布。 -->
+  <Target Name="CheckBoundaries" AfterTargets="Build" Condition="'$(CheckBoundaries)' == 'true'">
+    <ItemGroup>
+      <ContractSources Include="GlobalUsings.cs;$(GeneratedGlobalUsingsFile);Core/**/*.cs" />
+      <ManifestSources Include="$(GeneratedGlobalUsingsFile);Manifests/**/*.cs" />
+      <OptimizationSources Include="$(GeneratedGlobalUsingsFile);Optimization/**/*.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)Optimization.Check.dll" />
+      <InfrastructureSources Include="@(ContractSources);Optimization/**/*.cs;Manifests/**/*.cs;Infrastructure/**/*.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)Manifests.Check.dll" />
+      <DesktopSources Include="@(InfrastructureSources);MainWindow.cs;UI/**/*.cs" />
+      <DesktopFiles Include="@(AdditionalFiles)" Exclude="App.axaml" />
+      <FileWrites Include="$(IntermediateOutputPath)Core.Check.dll;$(IntermediateOutputPath)Infrastructure.Check.dll;$(IntermediateOutputPath)Desktop.Check.dll" />
+      <GitRefs Include="@(ReferencePath)" Condition="'%(ReferencePath.Filename)' == 'LibGit2Sharp'" />
+      <FrameworkRefs Include="@(ReferencePath)" Condition="'%(ReferencePath.FrameworkReferenceName)' == 'Microsoft.NETCore.App'" />
+    </ItemGroup>
+    <Csc Sources="@(OptimizationSources)" References="@(FrameworkRefs)" TargetType="Library"
+         NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
+         OutputAssembly="$(IntermediateOutputPath)Optimization.Check.dll" />
+    <Csc Sources="@(ManifestSources)" References="@(FrameworkRefs)" TargetType="Library"
+         NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
+         OutputAssembly="$(IntermediateOutputPath)Manifests.Check.dll" />
+    <Csc Sources="@(ContractSources)" References="@(FrameworkRefs)" TargetType="Library"
+         NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
+         OutputAssembly="$(IntermediateOutputPath)Core.Check.dll" />
+    <Csc Sources="@(InfrastructureSources)" References="@(FrameworkRefs);@(GitRefs)" DisabledWarnings="$(NoWarn)" TargetType="Library"
+         NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
+         OutputAssembly="$(IntermediateOutputPath)Infrastructure.Check.dll" />
+    <Csc Sources="@(DesktopSources)" References="@(ReferencePath)" DisabledWarnings="$(NoWarn)" TargetType="Library"
+         NoStandardLib="true" Nullable="enable" LangVersion="$(LangVersion)"
+         Analyzers="@(Analyzer)" AdditionalFiles="@(DesktopFiles)" AnalyzerConfigFiles="@(EditorConfigFiles)"
+         OutputAssembly="$(IntermediateOutputPath)Desktop.Check.dll" />
+    <Message Importance="high" Text="依赖检查通过。Core、Optimization 和 Manifests 可分别独立编译，基础设施和界面可脱离具体站点编译。" />
+  </Target>
+</Project>

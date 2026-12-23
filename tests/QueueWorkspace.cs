@@ -1,0 +1,193 @@
+#:project ../src/VideoDownload/VideoDownload.csproj
+#:property PublishAot=false
+using VideoDownload.Core;
+using VideoDownload.Infrastructure.Storage;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+static void Check(bool value, string name)
+{
+    if (!value) throw new Exception(name);
+    Console.WriteLine("PASS " + name);
+}
+
+var dir = Directory.CreateTempSubdirectory("shiliu-workspace-");
+try
+{
+    // 单工程编译可以检查依赖方向，额外约束易于回流的 UI 写入口。
+    static string SourceRoot([System.Runtime.CompilerServices.CallerFilePath] string file = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(file)!, "../src/VideoDownload"));
+    var source = SourceRoot();
+    var windows = Directory.EnumerateFiles(Path.Combine(source, "UI"), "*.cs", SearchOption.AllDirectories)
+        .Append(Path.Combine(source, "MainWindow.cs"));
+    var writes = new Regex(@"\b(?:queue\.Save|Jobs\.(?:Add|Insert|Remove|Clear)|MarkSubmitted|Remember)\s*\(|\b(?:entry|file)\.State\s*=(?!=)|\bProfilePreferences\s*=(?!=)");
+    Check(!windows.Any(f => writes.IsMatch(File.ReadAllText(f))), "窗口不直接写任务、回滚偏好或调用队列保存");
+
+    var local = new LocalData(dir.FullName);
+    var path = local.Location("workspace.json");
+    var initial = new Workspace(new WorkspaceFile(local), new OutputStorage());
+    initial.Preferences.Dark = false;
+    initial.Preferences.Limit = 8;
+    initial.Preferences.MediaToolDirectory = "custom";
+    initial.Data.ProfilePreferences["book"] = new(Format: "pdf");
+    var running = FileAt("original", Status.Running);
+    var cleanup = new TemporaryOutput(Guid.NewGuid(), local.Location("saved.pdf"));
+    initial.Data.PendingCleanup.Add(cleanup);
+    initial.Data.Jobs.Add(Bundle(running));
+    initial.Library.Set(new("library", "书", "book", null, new("root", "资料"), null, [], [], []), true);
+    var restored = new Workspace(new WorkspaceFile(local), new OutputStorage());
+    var resumed = restored.Jobs.Single();
+    Check(resumed.Site == "library" && resumed.State == Status.Paused && resumed.Files.Single().Id == running.Id
+        && resumed.Files.Single().Output.File.Site == "docs" && restored.Library.Items.Single().Site == "library"
+        && restored.Data.PendingCleanup.Single() == cleanup && restored.OutputPreferences.ProfilePreferences["book"].Format == "pdf"
+        && !restored.Preferences.Dark && restored.Preferences.MediaToolDirectory == "custom" && restored.Preferences.Limit == 8,
+        "当前快照重启恢复独立入口与处理方、任务、清理、收藏、分组偏好和设置");
+    foreach (var list in new[] { "Library", "Jobs" })
+    {
+        var data = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        data[list]![0]!.AsObject().Remove("Site");
+        try { JsonSerializer.Deserialize<Settings>(data); throw new Exception("允许缺少入口"); }
+        catch (JsonException) { Console.WriteLine($"PASS {list} 缺失绑定入口时拒绝重新路由"); }
+    }
+    File.WriteAllText(path, "{broken");
+    var reservations = new OutputReservations();
+    var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage(reservations));
+    Check(workspace.Data.Jobs.Count == 0 && File.ReadAllText(dir.GetFiles("workspace.json.*.bak").Single().FullName)
+        == "{broken", "损坏快照原样备份");
+    Entry FileAt(string key, Status state) => new(new(new("docs", key), local.Location(key + ".pdf"), new()))
+        { State = state };
+    Job Bundle(params Entry[] items) => new()
+        { Source = "course", Site = "library", Directory = dir.FullName, Title = "讲义", Files = [..items] };
+    var manual = Bundle(FileAt("manual", Status.Paused));
+    var batch = Bundle(FileAt("batch", Status.Waiting));
+    var retry = Bundle(FileAt("one", Status.Failed), FileAt("two", Status.Paused), FileAt("three", Status.Login));
+    workspace.Data.Jobs.AddRange([manual, batch, retry]);
+    var queue = new DownloadQueue(new Sites([], []), workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
+    var mixed = Bundle(FileAt("manual-part", Status.Paused), FileAt("batch-part", Status.Waiting));
+    workspace.Data.Jobs.Add(mixed);
+    queue.SetBatchPaused(true);
+    var pausedState = new Workspace(new WorkspaceFile(local), new OutputStorage());
+    var reopened = new DownloadQueue(new Sites([], []), pausedState, new TemporaryCleanup(pausedState, new TemporaryDirectory()));
+    var mixedFiles = reopened.Jobs.Single(j => j.Id == mixed.Id).Files;
+    var fault = Directory.CreateDirectory(path + ".new");
+    reopened.SetBatchPaused(false);
+    Check(reopened.CanResumeBatch && reopened.StorageError != null && mixedFiles.All(f => f.State == Status.Paused),
+        "批量恢复保存失败时保留暂停来源");
+    fault.Delete();
+    reopened.SetBatchPaused(false);
+    Check(!reopened.CanResumeBatch && reopened.StorageError == null
+        && mixedFiles.Select(f => f.State).SequenceEqual([Status.Paused, Status.Waiting]),
+        "重启后按文件区分同任务内手动暂停与批量暂停");
+    queue.SetBatchPaused(false);
+    Check(manual.State == Status.Paused && batch.State == Status.Waiting, "批量恢复不带动手动暂停的任务");
+    queue.Resume(retry, Status.Failed);
+    Check(retry.Files.Select(e => e.State).SequenceEqual([Status.Waiting, Status.Paused, Status.Login]),
+        "重试只恢复失败项");
+    var blocked = Directory.CreateDirectory(path + ".new");
+    queue.Save();
+    queue.Pump();
+    Check(queue.StorageError != null && batch.State == Status.Waiting && queue.Idle, "保存故障阻止调度");
+    blocked.Delete();
+    queue.Save();
+    Check(queue.StorageError == null && new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Jobs.Single(j => j.Id == retry.Id)
+        .Files[0].State == Status.Waiting, "存储恢复后同一工作区写入最新状态");
+    var file = retry.Files[1];
+    retry.Files[0].State = Status.Failed;
+    blocked = Directory.CreateDirectory(path + ".new");
+    Check(queue.RetryFile(retry.Id, file.Id) == QueueResult.SaveFailed && file.State == Status.Paused,
+        "重试保存失败先还原原状态");
+    blocked.Delete();
+    Check(queue.RetryFile(retry.Id, file.Id) == QueueResult.Applied && file.State == Status.Waiting
+        && retry.Files[0].State == Status.Failed, "单项重试不扩大到任务内其他文件");
+    Check(queue.RetryFile(retry.Id, retry.Files[2].Id) == QueueResult.Stale
+        && queue.RetryFile(manual.Id, file.Id) == QueueResult.Stale, "不能绕过登录或重试其他任务的文件");
+    retry.Files[0].State = retry.Files[2].State = Status.Restart;
+    Check(queue.Resume(retry, Status.Restart) == QueueResult.Stale, "未指定确认范围不能重下");
+    queue.Resume(retry, Status.Restart, new HashSet<Guid> { retry.Files[0].Id });
+    Check(retry.Files[0].Restart && retry.Files[2].State == Status.Restart, "重下确认只覆盖已确认的文件");
+
+    var sites = new Sites([new Documents()], []);
+    var commits = new DownloadQueue(sites, workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
+    int notifications = 0, storageChanges = 0;
+    commits.Changed += () => notifications++;
+    workspace.StorageChanged += () => storageChanges++;
+    var bookmark = new Catalog("docs", "资料", "bookmark", null, new("root", "资料"), null, [], [], []);
+    workspace.Data.Dark = false;
+    Check(workspace.SavePreferences() && workspace.Library.Set(bookmark, true)
+        && workspace.Library.Set(bookmark, true) && workspace.Library.Items.Count == 1
+        && !new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.Dark && storageChanges == 0 && notifications == 0,
+        "设置、收藏及重复收藏不触发队列变更");
+    blocked = Directory.CreateDirectory(path + ".new");
+    Check(!workspace.Library.Remove(workspace.Library.Items.Single()) && workspace.Library.Items.Count == 1
+        && storageChanges == 1 && workspace.StorageError != null, "删除收藏保存失败回滚并报告存储故障");
+    blocked.Delete();
+    Check(workspace.Library.Set(bookmark, false) && new Workspace(new WorkspaceFile(local), new OutputStorage()).Library.Items.Count == 0
+        && storageChanges == 2 && workspace.StorageError == null && notifications == 0,
+        "存储恢复单独通知，收藏不借用队列事件");
+    var doc = new Resource("docs", "book", "讲义", "pdf", "", "", "doc")
+        { Profile = new("export", Formats: [new("pdf", "文档", "pdf")]) };
+    var node = new Node("book", "book") { File = doc };
+    var selection = new Selection(new("library", "课程", "source", null, node, null, [node.Id], [], []), workspace.Data);
+    var memory = new MemoryStore();
+    var disk = new TestStorage();
+    var isolated = new Workspace(memory, disk);
+    var simulated = await Preflight.Check(selection, dir.FullName, sites, isolated, default);
+    Check(disk.Checked && simulated.Renamed.Count == 1 && simulated.Ready.Single().Output.Path.EndsWith("book (2).pdf"),
+        "独立存储能力提供占用与空间检查，公共流程决定另存名");
+    isolated.SavePreferences();
+    Check(memory.Writes == 1, "内存存储可独立替换工作区文件");
+    Task<Preflight> CheckPlan() => Preflight.Check(selection, dir.FullName, sites, workspace, default);
+    QueueResult Commit(Preflight report) => commits.CommitSelection(selection, report, dir.FullName);
+    var expired = await CheckPlan();
+    await selection.RefreshIdentity("campus", default);
+    Check(Commit(expired) == QueueResult.Stale, "换号后原清单失效，即使输出路径保持不变");
+    var report = await CheckPlan();
+    var target = report.Ready.Single().Output.Path;
+    reservations.Replace([target]);
+    var renamed = await CheckPlan();
+    Check(Commit(report) == QueueResult.Stale && renamed.Renamed.Count == 1 && renamed.Ready.Single().Output.Path != target,
+        "外部占用使原确认失效，独立文档预检按规则另存");
+    reservations.Replace([]);
+    File.WriteAllText(target, "other");
+    Check(Commit(report) == QueueResult.Stale && File.ReadAllText(target) == "other", "确认期间新增文件不能静默改名");
+    report = await CheckPlan();
+    int observed = 0;
+    commits.Changed += () => observed = commits.Jobs.Count;
+    int count = commits.Jobs.Count;
+    blocked = Directory.CreateDirectory(path + ".new");
+    Check(Commit(report) == QueueResult.SaveFailed && observed == count && !selection.IsSubmitted(node)
+        && workspace.Data.ProfilePreferences.Count == 0, "通知前回滚任务和偏好，保留原选择");
+    blocked.Delete();
+    Check(Commit(report) == QueueResult.Applied && observed == count + 1 && selection.IsSubmitted(node)
+        && commits.Jobs.Last().Files.Single().Output == report.Ready.Single().Output
+        && new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.ProfilePreferences.Count == 1 && Commit(report) == QueueResult.Stale,
+        "解除故障后按确认路径提交一次，偏好随任务保存");
+}
+finally { dir.Delete(true); }
+
+sealed class MemoryStore : IWorkspaceStore
+{
+    public int Writes { get; private set; }
+    public Settings Load() => new();
+    public void Save(Settings snapshot) => Writes++;
+}
+
+sealed class TestStorage : IOutputStorage
+{
+    public bool Checked { get; private set; }
+    public bool Exists(string path) => Path.GetFileName(path) == "book.pdf";
+    public (long Length, DateTime WriteUtc)? Inspect(string path) => null;
+    public void CheckDirectory(string directory, long estimated) => Checked = true;
+}
+
+sealed class Documents : ISite
+{
+    public string Id => "docs";
+    public string Name => "资料站";
+    public bool Matches(string input) => true;
+    public Task<Catalog> Resolve(string input, CancellationToken token) => throw new NotSupportedException();
+    public Task<Availability> Inspect(Resource file, Options options, CancellationToken token) =>
+        Task.FromResult(new Availability());
+    public Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
+        CancellationToken token) => throw new Exception("提交测试不得启动下载");
+}

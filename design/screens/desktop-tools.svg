@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="564" height="154" viewBox="0 0 564 154" font-family="Microsoft YaHei UI, sans-serif" font-size="14" fill="#171e1b">
+  <title>设置 · FFmpeg 工具目录</title>
+  <rect width="564" height="154" fill="#fff"/>
+  <text x="27" y="34" font-weight="600">FFmpeg 工具目录</text>
+  <text x="27" y="61" font-size="13" fill="#59635f">自动　D:\应用\拾流\tool</text>
+  <rect x="27" y="77" width="108" height="36" rx="8" fill="none" stroke="#ccd2c8"/>
+  <path id="folder" d="M41 101V90h6l2 2h6v3m-14 6 2-6h14l-2 6z" fill="none" stroke="#171e1b" stroke-width="1.25" stroke-linejoin="round"/>
+  <text x="65" y="100">选择目录</text>
+  <use href="#folder" x="114" stroke="#59635f"/>
+  <g fill="#59635f"><text x="179" y="100">打开目录</text><text x="269" y="100">恢复自动查找</text></g>
+  <path d="M27 133h510" stroke="#e4e8e1"/>
+</svg>

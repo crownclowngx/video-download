@@ -1,0 +1,46 @@
+{
+  "4fa44edeb23bc006bb1b495a7e58888b2f47b8f3": {
+    "Id": "pirsa-courses",
+    "Title": "PIRSA 物理课程 / Physics Courses · 2005–2026",
+    "Publisher": "PIRSA",
+    "SummaryText": "469 门课程，6,060 讲。按主题、开课年份、课程和讲次排列。每门课只列一次，原主题保留为标签，缺失时按课名归类。序号表示合集顺序。视频使用官方讲次页，PDF 以官网实际提供为准。\n469 courses and 6,060 lectures by topic and start year. Each course appears once. Video links open the lecture page. Slides may be unavailable.",
+    "Tags": [
+      "PIRSA",
+      "物理学",
+      "Physics"
+    ],
+    "Bytes": 5813619
+  },
+  "5ea69bf57ba4d3b5b7232135371c94958d9b1a43": {
+    "Id": "slmath-2026-extra",
+    "Title": "SLMath 2024-2026 · 研讨会与本科项目 / Seminars & MSRI-UP",
+    "Publisher": "SLMath",
+    "SummaryText": "2024–2026 年共收录 23 组研讨会、3 个本科暑期研究项目，含 524 段录像和 11 项资料。研讨会按研究项目归组，联合研讨会单列。\n\nThe 2024–2026 collection includes 23 seminar groups and 3 MSRI-UP research programs, with 524 recordings and 11 resources. Seminars are grouped by research program, with joint seminars listed separately.",
+    "Tags": [
+      "SLMath",
+      "MSRI",
+      "数学",
+      "Mathematics",
+      "2026",
+      "2025",
+      "2024"
+    ],
+    "Bytes": 850239
+  },
+  "59670adad0c2da76c7546f12580312287c799271": {
+    "Id": "slmath-2026",
+    "Title": "SLMath 2024-2026 · 暑期课程与工作室 / Summer Schools & Workshops",
+    "Publisher": "SLMath",
+    "SummaryText": "2024–2026 年共收录 29 门暑期课程、40 场工作室，含 1057 段录像和 173 项资料。按活动年份浏览课程介绍、先修要求、讲次摘要与阅读材料。\n\nThe 2024–2026 collection includes 29 summer schools and 40 workshops, with 1057 recordings and 173 resources. Browse course descriptions, prerequisites, lecture abstracts and reading materials by year.",
+    "Tags": [
+      "SLMath",
+      "MSRI",
+      "数学",
+      "Mathematics",
+      "2026",
+      "2025",
+      "2024"
+    ],
+    "Bytes": 1627847
+  }
+}
