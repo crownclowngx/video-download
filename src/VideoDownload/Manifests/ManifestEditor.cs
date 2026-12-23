@@ -9,7 +9,7 @@ public sealed class ManifestEditor
     private string? editing;
     public ShelfEntry Draft { get; }
     public Manifest Document => Draft.Document;
-    public Position? Current => Document.Outline().FirstOrDefault(p => p.Node.Id == Draft.Focus);
+    public Position? Current => Draft.Focus == null ? null : Document.Outline().FirstOrDefault(p => p.Node.Id == Draft.Focus);
     public bool CanUndo => undo.Count > 0;
     public bool CanRedo => redo.Count > 0;
 
@@ -99,7 +99,7 @@ public sealed class ManifestEditor
         {
             Id = Guid.NewGuid().ToString("N"), Type = n.Type, Title = n.Title,
             DescriptionText = n.DescriptionText, Tags = n.Tags?.ToList(),
-            Url = n.Url, MainlandUrl = n.MainlandUrl, Date = n.Date,
+            Url = n.Url, MainlandUrl = n.MainlandUrl, BilibiliPublished = n.BilibiliPublished, Date = n.Date,
             Children = n.Children?.Select(Copy).ToList()
         };
         Change(() =>

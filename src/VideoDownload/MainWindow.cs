@@ -190,6 +190,8 @@ public partial class MainWindow : Window
                 CloseClipDraft();
             else if (selection != null)
                 Back();
+            else if (manifestSearch is { IsFocused: true, Text.Length: > 0 } && openedManifest != null)
+                manifestSearch.Text = "";
             else if (openedManifest != null)
                 ManifestBack();
             else if (showRecommended)
@@ -220,7 +222,13 @@ public partial class MainWindow : Window
         }
         if (e.Key == Key.F && openedManifest != null && selection == null)
         {
+            if (editor != null && !preview && narrow && showDetail)
+            {
+                showDetail = false;
+                Draw();
+            }
             manifestSearch?.Focus();
+            manifestSearch?.SelectAll();
             e.Handled = true;
         }
         else if (e.Key == Key.F && showRecommended && selection == null)

@@ -10,6 +10,7 @@ public interface IManifestFiles
     byte[] Load(Guid key);
     void Save(Guid key, byte[] data);
     void Delete(Guid key);
+    bool IsManaged(string path);
     byte[] Read(string path);
     void Write(string path, byte[] data, string? expectedHash);
 }
@@ -38,6 +39,15 @@ public sealed partial class ManifestLibrary(IManifestFiles files)
 {
     private readonly List<ShelfEntry> entries = [];
     public IReadOnlyList<ShelfEntry> Entries => entries;
+    public bool IsReadOnly(ShelfEntry entry) => entry.Installed?.Recommended == true &&
+        entry.Source != null && files.IsManaged(entry.Source);
+
+    private void CheckDestination(string path)
+    {
+        if (entries.Any(e => IsReadOnly(e) && Same(e.Source, path)))
+            throw new InvalidDataException("推荐清单只读，请另选本地路径。");
+    }
+
     public int Unreadable { get; private set; }
 
     public void Load()
@@ -74,6 +84,8 @@ public sealed partial class ManifestLibrary(IManifestFiles files)
     public ShelfEntry Open(string path, ShelfEntry? relocate = null)
     {
         var existing = entries.Find(e => Same(e.Source, path));
+        if (relocate != null && IsReadOnly(relocate))
+            throw new InvalidDataException("推荐清单不能重新定位。");
         if (relocate != null && existing != null && relocate != existing)
             throw new InvalidDataException("此文件已在资源库中。");
         var previous = relocate ?? existing;
@@ -191,6 +203,7 @@ public sealed partial class ManifestLibrary(IManifestFiles files)
     {
         if (!path.EndsWith(".draft.json", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("请以 .draft.json 结尾保存恢复文件。");
+        CheckDestination(path);
         var data = JsonSerializer.SerializeToUtf8Bytes(new Recovery(draft.Document, draft.Focus), ManifestFormat.Json);
         if (data.Length > ManifestFormat.MaxBytes) throw new InvalidDataException("草稿过大，请缩减内容。");
         files.Write(path, data, null);
@@ -207,6 +220,7 @@ public sealed partial class ManifestLibrary(IManifestFiles files)
     public void Export(ShelfEntry draft, string path, string? confirmedHash)
     {
         if (!draft.IsDraft) throw new InvalidOperationException();
+        CheckDestination(path);
         if (HasConflict(draft, path, confirmedHash))
             throw new IOException("目标文件已在外部修改或移除，请另存副本。");
         var bytes = ManifestFormat.Export(draft.Document);

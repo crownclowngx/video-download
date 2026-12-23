@@ -102,7 +102,7 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
             throw new InvalidDataException("发布的清单与目录不匹配或含不支持的字段。");
         return new(source.Key, version, doc, ManifestLibrary.Hash(bytes))
         {
-            Recommended = recommended, Options = new(Startup: !recommended)
+            PublishedBytes = recommended ? bytes : null, Recommended = recommended, Options = new(Startup: !recommended)
         };
     }
 
@@ -136,6 +136,7 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
             library.Associate(existing, release);
             return existing;
         }
+        if (recommended) document = release.Original;
         if (existing.Installed != null) release = release with { Options = existing.Installed.Options };
         if (!HasHistory) Remember(release);
         library.Replace(existing, document, release, existing.LastHash!);
@@ -149,6 +150,8 @@ public sealed class Recommendations(IPublicationSource source, IPublicationStore
 
 public sealed record InstalledEdition(string Source, Edition Version, Manifest Original, string Hash, bool Pinned = false)
 {
+    // 安装时直接写入校验过的发布原文，避免改变仓库文件的换行和字段顺序。
+    [System.Text.Json.Serialization.JsonIgnore] internal byte[]? PublishedBytes { get; init; }
     public bool Recommended { get; init; }
     public SubscriptionOptions Options { get; init; } = new();
 }
@@ -163,6 +166,7 @@ public sealed partial class ManifestLibrary
 
     public ShelfEntry Edit(ShelfEntry entry)
     {
+        if (IsReadOnly(entry)) throw new InvalidDataException("推荐清单只读，请先另存为本地清单。");
         if (entry.IsDraft || entry.Pending != null) throw new InvalidDataException("请先刷新原文件。");
         return entry.Working ?? new ShelfEntry
         {
@@ -181,6 +185,7 @@ public sealed partial class ManifestLibrary
     {
         if (entry.Source == null || entry.Pending != null || Hash(files.Read(entry.Source)) != entry.LastHash)
             throw new IOException("原文件已改变，请刷新后重试。");
+        release = release with { PublishedBytes = null };
         Save(entry with { Installed = release });
         entry.Installed = release;
         MarkModified(entry);
@@ -191,10 +196,13 @@ public sealed partial class ManifestLibrary
         var owner = entries.Find(e => !e.IsDraft && e.Key == draft.Key);
         if (owner == null || !Same(owner.Source, draft.OriginalPath!) || draft.OriginalHash == null)
             throw new IOException("原文件关联已改变。");
-        if (owner.Pending != null)
+        if (IsReadOnly(owner)) throw new InvalidDataException("推荐清单只读。");
+        if (owner.Pending is { } pending)
         {
             Refresh(owner);
-            if (owner.Pending == null && owner.LastHash == Hash(ManifestFormat.Export(draft.Document))) return owner;
+            if (owner.Pending == null && owner.LastHash == pending.Hash &&
+                JsonSerializer.SerializeToUtf8Bytes(owner.Document, ManifestFormat.Json).AsSpan()
+                    .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(draft.Document, ManifestFormat.Json))) return owner;
         }
         if (!draft.Changed) { Refresh(owner); return owner; }
         Replace(owner, draft.Document, owner.Installed, draft.OriginalHash);
@@ -203,7 +211,8 @@ public sealed partial class ManifestLibrary
 
     internal ShelfEntry Install(string path, InstalledEdition release)
     {
-        var bytes = ManifestFormat.Export(release.Original);
+        var bytes = release.PublishedBytes ?? ManifestFormat.Export(release.Original);
+        release = release with { PublishedBytes = null };
         var entry = new ShelfEntry { Document = release.Original, Source = path, Installed = release, LastHash = Hash(bytes) };
         files.Write(path, bytes, null);
         Save(entry);
@@ -214,10 +223,14 @@ public sealed partial class ManifestLibrary
     // 先记录目标摘要，崩溃重启后按磁盘实际内容完成提交或退回原版本。
     internal void Replace(ShelfEntry entry, Manifest document, InstalledEdition? release, string expected)
     {
-        if (entry.Pending != null || entry.Source == null || entry.LastHash != expected ||
-            Hash(files.Read(entry.Source)) != expected)
+        if (entry.Pending != null || entry.Source == null || entry.LastHash != expected)
+            throw new IOException("原文件关联已改变，请先核对。");
+        var original = files.Read(entry.Source);
+        if (Hash(original) != expected)
             throw new IOException("原文件已在外部更改，请先核对。当前编辑已保留。");
-        var bytes = ManifestFormat.Export(document);
+        var bytes = release?.PublishedBytes != null && ReferenceEquals(document, release.Original)
+            ? release.PublishedBytes : ManifestFormat.Rewrite(document, original);
+        if (release?.PublishedBytes != null) release = release with { PublishedBytes = null };
         var pending = new PendingWrite(Hash(bytes), release);
         if (pending.Hash != expected)
         {
@@ -251,6 +264,7 @@ public sealed partial class ManifestLibrary
 
     public void Restore(ShelfEntry entry)
     {
+        if (IsReadOnly(entry)) throw new InvalidDataException("请从推荐课程库选择发布版本。");
         if (entry.Working != null || entry.Previous is not { } last)
             throw new InvalidDataException("请先处理未保存编辑，或确认有可恢复的版本。");
         var old = last.Installed;

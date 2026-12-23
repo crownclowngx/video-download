@@ -91,6 +91,7 @@ public partial class App : Application
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()
                 .AddSingleton<IManifestOverview, SlmathOverview>()
+                .AddSingleton<IManifestOverview, BimsaOverview>()
                 .AddSingleton<ManifestDownloads>()
                 .AddSingleton<DownloadQueue>()
                 .AddSingleton<MainWindow>();

@@ -5,10 +5,13 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure;
 using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
+using VideoDownload.Manifests;
 using VideoDownload.Providers.Bimsa;
+using VideoDownload.Providers.Slmath;
 
 static void Check(bool valid, string message)
 {
@@ -60,6 +63,19 @@ try
         && !site.Matches(activity.Replace("AI-MatRes", "AI%2FB")) && !site.Matches(activity + "?token=hidden")
         && resolver.Prepare("课程 " + activity).Single().Source.Site == site.Id, "活动目录仅匹配单层官网路径");
     var course = await site.Resolve(activity.TrimEnd('/'), default);
+    handler.Page = Responses.Html.Replace("\"当前讲次\"", "\"当前讲次\",\"Folder\":\"AI-MatRes\"");
+    var lecture = new Selection(await site.Resolve(page, default)).Plan(folder.FullName);
+    Check(lecture.Count == 2 && lecture[0].Output == output &&
+        lecture[1].Output.File == course.Root.Children.First().File!.Reference,
+        "独立播放页经活动反查后附同版课程说明，不增加其他讲次");
+    handler.Activity = Responses.Course.Replace("52716.mp4", "52717.mp4");
+    Check(new Selection(await site.Resolve(page, default)).Plan(folder.FullName).Single().Output == output,
+        "活动页没有当前视频时不附加无关说明");
+    handler.Activity = "missing";
+    Check(new Selection(await site.Resolve(page, default)).Plan(folder.FullName).Single().Output == output,
+        "活动信息不可用不阻塞独立视频");
+    handler.Activity = Responses.Course;
+    handler.Page = Responses.Html;
     var selected = new Selection(course);
     var entries = selected.Plan(folder.FullName);
     var upcoming = course.Root.Walk().Single(n => n.Note == "仅排期，暂无视频");
@@ -140,6 +156,77 @@ try
     Check(resolver.Prepare($"{page}\n{note}?id=0.8247698998705896").Select(x => x.Source.Site)
         .SequenceEqual(["bimsa", "bimsa"]), "同一讲的视频和课件可分行输入");
     var slides = await site.Resolve(note.Replace(".pdf", ".pptx"), default);
+    var shelf = new ManifestLibrary(new ManifestFiles(data));
+    var path = data.Location("course.json");
+    File.WriteAllText(path, """
+        {"schemaVersion":1,"id":"bimsa-courses-through-2025","title":"BIMSA 录像课程","revision":"2025",
+         "items":[{"type":"group","id":"year","title":"2025","children":[
+          {"type":"group","id":"course-9","title":"示例课程","url":"https://bimsa.net/activity/AI-MatRes/",
+           "description":"讲师｜甲\n\n课程简介 / Abstract\n数学与物理\nEnglish overview\n\n教学大纲 / Syllabus\n第一周",
+           "tags":["几何"],"children":[
+            {"type":"group","id":"videos","title":"录像","children":[
+              {"type":"source","id":"video","title":"第一讲","url":"https://bimsa.net/bimsavideo.html?id=52716.mp4"},
+              {"type":"link","id":"web","title":"第二讲","url":"https://bimsa.net/bimsavideo.html?id=42.mov"}]},
+            {"type":"group","id":"notes","title":"讲义","children":[
+              {"type":"source","id":"pdf","title":"第一讲","url":"https://bimsa.net/doc/notes/52716.pdf"}]}]},
+          {"type":"group","id":"course-10","title":"另一门","children":[
+            {"type":"link","id":"more","title":"参考","url":"https://bimsa.net/bimsavideo.html?id=43.mov"}]}]}]}
+        """);
+    var book = shelf.Open(path);
+    var local = new ManifestDownloads(shelf, sites, resolver, [new SlmathOverview(), new BimsaOverview()]);
+    sites.All.Add(local.Id, local);
+    async Task<Selection> Open(string id)
+    {
+        var target = book.Document.Outline().Single(p => p.Node.Id == id).Node;
+        var result = await resolver.Resolve(ManifestDownloads.Request(book, target, false), default);
+        return new(((ResolvedInput)result).Catalog);
+    }
+    var before = handler.Sent;
+    var rootPath = data.Location("library");
+    var whole = await Open("course-9");
+    var plan = whole.Plan(rootPath);
+    var (info, summary) = plan.First();
+    Check(plan.Count == 3 && summary.Path == Path.Combine(rootPath, "2025", "示例课程", "综合.md")
+        && plan[1].Output.File == output.File && plan[2].Output.File == pdf.Root.File!.Reference
+        && (await Open("year")).Plan(rootPath).Count(x => x.Node.File!.TypeId == "overview") == 2,
+        "按年份或整课下载时，每门课程默认一份综合资料，官网参考链接不产生下载任务");
+    var single = await Open("pdf");
+    Check((await Open("videos")).Plan(rootPath).Select(x => x.Output).SequenceEqual([summary, plan[1].Output])
+        && single.Plan(rootPath).Select(x => x.Output).SequenceEqual([summary, plan[2].Output]),
+        "从分组和单份课件进入时共用课程根目录的说明，不选中其他文件");
+    whole.Select(whole.Catalog.Scopes.Single(s => s.Label == "综合").Targets);
+    var text = (await local.Preview(info.File!, new(), default))!.Text!;
+    Check(whole.Plan(rootPath).Single().Output == summary && handler.Sent == before &&
+        new[] { activity, page, note, "42.mov", "参考网页", "讲师｜甲", "数学与物理", "English overview",
+            "第一周", "几何" }.All(s => text.Contains(s)) && !text.Contains("43.mov"),
+        "综合资料可离线单选预览，完整保留介绍、分组和原址，不混入其他课程");
+    var libraryState = new Workspace(new WorkspaceFile(new LocalData(data.Location("library-state"))), new OutputStorage());
+    var check = await Preflight.Check(single, rootPath, sites, libraryState, default);
+    var queue = new DownloadQueue(sites, libraryState, new TemporaryCleanup(libraryState, new TemporaryDirectory()));
+    Check(check.Ready.Count == 2 && check.KnownBytes == Encoding.UTF8.GetByteCount(text) + handler.Pdf.Length
+        && queue.CommitSelection(single, check, rootPath) == QueueResult.Applied, "综合与课件一起预检、提交");
+    shelf.Load();
+    // 控制台没有桌面同步上下文，等上一个文件完成清理和快照保存后再补位。
+    foreach (var queued in queue.Jobs.Single().Files)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged()
+        {
+            if (queue.Idle && queued.State != Status.Waiting) done.TrySetResult();
+        }
+        queue.Changed += OnChanged;
+        queue.Pump();
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        queue.Changed -= OnChanged;
+    }
+    Check(queue.Jobs.Single().Files.All(f => f.State == Status.Completed)
+        && File.ReadAllBytes(summary.Path).SequenceEqual(Encoding.UTF8.GetBytes(text))
+        && File.ReadAllBytes(plan[2].Output.Path).SequenceEqual(handler.Pdf), "重载后队列实际发布 UTF-8 说明与课件");
+    var again = await Preflight.Check(whole, rootPath, sites, libraryState, default);
+    Check(again.Downloaded == 1 && again.Ready.Count == 0, "再下同课其他内容时按跳过已下载设置复用同版说明");
+    File.AppendAllText(path, " ");
+    await Fails<InvalidDataException>(() => local.Download(summary, work, false, new Meter(), default),
+        "清单版本改变时拒绝生成旧版课程说明");
     handler.Status = HttpStatusCode.Forbidden;
     workspace.Data.MediaToolDirectory = data.Location("missing-tools");
     var documents = new Node("lecture", "一讲") { Children = { pdf.Root, slides.Root } };

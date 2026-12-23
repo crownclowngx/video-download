@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -47,7 +48,7 @@ public sealed class Manifest : Description
         }
     }
 
-    public bool CanEdit => Extra is not { Count: > 0 } &&
+    [JsonIgnore] public bool CanEdit => Extra is not { Count: > 0 } &&
         Outline().All(p => p.Node.Known && p.Node.Extra is not { Count: > 0 });
 }
 
@@ -60,6 +61,8 @@ public sealed class ManifestNode : Description
     public List<ManifestNode>? Children { get; init; }
     public string? Url { get; set; }
     public string? MainlandUrl { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BilibiliPublished { get; set; }
     public string? Date { get; set; }
     [JsonIgnore] public bool Known => Type is "group" or "link" or "scheduled" or "source";
     [JsonIgnore] public bool SupportsLinks => Type is "group" or "source" or "link";
@@ -126,6 +129,7 @@ public static class ManifestFormat
                 if (!ids.Add(n.Id)) throw new InvalidDataException("存在重复的条目 ID。");
                 if (n.Known && ((n.Type == "group") != (n.Children != null) ||
                     !n.SupportsLinks && (n.Url != null || n.MainlandUrl != null) ||
+                    n.Type != "group" && n.BilibiliPublished ||
                     n.Type != "scheduled" && n.Date != null))
                     throw new InvalidDataException("条目类型与字段不匹配。");
                 if (n.Children != null) Check(n.Children, depth + 1);
@@ -172,11 +176,80 @@ public static class ManifestFormat
         !Private(value) && !u.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) &&
         !u.AbsolutePath.EndsWith(".mpd", StringComparison.OrdinalIgnoreCase);
 
-    public static byte[] Export(Manifest doc)
+    // 本地清单常在 Git 中维护。沿用原节点的字段顺序、换行和缩进，避免改一项重排整份文件。
+    internal static byte[] Rewrite(Manifest doc, byte[] original)
+    {
+        ValidateExport(doc);
+        var bom = original.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+        using var source = JsonDocument.Parse(original.AsMemory(bom));
+        var old = new Dictionary<string, JsonElement>();
+        void Index(JsonElement node, string key)
+        {
+            if (!node.TryGetProperty(key, out var children)) return;
+            foreach (var child in children.EnumerateArray())
+            {
+                old[child.GetProperty("id").GetString()!] = child;
+                Index(child, "children");
+            }
+        }
+        Index(source.RootElement, "items");
+        var newline = original.AsSpan().IndexOf("\r\n"u8) >= 0 ? "\r\n" : "\n";
+        var firstLine = Array.IndexOf(original, (byte)'\n');
+        var indent = original.AsSpan(firstLine + 1);
+        var tabs = indent.StartsWith("\t"u8);
+        var width = indent.IndexOfAnyExcept(tabs ? (byte)'\t' : (byte)' ');
+        using var output = new MemoryStream(original.Length);
+        output.Write(original, 0, bom);
+        using var writer = new Utf8JsonWriter(output, new()
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, NewLine = newline, Indented = firstLine >= 0,
+            IndentCharacter = tabs ? '\t' : ' ', IndentSize = width is > 0 and <= 127 ? width : 2
+        });
+
+        void Write(JsonElement node, JsonElement previous, string list)
+        {
+            writer.WriteStartObject();
+            void Property(string name, JsonElement value)
+            {
+                writer.WritePropertyName(name);
+                if (name != list)
+                {
+                    if (previous.ValueKind == JsonValueKind.Object && previous.TryGetProperty(name, out var saved) &&
+                        JsonElement.DeepEquals(saved, value))
+                        writer.WriteRawValue(saved.GetRawText(), skipInputValidation: true);
+                    else value.WriteTo(writer);
+                    return;
+                }
+                writer.WriteStartArray();
+                foreach (var child in value.EnumerateArray())
+                    Write(child, old.GetValueOrDefault(child.GetProperty("id").GetString()!), "children");
+                writer.WriteEndArray();
+            }
+            if (previous.ValueKind == JsonValueKind.Object)
+                foreach (var field in previous.EnumerateObject())
+                    if (node.TryGetProperty(field.Name, out var value)) Property(field.Name, value);
+            foreach (var field in node.EnumerateObject())
+                if (previous.ValueKind != JsonValueKind.Object || !previous.TryGetProperty(field.Name, out _))
+                    Property(field.Name, field.Value);
+            writer.WriteEndObject();
+        }
+        Write(JsonSerializer.SerializeToElement(doc, Json), source.RootElement, "items");
+        writer.Flush();
+        if (original[^1] == '\n') output.Write(Encoding.UTF8.GetBytes(newline));
+        CheckSize(output.Length);
+        return output.ToArray();
+    }
+
+    private static void ValidateExport(Manifest doc)
     {
         CheckStructure(doc);
         if (!doc.CanEdit) throw new InvalidDataException("含未知节点或扩展字段，仅可阅读。");
         if (Issues(doc).FirstOrDefault() is { } problem) throw new InvalidDataException(problem.Message);
+    }
+
+    public static byte[] Export(Manifest doc)
+    {
+        ValidateExport(doc);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(doc, Pretty);
         CheckSize(bytes.Length);
         return bytes;

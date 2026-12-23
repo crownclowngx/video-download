@@ -51,9 +51,15 @@ try
         var entry = source.Install(current, null, current.Original);
         var sites = new Sites([], []);
         var inputs = new InputResolver(sites);
-        var localSite = new ManifestDownloads(library, sites, inputs, new SlmathOverview());
+        var localSite = new ManifestDownloads(library, sites, inputs, [new SlmathOverview()]);
         sites.All.Add(localSite.Id, localSite);
         var count = 0;
+        // 清单既有播放器地址，也有带录像编号的讲次页。逐条核对实际发布的录像链接。
+        var expectedLinks = entry.Document.Outline().Select(p => p.Node.Url)
+            .OfType<string>().Where(url => url.StartsWith("https://player.vimeo.com/") ||
+                url.StartsWith("https://www.slmath.org/") && url.Contains("/schedules/") && url.Contains("#vimeo-"))
+            .ToHashSet();
+        var remaining = new HashSet<string>(expectedLinks);
         foreach (var section in entry.Document.Items)
         {
             var request = ManifestDownloads.Request(entry, section, false);
@@ -73,11 +79,15 @@ try
                 var text = (await localSite.Preview(file, new(), default))!.Text!;
                 var path = local.Location($"overview-{count++}.md");
                 await localSite.Download(new(file.Reference, path, new()), temp.FullName, false, new Progress<Transfer>(), default);
+                var videos = System.Text.RegularExpressions.Regex.Matches(text, @"\]\(<([^>]+)>\)")
+                    .Select(m => m.Groups[1].Value).Where(expectedLinks.Contains).ToArray();
                 if (new FileInfo(path).Length != info.Bytes || File.ReadAllText(path) != text ||
-                    !text.Contains("player.vimeo.com") || !text.Contains("/schedules/"))
-                    throw new Exception("综合资料与清单不符");
+                    videos.Length == 0 || !text.Contains("/schedules/"))
+                    throw new Exception($"{current.Original.Id} 第 {count} 份综合资料与清单不符");
+                remaining.ExceptWith(videos);
             }
         }
+        if (remaining.Count > 0) throw new Exception($"综合资料遗漏 {remaining.Count} 个录像链接");
         Console.WriteLine($"PASS {current.Original.Id} 独立安装，预览和生成 {count} 份综合资料");
     }
 }

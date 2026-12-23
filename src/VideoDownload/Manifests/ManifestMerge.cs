@@ -50,6 +50,7 @@ public sealed class ManifestMerge
     private static bool SameFields(ManifestNode a, ManifestNode b) =>
         a.Type == b.Type && a.Title == b.Title && a.DescriptionText == b.DescriptionText &&
         a.Url == b.Url && a.MainlandUrl == b.MainlandUrl && a.Date == b.Date &&
+        a.BilibiliPublished == b.BilibiliPublished &&
         (a.Tags ?? []).SequenceEqual(b.Tags ?? []);
 
     private static JsonObject Convert(Manifest doc) => JsonSerializer.SerializeToNode(doc, ManifestFormat.Json)!.AsObject();
@@ -95,6 +96,7 @@ public sealed class ManifestMerge
                 var field = name switch
                 {
                     "title" => "标题", "description" => "说明", "mainlandUrl" => "大陆链接",
+                    "bilibiliPublished" => "B 站发布状态",
                     "url" => "原版链接", "tags" => "标签", "author" => "作者", "revision" => "版本", _ => name
                 };
                 if (JsonNode.DeepEquals(a, basis[name]) ||

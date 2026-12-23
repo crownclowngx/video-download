@@ -732,8 +732,13 @@ body:has(#v2:target) footer .wrap{display:none}
 <dialog id="recInfo" aria-labelledby="recInfoTitle"></dialog>
 <section id="local-editor" class="page wrap catalog">
 <div class="titlebar"><a href="#library">← 资源库</a><h1>流体力学学习路线</h1><a class="btn end" href="#local-reader">预览与保存</a></div>
-<div class="row"><div class="grow"><h2>课程目录</h2><p class="accent">数学基础</p><p>　向量分析复习</p><p>守恒律</p><p>　质量守恒</p></div>
-<div class="grow"><h2>编辑章节</h2><p>标题　<input value="数学基础"></p><p>原版链接　<input value="https://example.org/fluids/basics"></p><p>大陆链接　<input value="https://www.bilibili.com/video/BV1xx411c7mD"></p><p class="sub">可为整门课填写一个链接，下载时再选择分集。</p></div></div>
+<div class="row"><div class="grow"><h2>课程目录</h2>
+<p><input id="outlineName" type="search" placeholder="按名称查找"><button class="btn" id="foldOutline">全部收起</button></p>
+<div id="outlineDemo">
+<details><summary>数学基础</summary><p>向量分析复习</p><p>偏微分方程系列</p></details>
+<details><summary>连续介质与守恒律</summary><p>质量守恒</p><p>守恒律推导</p></details>
+</div></div>
+<div class="grow"><h2>编辑章节</h2><p>标题　<input value="数学基础"></p><p>原版链接　<input value="https://example.org/fluids/basics"></p><p>大陆链接　<input value="https://www.bilibili.com/video/BV1xx411c7mD"></p><label><input type="checkbox" checked> 已发布到 B 站</label><p class="sub">可为整门课填写一个链接，下载时再选择分集。</p></div></div>
 <div class="day">编辑进度已暂存，保存时写回原文件</div></section>
 <section id="local-reader" class="page wrap catalog">
 <div class="titlebar"><a href="#library">← 资源库</a><h1>流体力学学习路线</h1><a class="btn end" href="#local-editor">编辑</a></div>
@@ -1350,6 +1355,21 @@ $('submitDemo').onclick=()=>{
 }
 window.addEventListener('hashchange',()=>{if(accountBox.open)accountBox.close()})
 
+// 编辑大纲离线样例。查找只显示命中的标题和上级章节。
+{
+ const query=document.getElementById('outlineName')
+ const groups=document.querySelectorAll('#outlineDemo details')
+ query.oninput=()=>{
+  const text=query.value.trim().toLowerCase()
+  for(const group of groups){
+   for(const p of group.querySelectorAll('p')) p.hidden=!p.textContent.toLowerCase().includes(text)
+   group.hidden=!group.textContent.toLowerCase().includes(text)
+   group.open=!!text && !!group.querySelector('p:not([hidden])')
+  }
+ }
+ document.getElementById('foldOutline').onclick=()=>{query.value='';query.oninput()}
+}
+
 // 推荐课程库离线样例。目录索引与已下载版本分开，刷新页面恢复场景。
 function recommendedLibrary(){
  const params=new URLSearchParams(location.search)
@@ -1478,7 +1498,7 @@ function recommendedLibrary(){
    <strong>${updating?'更新内容':'清单简介'}</strong><p>${c.note}</p>
    <div class="row sub">发布版本 <span class="end">${c.version}</span></div>
    ${c.local?`<div class="row sub">本地版本 <span class="end">${c.local}</span></div>`:''}
-   <p class="rec-note sub">只下载课程清单。有本地修改时先核对差异，保存后仍在原清单中。</p>
+   <p class="rec-note sub">只下载课程清单。更新将写回关联路径，有本地修改时先确认覆盖。</p>
    <div class="row">${c.local?'<button class="sub" data-remove>移除清单</button>':''}
    ${updating?'<button class="btn end" data-open>打开当前版</button>':''}
    <button class="btn primary ${updating?'':'end'}" data-confirm>${updating?'更新清单':c.local?'打开清单':'下载清单'}</button></div>`
@@ -1502,7 +1522,7 @@ function recommendedLibrary(){
  }
  function read(c){
   const from=location.hash==='#library'?'library':'recommended'
-  $('recReader').innerHTML=`<div class="titlebar"><a class="sub" href="#${from}">← ${from==='library'?'资源库':'推荐课程库'}</a><h1>${c.title}</h1><button class="btn end" popovertarget="demo">编辑</button></div>
+  $('recReader').innerHTML=`<div class="titlebar"><a class="sub" href="#${from}">← ${from==='library'?'资源库':'推荐课程库'}</a><h1>${c.title}</h1><span class="sub end">推荐清单 · 只读</span><button class="btn" popovertarget="demo">另存为本地清单</button></div>
    <div class="sub">推荐清单　·　${c.local}　·　离线可读　·　目录节选</div>
    <div class="scroller">${c.chapters.map(([title,item])=>`<details><summary>${icon('chev')}${title}</summary><div class="row">${item}<button class="btn end" popovertarget="demo">下载列表</button></div></details>`).join('')}</div>`
   location.hash='recReader'

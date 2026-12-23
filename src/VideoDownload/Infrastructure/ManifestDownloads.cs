@@ -15,18 +15,26 @@ public interface ILibraryCatalog : ISite { }
 public interface IManifestOverview
 {
     bool Applies(Manifest document, ManifestNode group);
+    // 从下级目录或单文件进入时，仍在所属章节目录提供同一份说明。
+    bool IncludeForDescendants => false;
     string Render(Manifest document, ManifestNode group);
 }
 
 /// <summary>仅由本地清单和已绑定的历史进入。文件始终由原站点检查和下载。</summary>
 public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, InputResolver resolver,
-    IManifestOverview? overview = null) : ILibraryCatalog
+    IEnumerable<IManifestOverview>? overviews = null) : ILibraryCatalog
 {
+    private readonly IManifestOverview[] renderers = overviews?.ToArray() ?? [];
+    private IManifestOverview? Renderer(Manifest document, ManifestNode group) =>
+        renderers.FirstOrDefault(r => r.Applies(document, group));
+
     private const string Folder = "manifest:path";
     private const string SiteId = "local-manifest";
     private static readonly FolderRule KeepFolders = new(Folder, "保留清单目录层级");
     public string Id => SiteId;
     public string Name => "本地清单";
+    // 本处理方只生成综合资料，引用已绑定清单、版本和章节。其他文件沿用各自处理方的判重规则。
+    public bool StableOutputs => true;
     public bool Matches(string input) => false;
 
     public static InputRequest Request(ShelfEntry entry, ManifestNode target, bool mainland) =>
@@ -38,14 +46,20 @@ public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, Inpu
     public static Catalog WithFolders(Catalog catalog, IReadOnlyList<ManifestNode> parents)
     {
         if (parents.Count == 0) return catalog;
-        var root = catalog.Root;
+        return catalog with { Root = Wrap(catalog.Root, parents), Folders = [KeepFolders, .. catalog.Folders] };
+    }
+
+    private static Node Wrap(Node root, IReadOnlyList<ManifestNode> parents,
+        ManifestNode? subject = null, Node? summary = null)
+    {
         foreach (var parent in parents)
         {
             var folder = Directory(parent);
+            if (parent == subject && summary != null) folder.Children.Add(summary);
             folder.Children.Add(root);
             root = folder;
         }
-        return catalog with { Root = root, Folders = [KeepFolders, .. catalog.Folders] };
+        return root;
     }
 
     public Task<Catalog> Resolve(string input, CancellationToken token)
@@ -76,26 +90,29 @@ public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, Inpu
         parents.Reverse();
         var bindings = new List<string?>();
         var summaries = new List<string>();
+        Node Summary(ManifestNode subject)
+        {
+            var location = Fingerprint(subject.Id);
+            var id = "overview:" + location;
+            var key = $"{entry.Key:N}:{entry.LastHash}:{location}";
+            summaries.Add(id);
+            return new Node(id, "综合")
+            {
+                File = new(Id, key, "综合", "md", "", "", "overview") { Previewable = true }
+            };
+        }
+
         Node? Build(ManifestNode item)
         {
             token.ThrowIfCancellationRequested();
             if (item.Type == "group")
             {
                 var group = Directory(item);
-                var subject = overview?.Applies(entry.Document, item) == true ? item :
-                    item == target && parents.FirstOrDefault() is { } parent &&
-                    overview?.Applies(entry.Document, parent) == true ? parent : null;
-                if (subject != null)
-                {
-                    var location = Fingerprint(subject.Id);
-                    var id = "overview:" + location;
-                    var key = $"{entry.Key:N}:{entry.LastHash}:{location}";
-                    summaries.Add(id);
-                    group.Children.Add(new Node(id, "综合")
-                    {
-                        File = new(Id, key, "综合", "md", "", "", "overview") { Previewable = true }
-                    });
-                }
+                if (Renderer(entry.Document, item) != null)
+                    group.Children.Add(Summary(item));
+                else if (item == target && parents.FirstOrDefault() is { } parent &&
+                    Renderer(entry.Document, parent) is { IncludeForDescendants: false })
+                    group.Children.Add(Summary(parent));
                 foreach (var child in item.Children!)
                     if (Build(child) is { } node) group.Children.Add(node);
                 return group.Children.Count == 0 ? null : group;
@@ -130,18 +147,24 @@ public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, Inpu
             };
         }
 
-        var selected = Build(target) ?? throw new InvalidDataException("当前目录没有资源入口。");
+        var selected = Build(target);
+        // 仅包装已选分支，避免从单文件进入时连带选择同级文件。
+        var subject = summaries.Count == 0 ? parents.FirstOrDefault(p =>
+            Renderer(entry.Document, p)?.IncludeForDescendants == true) : null;
+        if (selected == null && subject != null && target.Type == "group") selected = Directory(target);
+        if (selected == null) throw new InvalidDataException("当前目录没有资源入口。");
+        var inherited = subject == null ? null : Summary(subject);
+        var root = Wrap(selected, parents, subject, inherited);
+        string[] initial = inherited == null ? [selected.Id] : [selected.Id, inherited.Id];
         if (summaries.Count > 0) bindings.AddRange(summaries);
         var signature = ManifestLibrary.Hash(JsonSerializer.SerializeToUtf8Bytes(bindings));
         if (parts.Length == 5 && parts[4] != signature)
             throw new InvalidDataException("原入口处理方已变化，请从清单重新选择。");
         var origin = parts.Length == 4 ? input + ":" + signature : input;
-        List<Scope> scopes = [new("全部选择", selected.Id)];
+        List<Scope> scopes = [new("全部选择", initial)];
         if (summaries.Count > 0) scopes.Add(new("综合", [.. summaries]));
-        var catalog = new Catalog(Id, selected.Title, origin, null, selected, selected.Id,
-            [selected.Id], [.. scopes], parents.Count == 0 && selected.Folder != null
-                ? [KeepFolders] : []);
-        return Task.FromResult(WithFolders(catalog, parents));
+        return Task.FromResult(new Catalog(Id, selected.Title, origin, null, root, selected.Id,
+            initial, [.. scopes], root.Folder == null ? [] : [KeepFolders]));
     }
 
     private static Node Directory(ManifestNode item) => new("item:" + item.Id, item.Title) { Folder = Folder };
@@ -149,7 +172,7 @@ public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, Inpu
     private string Overview(ResourceRef file, Options options, string extension, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (overview == null || file.Site != Id || options != new Options() ||
+        if (file.Site != Id || options != new Options() ||
             !extension.Equals("md", StringComparison.OrdinalIgnoreCase) ||
             file.Key.Split(':') is not [var owner, var hash, var location] ||
             !Guid.TryParseExact(owner, "N", out var key))
@@ -157,7 +180,7 @@ public sealed class ManifestDownloads(ManifestLibrary library, Sites sites, Inpu
         var document = library.ReadVersion(key, hash);
         var group = document.Outline().Select(p => p.Node).FirstOrDefault(n =>
             n.Type == "group" && Fingerprint(n.Id) == location);
-        if (group == null || !overview.Applies(document, group))
+        if (group == null || Renderer(document, group) is not { } overview)
             throw new InvalidDataException("清单中的综合资料已变化，请重新选择。");
         return overview.Render(document, group);
     }

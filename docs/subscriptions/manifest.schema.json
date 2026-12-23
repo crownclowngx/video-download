@@ -36,14 +36,15 @@
         "type": { "enum": ["group", "source", "link", "scheduled"] },
         "children": { "$ref": "#/$defs/items" },
         "url": { "$ref": "#/$defs/url" },
+        "bilibiliPublished": { "type": "boolean", "default": false },
         "mainlandUrl": { "anyOf": [{ "$ref": "#/$defs/url" }, { "type": "null" }, { "type": "string", "pattern": "^\\s*$" }] },
         "date": { "type": "string", "format": "date", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }
       },
       "oneOf": [
         { "properties": { "type": { "const": "group" }, "date": false }, "required": ["children"] },
-        { "properties": { "type": { "const": "source" }, "children": false, "date": false }, "required": ["url"] },
-        { "properties": { "type": { "const": "link" }, "children": false, "date": false }, "required": ["url"] },
-        { "properties": { "type": { "const": "scheduled" }, "children": false, "url": false, "mainlandUrl": false }, "required": ["date"] }
+        { "properties": { "type": { "const": "source" }, "children": false, "bilibiliPublished": false, "date": false }, "required": ["url"] },
+        { "properties": { "type": { "const": "link" }, "children": false, "bilibiliPublished": false, "date": false }, "required": ["url"] },
+        { "properties": { "type": { "const": "scheduled" }, "children": false, "bilibiliPublished": false, "url": false, "mainlandUrl": false }, "required": ["date"] }
       ]
     }
   }

@@ -12,6 +12,16 @@ public partial class MainWindow
 {
     private readonly HashSet<string> readerExpanded = [], searchCollapsed = [];
     private List<ManifestNode>? nativePath;
+    private int publicationFilter;
+    private bool FilteringReader => readerQuery.Length > 0 || publicationFilter != 0;
+
+    private static bool BilibiliAddress(string? value)
+    {
+        if (!ManifestFormat.ValidUrl(value)) return false;
+        var host = new Uri(value!).Host;
+        return host is "bilibili.com" or "b23.tv" || host.EndsWith(".bilibili.com", StringComparison.OrdinalIgnoreCase);
+    }
+
 
     private async Task DownloadFromReader(ShelfEntry entry, Position target, InputRequest? direct = null)
     {
@@ -20,7 +30,8 @@ public partial class MainWindow
         if (direct != null || target.Node.Type == "source")
         {
             InputRequest[] requests = direct != null ? [direct] : inputs.Prepare(target.Node.Address(mainland)!);
-            if (direct != null || requests is not [{ Source.Site: { } id }] || sites.All[id] is not IManifestFileSource)
+            if (direct != null || requests is not [{ Source.Site: { } id }] ||
+                sites.All[id] is not IManifestFileSource source || source.DescribeFile(requests[0].Source.Input) == null)
             {
                 var parents = entry.Document.Outline().ToDictionary(p => p.Node, p => p.Parent);
                 nativePath = [];
@@ -45,6 +56,9 @@ public partial class MainWindow
         var doc = entry.Document;
         var positions = doc.Outline().ToArray();
         var actions = H(8);
+        var readOnly = manifests.IsReadOnly(entry) || showRecommended && !mySubscriptions && !entry.IsDraft;
+        var editable = !entry.IsDraft && !readOnly && doc.CanEdit;
+        var quickEdit = editable && entry.Working == null && entry.Error == null;
         if (editor is { } session)
         {
             var issues = ManifestFormat.Issues(doc).ToArray();
@@ -56,7 +70,12 @@ public partial class MainWindow
             }
             else actions.Children.Add(B("导出清单文件", () => _ = ExportManifest(), "file", "primary"));
         }
-        else if (doc.CanEdit)
+        else if (readOnly)
+        {
+            actions.Children.Add(T("推荐清单 · 只读", 13, "SecondaryText"));
+            actions.Children.Add(B("另存为本地清单", () => _ = SaveLocalCopy(entry), "file", "outline"));
+        }
+        else if (editable)
             actions.Children.Add(B(entry.Working == null ? "编辑" : "继续编辑", () =>
             {
                 try { EditManifest(manifests.Edit(entry)); }
@@ -76,25 +95,30 @@ public partial class MainWindow
         var list = new ItemsControl();
         var empty = T("没有匹配的条目", 14, "SecondaryText");
         var details = V(7);
-        bool Open(ManifestNode n) => readerQuery.Length == 0
+        bool Open(ManifestNode n) => !FilteringReader
             ? readerExpanded.Contains(n.Id) : !searchCollapsed.Contains(n.Id);
-        Virtualize<Position>(list, p => ReaderRow(entry, p, counts[p.Node], Open(p.Node), () =>
+        Virtualize<Position>(list, p => ReaderRow(entry, p, counts[p.Node], Open(p.Node), quickEdit, () =>
         {
-            var set = readerQuery.Length == 0 ? readerExpanded : searchCollapsed;
+            var set = !FilteringReader ? readerExpanded : searchCollapsed;
             if (!set.Add(p.Node.Id)) set.Remove(p.Node.Id);
             Filter();
         }));
         void Filter()
         {
-            details.IsVisible = readerQuery.Length == 0;
+            details.IsVisible = !FilteringReader;
             // 搜索临时展开命中路径，清空后恢复原来的浏览状态。
             HashSet<ManifestNode>? hits = null;
-            if (readerQuery.Length > 0)
+            if (FilteringReader)
             {
                 hits = [];
                 foreach (var p in positions)
-                    if (p.Node.Matches(readerQuery) || p.Parent != null && hits.Contains(p.Parent))
+                {
+                    bool status = publicationFilter == 0 || p.Node.Type == "group" &&
+                        p.Node.BilibiliPublished == (publicationFilter == 1);
+                    if (status && (readerQuery.Length == 0 || p.Node.Matches(readerQuery)) ||
+                        publicationFilter == 0 && p.Parent != null && hits.Contains(p.Parent))
                         hits.Add(p.Node);
+                }
                 foreach (var p in positions.Reverse())
                     if (p.Parent != null && hits.Contains(p.Node)) hits.Add(p.Parent);
             }
@@ -116,6 +140,20 @@ public partial class MainWindow
         {
             if (manifestSearch != search || readerQuery == (search.Text ?? "")) return;
             readerQuery = search.Text ?? "";
+            searchCollapsed.Clear();
+            Filter();
+            if (list.ItemCount != 0) list.ScrollIntoView(0);
+        };
+        var statusFilter = new ComboBox
+        {
+            ItemsSource = new[] { "全部状态", "B 站已发布", "B 站未发布" }, SelectedIndex = publicationFilter,
+            IsVisible = positions.Any(p => p.Node.Type == "group"), VerticalAlignment = VerticalAlignment.Center
+        };
+        Avalonia.Automation.AutomationProperties.SetName(statusFilter, "B 站发布状态");
+        statusFilter.SelectionChanged += (_, _) =>
+        {
+            if (statusFilter.SelectedIndex < 0 || manifestSearch != search) return;
+            publicationFilter = statusFilter.SelectedIndex;
             searchCollapsed.Clear();
             Filter();
             if (list.ItemCount != 0) list.ScrollIntoView(0);
@@ -153,11 +191,11 @@ public partial class MainWindow
             if (manifestSearch == search) readingOffset = scroll.Offset;
         };
         Avalonia.Threading.Dispatcher.UIThread.Post(() => scroll.Offset = offset, Avalonia.Threading.DispatcherPriority.Loaded);
-        return Rows("76,60,Auto,*", Line(header), Line(Col("*,Auto,Auto", T(summary, 14, "Text", true), Pad(source, 12), search)),
+        return Rows("76,60,Auto,*", Line(header), Line(Col("*,Auto,Auto", T(summary, 14, "Text", true), Pad(source, 12), H(8, statusFilter, search))),
             preview ? new Border() : Notice(), scroll);
     }
 
-    private Control ReaderRow(ShelfEntry entry, Position position, int count, bool open, Action toggle)
+    private Control ReaderRow(ShelfEntry entry, Position position, int count, bool open, bool quickEdit, Action toggle)
     {
         var n = position.Node;
         var group = n.Type == "group";
@@ -186,10 +224,18 @@ public partial class MainWindow
         actions.Margin = new Thickness(16, 0, 0, 0);
         var linkCount = (n.Url == null ? 0 : 1) + (n.HasAlternative ? 1 : 0);
         var groupMeta = linkCount > 0 ? $"{linkCount} 个链接   ·   {count:N0} 个资源" : $"{count:N0} 个资源";
+        if (group)
+        {
+            var status = n.BilibiliPublished ? "B 站已发布" : "B 站未发布";
+            if (quickEdit)
+                actions.Children.Add(B(status, () => _ = EditPublication(entry, n), "",
+                    n.BilibiliPublished ? "soft" : "outline", "编辑发布信息 " + n.Title));
+            else actions.Children.Add(T(status, 13, n.BilibiliPublished ? "Accent" : "SecondaryText"));
+        }
         actions.Children.Add(T(group ? groupMeta : meta, 13, "SecondaryText"));
         if (!entry.IsDraft && count > 0 && (group || n.Type == "source"))
         {
-            var label = !group ? "下载" : readerQuery.Length > 0 ? "下载完整列表" : "下载列表";
+            var label = !group ? "下载" : FilteringReader ? "下载完整列表" : "下载列表";
             var button = B(label, () => _ = DownloadFromReader(entry, position), "queue", "soft");
             Avalonia.Automation.AutomationProperties.SetName(button, label + " " + n.Title);
             ToolTip.SetTip(button, group ? $"选择此目录下的全部 {count} 个资源或部分文件" : "选择下载内容");
@@ -215,6 +261,78 @@ public partial class MainWindow
         block.Margin = new Thickness((position.Depth - 1) * (narrow ? 14 : 22), 0, 0, 0);
         if (group) block.Background = C("Surface");
         return Line(block);
+    }
+
+    private async Task EditPublication(ShelfEntry entry, ManifestNode node)
+    {
+        var address = new TextBox { Text = node.MainlandUrl, PlaceholderText = "可选，填写 B 站视频或合集地址" };
+        Avalonia.Automation.AutomationProperties.SetName(address, "大陆链接");
+        var published = new CheckBox { Content = "已发布到 B 站", IsChecked = node.BilibiliPublished };
+        var error = T("", 13, "Error");
+        address.TextChanging += (_, _) =>
+        {
+            error.Text = "";
+            if (BilibiliAddress(address.Text?.Trim())) published.IsChecked = true;
+        };
+        var version = entry.LastHash;
+        var fields = V(10, Wrap(node.Title, "Text"), T("大陆链接"), address,
+            published, Wrap("保存将直接写回原文件。取消勾选会保留链接。"), error);
+        while (true)
+        {
+            var panel = new Border { Child = fields };
+            if (!await Dialog("编辑发布信息", panel, "保存", "取消")) return;
+            var url = string.IsNullOrWhiteSpace(address.Text) ? null : address.Text.Trim();
+            if (url != null && !ManifestFormat.ValidUrl(url))
+            {
+                panel.Child = null;
+                error.Text = "请填写有效的公开网页链接。";
+                continue;
+            }
+            try
+            {
+                if (entry.Working != null || entry.LastHash != version)
+                    throw new IOException("清单已有变化或正在编辑，请刷新后再试。");
+                if (url == node.MainlandUrl && published.IsChecked == node.BilibiliPublished) return;
+                var draft = manifests.Edit(entry);
+                var target = draft.Document.Outline().Single(p => p.Node.Id == node.Id).Node;
+                target.MainlandUrl = url;
+                target.BilibiliPublished = published.IsChecked == true;
+                draft.Changed = true;
+                manifests.SaveOriginal(draft);
+                Draw();
+                return;
+            }
+            catch (Exception ex) when (ManifestLibrary.FileProblem(ex))
+            {
+                await Tell("未能保存发布信息", LocalData.Reason(ex));
+                return;
+            }
+        }
+    }
+
+    private async Task SaveLocalCopy(ShelfEntry entry)
+    {
+        try
+        {
+            var selected = await StorageProvider.SaveFilePickerAsync(new()
+            {
+                Title = "另存为本地清单", SuggestedFileName = Path.GetFileName(entry.Source),
+                DefaultExtension = "json", FileTypeChoices = [JsonFile]
+            });
+            if (selected?.TryGetLocalPath() is not { } path || openedManifest != entry) return;
+            if (manifests.ExistingHash(path) != null)
+            {
+                await Tell("请选择新文件", "另存清单需要一个未被占用的文件名。");
+                return;
+            }
+            manifests.Export(new ShelfEntry { Document = entry.Document }, path, null);
+            showRecommended = false;
+            ReadManifest(manifests.Open(path), false);
+        }
+        catch (Exception ex) when (ManifestLibrary.FileProblem(ex))
+        {
+            await Tell("未能另存清单", LocalData.Reason(ex));
+        }
     }
 
     private static Control LinkText(string address) => ManifestFormat.ValidUrl(address)
@@ -256,6 +374,7 @@ public partial class MainWindow
             {
                 dismiss?.Invoke();
                 preview = false;
+                editorQuery = "";
                 SelectNode(session, problem.NodeId, problem.Field);
             }, "arrow", "accent");
             return Line(Pad(Col("*,Auto", V(5, T($"{title}  /  {problem.Field}", 14, "Text", true),

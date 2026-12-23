@@ -96,8 +96,16 @@ try
     var entry = topic.Catalog.Install(body, null, body.Original);
     var sites = new Sites([], []);
     var input = new InputResolver(sites);
-    var site = new ManifestDownloads(library, sites, input, new SlmathOverview());
+    var site = new ManifestDownloads(library, sites, input, [new BookOverview(), new SlmathOverview()]);
     sites.All.Add(site.Id, site);
+    var book = library.Entries.Single(e => e.Document.Id == "book");
+    var chapter = book.Document.Items.Single();
+    var single = ManifestDownloads.Request(book, chapter.Children!.Single(), false);
+    var picked = new Selection(((ResolvedInput)await input.Resolve(single, default)).Catalog);
+    var summary = picked.Plan(temp.FullName).Single();
+    Check(summary.Output.Path == Path.Combine(temp.FullName, chapter.Title, "综合.md") &&
+        (await site.Preview(summary.Node.File!, new(), default))?.Text == chapter.DescriptionText,
+        "从图书单条资源进入时在所属章提供说明，未解析正文也可预览");
     var request = ManifestDownloads.Request(entry, entry.Document.Items[0], false);
     var selection = new Selection(((ResolvedInput)await input.Resolve(request, default)).Catalog);
     selection.Select(selection.Catalog.Scopes.Single(x => x.Label == "综合").Targets);
@@ -136,6 +144,13 @@ finally
 {
     foreach (var file in temp.EnumerateFiles("pack-*", SearchOption.AllDirectories)) file.IsReadOnly = false;
     temp.Delete(true);
+}
+
+sealed class BookOverview : IManifestOverview
+{
+    public bool Applies(Manifest document, ManifestNode group) => document.Id == "book" && group.Type == "group";
+    public bool IncludeForDescendants => true;
+    public string Render(Manifest document, ManifestNode group) => group.DescriptionText!;
 }
 
 // 用独立生成的小仓库验证实际 Git v2 请求、分包和缓存，不调用系统 Git。

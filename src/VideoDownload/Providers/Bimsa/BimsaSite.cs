@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.RegularExpressions;
+using VideoDownload.Infrastructure;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
 
@@ -49,7 +50,7 @@ internal sealed record BimsaItem(string Id, string Extension)
     }
 }
 
-public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite
+public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite, IManifestFileSource
 {
     public string Id => "bimsa";
     public string Name => "BIMSA";
@@ -61,8 +62,12 @@ public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite
         && Uri.TryCreate(input, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
         && uri.IsDefaultPort && uri.UserInfo == "" && uri.IdnHost is "bimsa.net" or "www.bimsa.net" ? uri : null;
 
+    internal static bool IsActivity(string input) => Address(input) is { } uri && BimsaActivity.Folder(uri) != null;
+
     public bool Matches(string input) => Address(input) is { } uri
         && (BimsaActivity.Folder(uri) != null || BimsaItem.Parse(uri) != null);
+    public Resource? DescribeFile(string input) =>
+        Address(input) is { } uri ? BimsaItem.Parse(uri)?.Resource(Id) : null;
     public IEnumerable<string> ExtractInputs(string text) =>
         WebInputs.Candidates(text).Select(c => c.Input).Where(Matches);
 
@@ -73,13 +78,33 @@ public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite
         if (BimsaActivity.Folder(uri) is { } folder)
             return (await client.Activity(folder, token)).Catalog(Id);
         var item = BimsaItem.Parse(uri) ?? throw new InvalidDataException("请使用 BIMSA 活动、单视频或公开课件链接。");
-        var title = item.Video ? await client.Title(item, token) : item.Id;
+        var (title, activity) = item.Video ? await client.Lecture(item, token) : (item.Id, "");
         var type = item.Video ? "视频" : "课件";
         var root = new Node(item.Key, title)
         {
             File = item.Resource(Id)
         };
-        return new(Id, title, item.Source, null, root, root.Id, [root.Id], [new("当前" + type, root.Id)], []);
+        List<Scope> scopes = [new("当前" + type, root.Id)];
+        if (BimsaActivity.ValidFolder(activity))
+        {
+            // 播放器提供的活动目录须反向核对讲次。活动页不可用时仍可独立保存已核对的视频。
+            try
+            {
+                var page = await client.Activity(activity, token);
+                if (page.Contains(item))
+                {
+                    var overview = page.Overview(Id);
+                    root.Children.Add(overview);
+                    scopes.Add(new("综合", overview.Id));
+                }
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested && ex is
+                HttpRequestException or IOException or InvalidDataException or InvalidOperationException or OperationCanceledException)
+            {
+                root.Note = "活动页暂不可用，仅提供当前视频。";
+            }
+        }
+        return new(Id, title, item.Source, null, root, root.Id, [root.Id], [.. scopes], []);
     }
 
     private BimsaItem Restore(ResourceRef file, Options options, string extension)

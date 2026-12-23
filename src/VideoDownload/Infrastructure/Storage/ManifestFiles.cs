@@ -28,6 +28,9 @@ public sealed class ManifestFiles(LocalData local) : IManifestFiles
             throw new InvalidDataException("请选择应用数据目录以外的本地 JSON 文件。");
     }
 
+    public bool IsManaged(string path) => string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)),
+        local.Location("courses"), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     public byte[] Read(string path)
     {
         CheckPath(path);

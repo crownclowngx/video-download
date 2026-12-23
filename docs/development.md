@@ -108,6 +108,8 @@ PIRSA 和 BIMSA 复用 [FixedFileHttp](../src/VideoDownload/Infrastructure/Netwo
 
 BIMSA 活动页复用现有目录、快捷范围、固定格式和预览能力。按活动标题建目录，综合 Markdown 放在根目录，视频和课件按组建子目录。单文件沿用原键，综合资料以活动目录、编号与 Markdown 内容摘要复查版本。只有排期的条目用无文件、无加载器的叶节点及原因展示，不能勾选，不生成任务。公开链接失效由逐项预检隔离。站点 HTML、讲次权限、日程与 Markdown 渲染仅在 [Providers/Bimsa](../src/VideoDownload/Providers/Bimsa/) 中处理。
 
+BIMSA 单讲播放页提供活动目录时，反查活动包含当前视频后附加同版综合资料。清单入口通过 IManifestFileSource 离线识别录像与课件，[BimsaOverview](../src/VideoDownload/Providers/Bimsa/BimsaOverview.cs) 保留清单里的完整译述和原址。ManifestDownloads 按注册顺序选用匹配章节的 IManifestOverview。IncludeForDescendants 决定从下级目录或单文件进入时，是否在最近的适用祖先目录附上说明。批量入口每门一份，说明可单选，按清单、版本和章节判重，预检和执行均复核原文件。运行 [BIMSA 回归](../tests/Bimsa.cs) 和[独立图书样例](../tests/RecommendedDirectory.cs) 核对目录、预览与发布。
+
 URL 与资源库共用[任意深度的资源树](resource-tree.md)。节点可有自身文件、子节点或两者兼有。快捷范围、内容计数单位和目录选项由适配器或资源库描述。初始范围和快捷范围应预先定位目标本身，缺失时保留显式提示，等待手动定位、重选或确认部分提交。公共层根据节点关系和能力执行操作，不根据站点、显示文字或固定层数推断语义。
 
 资源库交换格式、选择树、磁盘目录和任务清单分别演进。提交时按最终文件保存稳定引用、输出规格和路径。站点策略解释引用、刷新临时地址并决定能否续传。
@@ -170,6 +172,10 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 [推荐课程库](subscriptions/recommended.md)通过清单模块的 IPublicationSource 查询版本、判断更新方向和获取指定版本，IPublicationStore 保存目录缓存并分配安装路径。[地址解析器](../src/VideoDownload/Infrastructure/Network/SubscriptionSources.cs)实现 ISubscriptionResolver，按规范化地址构建公开 HTTPS 或 [Git 来源](../src/VideoDownload/Infrastructure/Network/GitCourses.cs)。[订阅服务](../src/VideoDownload/Manifests/Subscriptions.cs)按来源隔离，管理设置、后台检查和自动更新。HTTP 条件请求、摘要校验、Git 提交、文件对象和跳转均留在基础设施层。来源由 App 注入，网络读取使用共享预算。检查目录不读取课程站点，不使用本机 Git 或站点登录信息。
 
 手贴链接沿用原解析器。推荐目录通过 IRecommendationDirectory.Open 提供单文件来源，InstalledEdition.Recommended 记录安装入口，重启后按原入口检查更新。推荐默认关闭启动检查。首次进入推荐页时，[Git 传输](../src/VideoDownload/Infrastructure/Network/GitUploadPack.cs)仅请求分支、提交和树，由 [GiteeRepository](../src/VideoDownload/Infrastructure/Network/GiteeRepository.cs) 使用内置 libgit2 缓存在专用裸仓库。用户明确下载时才按所选提交和路径读取一个文件对象。清单编号尚未知时，先取正文再匹配已有本地文件，已安装项始终核对原编号。升级 LibGit2Sharp 时同步核对固定原生库及 GitPackIndex 的接口，运行 [推荐目录回归](../tests/RecommendedDirectory.cs) 和真实仓库回归。
+
+推荐课程库按入口只读，应用管理的推荐副本在各个页面都只读。IManifestFiles.IsManaged 区分应用分配的路径与用户选择的外部文件，路径规则留在存储层。外部文件在本地入口可编辑。首次关联需明确选择路径，之后推荐更新在该路径写入已校验的发布原文。有本地修改时手动确认覆盖，自动和批量更新跳过。手贴的普通订阅继续使用三方合并。应用不执行 Git 提交和推送。
+
+本地编辑大纲默认折叠。按标题查找时以节点编号定位，仅临时展示匹配路径。章节的 B 站状态独立于大陆链接，不参与下载入口选择。保存本地 JSON 尽量保留字段次序、换行和未改动的原文。未知扩展仍只读。
 
 已关联文件的编辑进度保存在原 ShelfEntry 的 Working 中。保存、更新和恢复前校验磁盘摘要，写入前登记 Pending，成功后保存上一份文档和对应发布基准。启动时按文件摘要完成或撤回中断的写入。合并用发布原文、本地文档、目标原文，不能取混合结果作为发布基准。运行 [Subscriptions](../tests/Subscriptions.cs)、[Publication](../tests/Publication.cs)、[Manifests](../tests/Manifests.cs) 和联网的 [RecommendedPublic](../tests/RecommendedPublic.cs) 核对中断恢复、编辑及发布流程。
 

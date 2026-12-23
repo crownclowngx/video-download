@@ -19,7 +19,7 @@ internal sealed class BimsaActivity(string folder, string id, string title, stri
 
     internal static string Source(string folder) => $"https://bimsa.net/activity/{Uri.EscapeDataString(folder)}/";
 
-    private static bool ValidFolder(string folder) =>
+    internal static bool ValidFolder(string folder) =>
         Regex.IsMatch(folder, @"\A[\p{L}\p{N}∞][\p{L}\p{N}∞_.()–\x60-]{0,159}\z");
 
     internal static string? Folder(Uri uri)
@@ -38,13 +38,17 @@ internal sealed class BimsaActivity(string folder, string id, string title, stri
         throw new InvalidDataException("BIMSA 活动标识无效。");
     }
 
+    internal bool Contains(BimsaItem item) => slots.Any(slot => slot.Item == item);
+
+    internal Node Overview(string site) => new("overview", "综合")
+    {
+        File = new(site, Key, "综合", "md", "", "", "overview") { Previewable = true }
+    };
+
     internal Catalog Catalog(string site)
     {
         var root = new Node("activity:" + id, title) { Folder = "activity" };
-        var overview = new Node("overview", "综合")
-        {
-            File = new(site, Key, "综合", "md", "", "", "overview") { Previewable = true }
-        };
+        var overview = Overview(site);
         root.Children.Add(overview);
         List<Scope> scopes = [new("全部", root.Id), new("综合", overview.Id)];
         List<FolderRule> folders = [new("activity", "按活动建目录")];

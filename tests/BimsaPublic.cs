@@ -28,7 +28,7 @@ try
         Console.WriteLine($"{catalog.Title} 综合 {Count("overview")} 视频 {Count("video")} 课件 {Count("note")} 不可选 {empty}");
         if (Count("overview") != 1 || plan.Select(x => x.Output.Path).Distinct().Count() != plan.Count)
             throw new InvalidDataException("活动目录缺少综合资料或文件重名。");
-        if (!args.Contains("--all")) selection.Select("overview");
+        if (catalog.Root.File == null && !args.Contains("--all")) selection.Select("overview");
     }
     var check = await Preflight.Check(selection, folder.FullName, sites, workspace, default);
     if (check.Ready.Count != selection.Plan(folder.FullName).Count || check.KnownBytes <= 0)
@@ -36,7 +36,7 @@ try
     Console.WriteLine($"PASS {catalog.Title} {check.KnownBytes} bytes");
     if (!args.Contains("--download")) return;
 
-    var target = check.Ready.Count == 1 ? check.Ready.Single() : check.Ready.Single(x => x.Node.Id == "overview");
+    var target = check.Ready.Single(x => x.Node.Id == (catalog.Root.File == null ? "overview" : catalog.Root.Id));
     var entry = new Entry(target.Output);
     var expected = target.Node.File!.TypeId == "overview"
         ? (await site.Preview(target.Node.File, entry.Output.Options, default))!.Text : null;

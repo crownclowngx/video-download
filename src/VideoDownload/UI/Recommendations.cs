@@ -207,15 +207,18 @@ public partial class MainWindow
             var matches = manifests.Entries.Where(e => !e.IsDraft && e.Installed == null && e.Document.Id == incoming.Original.Id).ToArray();
             if (matches.Length != 0)
             {
-                var paths = new ComboBox { ItemsSource = matches.Select(x => x.Source).ToArray(), SelectedIndex = 0,
-                    HorizontalAlignment = HorizontalAlignment.Stretch };
-                if (!await Dialog("关联已有清单？", V(12, Wrap("资源库已有相同编号。关联后继续使用同一文件和同一行。"), paths),
-                    "核对并关联", "取消")) return;
-                entry = matches[paths.SelectedIndex];
-                if (entry.Installed != null) { await Tell("无法关联", "此清单已关联其他来源。"); return; }
-                manifests.Refresh(entry);
-                if (entry.Error != null) { await Tell("无法关联", entry.Error); return; }
-                if (entry.Working != null) { await Tell("请先完成编辑", "保存或放弃当前编辑后再关联。"); return; }
+                var paths = new ComboBox { ItemsSource = matches.Select(x => x.Source).Prepend("单独保存推荐清单").ToArray(),
+                    SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+                if (!await Dialog("发现同编号的本地清单", V(12, Wrap("选择已有路径进行关联后，推荐更新将直接写回所选文件，本地仍可编辑。"), paths),
+                    "继续", "取消")) return;
+                if (paths.SelectedIndex > 0)
+                {
+                    entry = matches[paths.SelectedIndex - 1];
+                    if (entry.Installed != null) { await Tell("无法关联", "此清单已关联其他来源。"); return; }
+                    manifests.Refresh(entry);
+                    if (entry.Error != null) { await Tell("无法关联", entry.Error); return; }
+                    if (entry.Working != null) { await Tell("请先完成编辑", "保存或放弃当前编辑后再关联。"); return; }
+                }
             }
         }
         try
@@ -236,15 +239,26 @@ public partial class MainWindow
                 }
                 else if (basis != null && (entry.Modified || historical != null || !forward || entry.Installed!.Pinned))
                 {
-                    var hint = !forward ? "无法确认版本先后，请核对后继续。" : "保存前将备份原文件，保留独立的本地修改。";
-                    var resolved = await MergePreview(entry, target, hint);
-                    if (resolved == null) return;
-                    document = resolved;
+                    if (target.Recommended)
+                    {
+                        var diff = new ManifestMerge(entry.Document, entry.Document, target.Original);
+                        var warning = entry.Modified ? "将覆盖此文件的本地修改。" : "将替换当前文件。";
+                        if (!await Dialog("核对推荐版本", V(10, Wrap(entry.Source!, "Text"),
+                            Wrap((!forward ? "无法确认版本先后。" : "") + warning + "请确认使用所选发布版。"),
+                            Summary(diff)), "确认覆盖", "取消", 640)) return;
+                    }
+                    else
+                    {
+                        var hint = !forward ? "无法确认版本先后，请核对后继续。" : "保存前将备份原文件，保留独立的本地修改。";
+                        var resolved = await MergePreview(entry, target, hint);
+                        if (resolved == null) return;
+                        document = resolved;
+                    }
                 }
             }
             if (closing) return;
             catalog.Install(target, entry, document);
-            courseNotice = entry == null ? "已订阅，可在资源库离线打开。" : "已保存到原文件，可在资源库恢复上次版本。";
+            courseNotice = entry == null ? "已订阅，可在资源库离线打开。" : "已保存到原文件。";
             Draw();
         }
         catch (Exception ex) when (ManifestLibrary.FileProblem(ex))

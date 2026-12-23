@@ -10,13 +10,13 @@ public sealed class BimsaClient(ITransferBudget budget, HttpMessageHandler? hand
 
     public void Dispose() => http.Dispose();
 
-    internal async Task<string> Title(BimsaItem item, CancellationToken ct) =>
+    internal async Task<(string Title, string Folder)> Lecture(BimsaItem item, CancellationToken ct) =>
         ParsePage(await http.Page(item.Source, ct), item.Id);
 
     internal async Task<BimsaActivity> Activity(string folder, CancellationToken ct) =>
         BimsaActivity.Parse(folder, await http.Page(BimsaActivity.Source(folder), ct));
 
-    private static string ParsePage(string html, string id)
+    private static (string Title, string Folder) ParsePage(string html, string id)
     {
         // 播放器把同一活动的其他讲次也放在 list 中，只接受与当前 cid 同时匹配的那一项。
         var current = Regex.Match(html, @"(?m)^[ \t]*cid\s*=\s*([0-9]+)\s*;");
@@ -42,7 +42,7 @@ public sealed class BimsaClient(ITransferBudget budget, HttpMessageHandler? hand
             var title = Field("Title");
             if (title == "") title = Field("Activity");
             if (title == "") title = "BIMSA " + id;
-            return Field("Date") is { Length: > 0 } date ? $"{date} {title}" : title;
+            return (Field("Date") is { Length: > 0 } date ? $"{date} {title}" : title, Field("Folder"));
         }
         catch (JsonException)
         {
@@ -64,7 +64,7 @@ public sealed class BimsaClient(ITransferBudget budget, HttpMessageHandler? hand
         var url = item.Source;
         if (item.Video)
         {
-            await Title(item, ct);
+            await Lecture(item, ct);
             url = "https://bimsa.net" + Playback + item.FileName;
         }
         return await http.Fetch(url, item.FileName, item.Video ? "下载视频" : "下载课件",

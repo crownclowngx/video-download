@@ -51,13 +51,14 @@ public partial class MainWindow
                     actions.Children.Add(B("继续编辑", () => EditManifest(entry), "arrow", "soft"));
                 else
                 {
-                    if (entry.Working != null)
+                    if (!manifests.IsReadOnly(entry) && entry.Working != null)
                         actions.Children.Add(B("继续编辑", () => EditManifest(entry.Working), "arrow", "soft"));
-                    else if (entry.Previous != null)
+                    else if (!manifests.IsReadOnly(entry) && entry.Previous != null)
                         actions.Children.Add(B("", () => _ = RestorePrevious(entry), "history", "muted", "恢复上次保存前的版本"));
-                    actions.Children.Add(B("阅读", () => ReadManifest(entry), "lib", "soft"));
+                    var linked = entry.Installed?.Recommended == true && !manifests.IsReadOnly(entry);
+                    actions.Children.Add(B(linked ? "打开本地文件" : "阅读", () => ReadManifest(entry), "lib", "soft"));
                     actions.Children.Add(B("刷新", () => { manifests.Refresh(entry); UpdateList(); }, "retry", "muted"));
-                    actions.Children.Add(B("重新定位", () => _ = OpenManifest(entry), "folder", "muted"));
+                    if (!manifests.IsReadOnly(entry)) actions.Children.Add(B("重新定位", () => _ = OpenManifest(entry), "folder", "muted"));
                 }
                 if (group.Key == 1)
                     actions.Children.Add(B("", () => _ = ManageSubscription(entry), "settings", "muted", "管理订阅"));
@@ -108,6 +109,7 @@ public partial class MainWindow
     {
         if (refresh) manifests.Refresh(entry);
         openedManifest = entry;
+        publicationFilter = 0;
         readerExpanded.Clear();
         searchCollapsed.Clear();
         message = "";
@@ -123,6 +125,8 @@ public partial class MainWindow
     {
         openedManifest = entry;
         editor = new(entry);
+        editorExpanded.Clear();
+        editorQuery = "";
         lastField = null;
         detailScroll = null;
         showDetail = entry.Focus != null;
@@ -165,7 +169,7 @@ public partial class MainWindow
         ? (entry.Changed ? "编辑进度已暂存，尚未写回原文件" : "编辑原文件") + "   ·   " + entry.OriginalPath
         : entry.IsDraft
         ? "草稿已保存   ·   " + (entry.Changed ? "尚未导出" : "已导出")
-        : "本地文件   ·   " + entry.Source);
+        : (entry.Installed?.Recommended == true ? "推荐来源   ·   " : "本地文件   ·   ") + entry.Source);
 
     private Control ManifestFooter()
     {

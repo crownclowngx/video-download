@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using VideoDownload;
@@ -46,6 +47,12 @@ try
         && nodes[1].Address(true) == nodes[1].Url && nodes[6].Address(true) == null, "目录、标签、双地址、单地址和排期");
     var linked = ManifestFormat.Parse(ManifestFormat.Export(doc));
     var chapter = linked.Items[0];
+    Check(!Encoding.UTF8.GetString(ManifestFormat.Export(linked)).Contains("canEdit"), "清单不导出编辑能力");
+    Check(!chapter.BilibiliPublished, "已有大陆链接不推断发布状态");
+    chapter.BilibiliPublished = true;
+    Check(ManifestFormat.Parse(ManifestFormat.Export(linked)).Items[0].BilibiliPublished &&
+        new ManifestMerge(doc, doc, linked).Updated == 1, "发布状态导出、重读与版本差异");
+    chapter.BilibiliPublished = false;
     var page = chapter.Children!.Single(n => n.Type == "link");
     Check(chapter.Address(false) == "https://example.org/fluids/basics" &&
         chapter.Address(true) == "https://www.bilibili.com/video/BV1xx411c7mD" &&
@@ -137,6 +144,30 @@ try
     var backup = local.Location("backup.draft.json");
     restart.Backup(draft, backup);
     Check(other.Open(backup) is { IsDraft: true, Focus: "derivation" }, "独立恢复草稿");
+    var gitSource = local.Location("external.json");
+    var external = """
+        {
+          "schemaVersion": 1,
+          "id": "sample",
+          "title": "🔹示例",
+          "items": [
+            {
+              "id": "a",
+              "type": "group",
+              "title": "A",
+              "children": []
+            }
+          ]
+        }
+        """.ReplaceLineEndings("\n") + "\n";
+    File.WriteAllText(gitSource, external);
+    var gitRow = library.Open(gitSource);
+    var gitDraft = library.Edit(gitRow);
+    new ManifestEditor(gitDraft).Change(() => gitDraft.Document.Items[0].BilibiliPublished = true);
+    library.SaveOriginal(gitDraft);
+    Check(File.ReadAllText(gitSource).Contains("\"bilibiliPublished\": true"), "允许发布后补填地址");
+    library.Restore(gitRow);
+    Check(File.ReadAllText(gitSource) == external, "保留仓库 JSON 字段次序、换行和特殊字符");
     var deep = new ManifestEditor(library.Create());
     for (var i = 0; i < ManifestFormat.MaxDepth; i++) deep.Add("group");
     Reject(() => deep.Add("source"), "过深插入回滚");
@@ -165,7 +196,7 @@ try
     var temp = new TemporaryCleanup(workspace, new TemporaryDirectory());
     var sites = new Sites([new Books()], []);
     var resolver = new InputResolver(sites);
-    var downloads = new ManifestDownloads(shelf, sites, resolver, new SlmathOverview());
+    var downloads = new ManifestDownloads(shelf, sites, resolver, [new SlmathOverview()]);
     sites.All.Add(downloads.Id, downloads);
     var queue = new DownloadQueue(sites, workspace, temp);
     var demo = new DemoPublication();
@@ -233,6 +264,19 @@ try
         "SLMath 可单选并预览综合文档，无需解析视频");
     Click("关闭");
     Click("返回清单");
+    Click("编辑");
+    window.KeyPress(Key.F, RawInputModifiers.Control, PhysicalKey.F, null);
+    window.KeyRelease(Key.F, RawInputModifiers.Control, PhysicalKey.F, null);
+    Spin();
+    var finder = Field("查找目录名称");
+    Check(finder.IsFocused, "Ctrl+F 聚焦编辑目录");
+    finder.Text = "iDeO";
+    Spin();
+    window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+    window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+    Spin();
+    Check(Field("标题").Text == "视频 / Videos", "忽略英文大小写，回车定位到折叠章节");
+    Click("资源库");
     shelf.Remove(shelf.Entries.Single(e => e.Key == slmath.Key));
 
     // 短目录行离开视口时，带「展开全文」的长行陆续进入，逐格滚动不能被重新布局抵消。
@@ -268,6 +312,25 @@ try
     Click("阅读");
     Check(!Visible<SelectableTextBlock>().Any(), "首次阅读只显示顶层目录");
     Screen("manifest-reader");
+    Click("编辑发布信息 数学基础");
+    Field("大陆链接").Text = "bad";
+    Click("保存");
+    Check(Field("大陆链接").Text == "bad", "无效地址仍可继续修正");
+    Field("大陆链接").Text = "https://www.bilibili.com/video/BV1xx411c7mD?p=4";
+    Spin();
+    Check(Visible<CheckBox>().Single().IsChecked == true && !Visible<TextBlock>().Any(t => t.Text == "请填写有效的公开网页链接。"), "填入 B 站链接时标记发布");
+    Screen("manifest-publication");
+    Click("保存");
+    Check(ManifestFormat.Parse(File.ReadAllBytes(file)).Items[0].BilibiliPublished, "快捷修改写回打开的原路径");
+    var filter = Visible<ComboBox>().Single();
+    filter.SelectedIndex = 1;
+    Spin();
+    Check(!Visible<Button>().Any(b => AutomationProperties.GetName(b) == "编辑发布信息 连续介质与守恒律"), "仅显示已发布章节");
+    filter.SelectedIndex = 2;
+    Spin();
+    Check(!Visible<Button>().Any(b => AutomationProperties.GetName(b) == "编辑发布信息 数学基础"), "仅显示未发布章节");
+    filter.SelectedIndex = 0;
+    Spin();
     Visible<TextBox>().Single().Text = "控制体";
     Spin();
     Check(Visible<SelectableTextBlock>().Count() == 1, "按导读和标签筛选");
@@ -296,11 +359,20 @@ try
     Screen("manifest-reader-light");
     Click("切换主题");
     Click("编辑");
+    Check(!Visible<Button>().Any(b => AutomationProperties.GetName(b) == "质量守恒"), "编辑目录默认收起");
+    Click("展开 数学基础");
     Click("数学基础");
-    Check(Field("原版链接").Text == nodes[0].Url && Field("大陆链接").Text == nodes[0].MainlandUrl, "章节编辑显示两条链接");
+    Check(Field("原版链接").Text == nodes[0].Url && Field("大陆链接").Text!.EndsWith("p=4"), "章节编辑显示两条链接");
     Field("大陆链接").Text = "https://www.bilibili.com/video/BV1xx411c7mD?p=2";
     Click("撤销");
-    Check(Field("大陆链接").Text == nodes[0].MainlandUrl, "撤销章节大陆链接修改");
+    Check(Field("大陆链接").Text!.EndsWith("p=4"), "撤销章节大陆链接修改");
+    var flag = Visible<CheckBox>().Single();
+    flag.IsChecked = false;
+    flag.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+    Spin();
+    Check(Field("大陆链接").Text!.EndsWith("p=4"), "取消已发布保留链接");
+    Click("撤销");
+    Check(Visible<CheckBox>().Single().IsChecked == true, "发布状态可以撤销");
     Screen("manifest-chapter");
     Click("课前自测与阅读材料");
     Check(Field("网页链接").Text == nodes[3].Url && Field("大陆链接").Text == nodes[3].MainlandUrl,
@@ -308,7 +380,22 @@ try
     Click("切换主题");
     Screen("manifest-link");
     Click("切换主题");
+    Click("全部收起");
+    Field("查找目录名称").Text = "不存在的标题";
+    Spin();
+    Check(Visible<TextBlock>().Any(t => t.Text == "没有匹配的名称"), "无匹配提示");
+    Field("查找目录名称").Text = "守恒";
+    Spin();
+    Click("下一个匹配");
+    Check(Field("标题").Text == "连续介质与守恒律", "名称包含查找自动展开");
+    Click("下一个匹配");
+    Check(Field("标题").Text == "质量守恒", "下一项定位子节点");
+    Click("上一个匹配");
+    Check(Field("标题").Text == "连续介质与守恒律", "上一项定位父节点");
     Click("质量守恒");
+    Screen("manifest-search");
+    Click("清空查找");
+    Check(Visible<Button>().Any(b => AutomationProperties.GetName(b) == "质量守恒"), "清空查找保留选中路径");
     Screen("manifest-editor");
     Click("切换主题");
     Screen("manifest-editor-light");
@@ -327,6 +414,11 @@ try
     Click("切换主题");
     Screen("manifest-compact");
     Check(Field("标题").Text == "质量守恒定律", "主题和紧凑窗口保留编辑内容");
+    Click("大纲");
+    Field("查找目录名称").Text = "守恒定";
+    Spin();
+    Click("下一个匹配");
+    Check(Field("标题").Text == "质量守恒定律", "紧凑窗口查找直达表单");
     Click("大纲");
     Click("添加内容");
     Click("资源入口");
@@ -372,16 +464,43 @@ try
     Click("全部更新（1）");
     Check(subscriptions.Find(demo.Key)!.Document.Revision == "2", "批量更新按已安装版本核对");
     Click("打开");
+    Check(Visible<TextBlock>().Any(t => t.Text == "推荐清单 · 只读") &&
+        !Visible<Button>().Any(b => AutomationProperties.GetName(b) == "编辑"), "推荐清单只读");
+    var managed = subscriptions.Find(demo.Key)!;
+    Reject(() => shelf.Edit(managed), "应用管理的推荐副本不能直接编辑");
+    Screen("manifest-recommended");
+    Click("推荐课程库");
+    subscriptions.Configure(managed, null);
+    shelf.Remove(managed);
+    var gitPath = ui.Location("git-books.json");
+    File.Copy(managed.Source!, gitPath);
+    var gitEntry = shelf.Open(gitPath);
+    Click("检查更新");
+    Click("下载清单");
+    Visible<ComboBox>().Single().SelectedIndex = 1;
+    Click("继续");
+    Check(subscriptions.Find(demo.Key) == gitEntry, "推荐来源沿用明确关联的本地路径");
+    Click("打开");
+    Check(!Visible<Button>().Any(b => AutomationProperties.GetName(b) == "编辑"), "关联文件从推荐入口只读");
+    Click("推荐课程库");
+    Click("资源库");
+    Click("打开本地文件");
     Click("编辑");
     Click("清单信息");
     Field("标题").Text = "本地书单";
     Click("保存");
+    Check(ManifestFormat.Parse(File.ReadAllBytes(gitPath)).Title == "本地书单", "关联文件从本地入口直接保存");
+    Click("资源库");
     Click("推荐课程库");
     demo.Number++;
     Click("检查更新");
     Click("查看差异");
-    Click("确认更新");
-    Check(subscriptions.Find(demo.Key)!.Document is { Title: "本地书单", Revision: "3" }, "新版保留本地编辑");
+    Click("取消");
+    Check(ManifestFormat.Parse(File.ReadAllBytes(gitPath)).Title == "本地书单", "取消覆盖保留本地改动");
+    Click("查看差异");
+    Click("确认覆盖");
+    Check(ManifestFormat.Parse(File.ReadAllBytes(gitPath)) is { Title: "数学经典著作选读", Revision: "3" } &&
+        subscriptions.Find(demo.Key)!.Source == gitPath, "推荐更新覆盖原路径，不合并本地编辑");
     Click("资源库");
     Click("添加订阅");
     Field("课程源地址").Text = "invalid";
@@ -413,7 +532,7 @@ try
     Click("解析并预览");
     Visible<ComboBox>().Single().SelectedIndex = 1;
     Click("确认订阅");
-    Check(subscriptions.Find(demo.Key)?.Document.Title == "本地书单" && shelf.Entries.Count == 3, "重新关联保留原行和本地编辑");
+    Check(subscriptions.Find(demo.Key)?.Source == gitPath && shelf.Entries.Count == 3, "重新关联保留原行和本地编辑");
     Click("资源库");
     Click("新建清单");
     Click("添加章节");
