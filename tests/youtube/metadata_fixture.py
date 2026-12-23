@@ -32,6 +32,8 @@ assert not worker["restricted"](Exception("Sign in to confirm you're not a bot")
 assert worker["challenge"](Exception("Sign in to confirm you're not a bot"))
 assert not worker["restricted"](TimeoutError("timeout"))
 for message, expected in (("protected by a password", "password"), ("embed-only video", "embedding"),
+                          ("HTTP Error 429: Too Many Requests", "rate_limited"),
+                          ("connection timed out", "network"), ("not a bot", "challenge"),
                           ("only available to team members", "team"), ("timeout", "failed")):
     assert worker["error_code"](Exception(message + " private-value")) == expected
 page = "https://campus.example/lesson"

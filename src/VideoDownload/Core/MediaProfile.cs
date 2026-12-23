@@ -69,6 +69,7 @@ public sealed class MediaProfile
     }
 
     public MediaMode[] Modes { get; }
+    public MediaQualityChoice[]? QualityLimits { get; init; }
     public MediaModeProfile? For(MediaMode mode) => profiles.GetValueOrDefault(mode);
     public bool CanEmbedChapters(MediaMode mode) => For(mode)?.CanEmbedChapters == true;
     public MediaOptions Defaults => Effective(new(Mode: Modes[0]));

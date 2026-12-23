@@ -12,6 +12,10 @@ public class AppPreferences : IMediaToolSettings
     public string? MediaToolDirectory { get; set; }
     public int Parallel { get; set; } = 2;
     public int FilesPerJob { get; set; } = 2;
+    public Dictionary<string, int> SiteDownloadLimits { get; set; } = [];
+    public int DownloadLimit(ISite site) => site.DefaultDownloadLimit is int fallback
+        ? Math.Clamp(SiteDownloadLimits.GetValueOrDefault(site.Id, fallback), 1, 4)
+        : int.MaxValue;
     public int RangesPerFile { get; set; } = 2;
     public int InspectionParallel { get; set; } = 4;
     public bool SkipDownloaded { get; set; } = true;

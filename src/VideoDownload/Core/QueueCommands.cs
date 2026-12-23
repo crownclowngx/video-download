@@ -63,11 +63,12 @@ public sealed partial class DownloadQueue
     private QueueResult ResumeFiles(Entry[] files, bool restart)
     {
         if (files.Length == 0) return QueueResult.Stale;
-        var before = files.Select(f => (File: f, f.State, f.Restart, f.BatchPaused)).ToArray();
+        var before = files.Select(f => (File: f, f.State, f.Restart, f.BatchPaused, f.Failure)).ToArray();
         foreach (var file in files)
         {
             file.BatchPaused = false;
             file.Restart = restart;
+            file.Failure = FailureKind.Unknown;
             file.State = Status.Waiting;
         }
         var saved = workspace.TrySave();
@@ -78,8 +79,12 @@ public sealed partial class DownloadQueue
                 old.File.BatchPaused = old.BatchPaused;
                 old.File.State = old.State;
                 old.File.Restart = old.Restart;
+                old.File.Failure = old.Failure;
             }
         }
+        if (saved)
+            foreach (var file in files)
+                file.Error = "";
         Changed?.Invoke();
         return saved ? QueueResult.Applied : QueueResult.SaveFailed;
     }

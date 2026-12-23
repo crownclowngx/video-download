@@ -3,9 +3,9 @@ using Microsoft.Playwright;
 
 namespace VideoDownload.Providers;
 
-/// <summary>仅为本次用户发起的登录创建全新临时浏览环境。没有接收现有浏览器路径或用户配置的入口。</summary>
+/// <summary>仅使用应用创建并标记的专属环境。默认在登录结束时删除，复用须由站点显式启用。</summary>
 internal sealed class IsolatedEdge(LocalData data, string folder, Uri start, Uri home,
-    Func<string, string, bool> accepts)
+    Func<string, string, bool> accepts, bool retain = false)
 {
     private readonly string root = data.Location(folder);
 
@@ -20,6 +20,26 @@ internal sealed class IsolatedEdge(LocalData data, string folder, Uri start, Uri
     }
 
     private static bool Linked(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+
+    private IEnumerable<string> Profiles() => !retain || !Directory.Exists(root) || Linked(root)
+        ? [] : Directory.EnumerateFiles(root, "*.retained")
+            .Where(p => Guid.TryParseExact(Path.GetFileNameWithoutExtension(p), "N", out _) && !Linked(p));
+
+    internal bool HasProfile => Profiles().Any();
+
+    public void Forget()
+    {
+        if (!retain || !Directory.Exists(root)) return;
+        if (Linked(root)) throw new IOException("专用浏览器目录不允许链接。");
+        using var guard = new FileStream(Path.Combine(root, "profile.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+        foreach (var marker in Profiles().ToArray())
+        {
+            var pending = Path.ChangeExtension(marker, ".pending");
+            File.Move(marker, pending);
+            if (!Remove(pending)) throw new IOException("专用浏览器仍被占用，下次启动将重试清理。");
+        }
+    }
 
     // 仅回收本应用在此目录创建、且不再有登录操作占用的临时环境。
     internal void Recover()
@@ -54,14 +74,20 @@ internal sealed class IsolatedEdge(LocalData data, string folder, Uri start, Uri
         var edge = Edge();
         Directory.CreateDirectory(root);
         if (Linked(root)) throw new InvalidOperationException("专用浏览器目录不允许链接。");
+        using var guard = retain ? new FileStream(Path.Combine(root, "profile.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None) : null;
         Recover();
-        var profile = Path.Combine(root, Guid.NewGuid().ToString("N"));
-        var marker = profile + ".pending";
-        using var lease = new FileStream(marker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        var saved = Profiles().SingleOrDefault();
+        var marker = saved ?? Path.Combine(root, Guid.NewGuid().ToString("N") + ".pending");
+        var profile = Path.ChangeExtension(marker, null);
+        using var lease = new FileStream(marker, saved == null ? FileMode.CreateNew : FileMode.Open,
+            FileAccess.ReadWrite, FileShare.None);
+        bool keep = saved != null;
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (Directory.Exists(profile)) throw new InvalidOperationException("无法创建新的登录环境。");
+            if (Directory.Exists(profile) && (saved == null || Linked(profile)))
+                throw new InvalidOperationException("无法打开专用登录环境。");
             Directory.CreateDirectory(profile);
             // 交互期间只运行独立的官方浏览器，无调试端口、脚本或自动填写。
             var startInfo = new ProcessStartInfo(edge)
@@ -91,7 +117,7 @@ internal sealed class IsolatedEdge(LocalData data, string folder, Uri start, Uri
                 }
             }
             ct.ThrowIfCancellationRequested();
-            // 官网窗口完全关闭后仅在离线环境复用本次临时上下文，只请求本站根路径适用的数据。
+            // 官网窗口完全关闭后仅在离线环境交接，只请求本站根路径适用的数据。
             using var driver = await Playwright.CreateAsync();
             await using var context = await driver.Chromium.LaunchPersistentContextAsync(profile, new()
             {
@@ -109,6 +135,8 @@ internal sealed class IsolatedEdge(LocalData data, string folder, Uri start, Uri
                 if (c.Expires > 0) cookie.Expires = DateTimeOffset.FromUnixTimeSeconds((long)c.Expires).UtcDateTime;
                 if (!cookie.Expired) jar.Add(cookie);
             }
+            ct.ThrowIfCancellationRequested();
+            if (retain && jar.Count > 0) keep = true;
             return jar;
         }
         catch (Exception e) when (e is PlaywrightException or CookieException or System.ComponentModel.Win32Exception)
@@ -118,8 +146,10 @@ internal sealed class IsolatedEdge(LocalData data, string folder, Uri start, Uri
         finally
         {
             lease.Close();
-            for (int i = 0; i < 5 && !Remove(marker); i++)
-                await Task.Delay(150);
+            if (keep && saved == null) File.Move(marker, Path.ChangeExtension(marker, ".retained"));
+            if (!keep)
+                for (int i = 0; i < 5 && !Remove(marker); i++)
+                    await Task.Delay(150);
         }
     }
 }

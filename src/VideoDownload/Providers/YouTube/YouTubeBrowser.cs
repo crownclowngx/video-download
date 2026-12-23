@@ -2,7 +2,7 @@ using System.Net;
 
 namespace VideoDownload.Providers.YouTube;
 
-/// <summary>仅为本次用户发起的登录创建全新临时浏览环境。没有接收现有浏览器路径或用户配置的入口。</summary>
+/// <summary>仅在用户主动登录时打开拾流专用环境，不连接日常浏览器。</summary>
 internal sealed class YouTubeBrowser(LocalData data)
 {
     internal static readonly Uri Home = new("https://www.youtube.com/");
@@ -12,8 +12,11 @@ internal sealed class YouTubeBrowser(LocalData data)
         or "__Secure-1PSIDCC" or "__Secure-3PSIDCC";
 
     private readonly IsolatedEdge edge = new(data, "youtube-login", Home, Home,
-        (domain, name) => (domain is ".youtube.com" or "www.youtube.com" or ".www.youtube.com") && Allowed(name));
+        (domain, name) => (domain is ".youtube.com" or "www.youtube.com" or ".www.youtube.com") && Allowed(name),
+        retain: true);
 
+    internal bool HasProfile => edge.HasProfile;
+    internal void Forget() => edge.Forget();
     internal void Recover() => edge.Recover();
     internal Task<CookieContainer> Open(CancellationToken ct) => edge.Open(ct);
 }

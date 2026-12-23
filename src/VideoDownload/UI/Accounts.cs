@@ -32,23 +32,22 @@ public partial class MainWindow
     /// <summary>按已注册的站点能力显示账号与登录操作。</summary>
     private void Preferences()
     {
-        Control Limit(string label, int current, int max, Action<int> set, string unit = "")
+        Control Limit(string label, int current, int max, Action<int> set, string unit = "", bool schedule = false)
         {
             var values = Enumerable.Range(1, max).Select(v => v + unit).ToArray();
             return Col("*,Auto", T(label), ChooseIndex(values, Math.Clamp(current, 1, max) - 1, i =>
             {
-                var previous = (settings.Parallel, settings.FilesPerJob);
                 set(i + 1);
                 ApplyBudget();
-                if (workspaceRef.SavePreferences() && previous != (settings.Parallel, settings.FilesPerJob))
+                if (workspaceRef.SavePreferences() && schedule)
                     Dispatcher.UIThread.Post(queue.Pump);
             }));
         }
         var data = V(
             12,
             T("下载", 16, "Text", true),
-            Limit("同时下载的任务数", settings.Parallel, 5, n => settings.Parallel = n),
-            Limit("每个任务同时下载", settings.FilesPerJob, 4, n => settings.FilesPerJob = n, " 个文件"),
+            Limit("同时下载的任务数", settings.Parallel, 5, n => settings.Parallel = n, schedule: true),
+            Limit("每个任务同时下载", settings.FilesPerJob, 4, n => settings.FilesPerJob = n, " 个文件", true),
             Limit("每个文件并发分块", settings.RangesPerFile, 4, n => settings.RangesPerFile = n, " 块"),
             Limit("列表同时核对", settings.InspectionParallel, 6, n => settings.InspectionParallel = n, " 项"),
             Wrap("并发仅对支持的来源生效。遇到站点限流时，可调低分块数和核对数。", "SecondaryText", 12),
@@ -88,6 +87,10 @@ public partial class MainWindow
             Line(Pad(T("全部站点与账号", 16, "Text", true), 0, 12), true)
         );
         data.Margin = new Thickness(0, 0, 12, 0);
+        int position = 5;
+        foreach (var provider in sites.All.Values.Where(s => s.DefaultDownloadLimit != null))
+            data.Children.Insert(position++, Limit(provider.Name + " 跨任务同时下载",
+                settings.DownloadLimit(provider), 4, n => settings.SiteDownloadLimits[provider.Id] = n, " 个", true));
         var providers = sites.All.Values.Where(s => s is not Infrastructure.ILibraryCatalog);
         foreach (var site in providers.Select(s => s.Id).Union(sites.Accounts.Keys))
         {

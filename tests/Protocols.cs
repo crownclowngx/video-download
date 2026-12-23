@@ -312,6 +312,10 @@ try
         int calls = 0;
         stable.Inspection = (_, _) => { calls++; return Task.FromResult(new Availability()); };
         var registry = new Sites([stable], []);
+        var deferred = Session(Item("deferred", pdf with { InspectOnDownload = true }));
+        var offline = await Preflight.Check(deferred, dir, registry, workspace, default);
+        Check(offline is { UnknownSizes: 1, Ready.Count: 1 } && calls == 0
+            && offline.Ready[0].Output.Path.EndsWith(".pdf"), "独立资料站仅执行时查权限，预检仍确认固定后缀");
         var existing = plain.Ready.Single().Output with { Path = Path.Combine(dir, "stored.pdf") };
         File.WriteAllText(existing.Path, "test");
         var saved = new Entry(existing) { Length = 4, State = Status.Completed, PublishedWriteUtc = File.GetLastWriteTimeUtc(existing.Path) };

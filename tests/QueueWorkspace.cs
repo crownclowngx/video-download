@@ -28,6 +28,7 @@ try
     var initial = new Workspace(new WorkspaceFile(local), new OutputStorage());
     initial.Preferences.Dark = false;
     initial.Preferences.Limit = 8;
+    initial.Preferences.SiteDownloadLimits["docs"] = 1;
     initial.Preferences.MediaToolDirectory = "custom";
     initial.Data.ProfilePreferences["book"] = new(Format: "pdf");
     var running = FileAt("original", Status.Running);
@@ -40,7 +41,8 @@ try
     Check(resumed.Site == "library" && resumed.State == Status.Paused && resumed.Files.Single().Id == running.Id
         && resumed.Files.Single().Output.File.Site == "docs" && restored.Library.Items.Single().Site == "library"
         && restored.Data.PendingCleanup.Single() == cleanup && restored.OutputPreferences.ProfilePreferences["book"].Format == "pdf"
-        && !restored.Preferences.Dark && restored.Preferences.MediaToolDirectory == "custom" && restored.Preferences.Limit == 8,
+        && !restored.Preferences.Dark && restored.Preferences.MediaToolDirectory == "custom" && restored.Preferences.Limit == 8
+        && restored.Preferences.DownloadLimit(new Documents()) == 1,
         "当前快照重启恢复独立入口与处理方、任务、清理、收藏、分组偏好和设置");
     foreach (var list in new[] { "Library", "Jobs" })
     {
@@ -162,6 +164,38 @@ try
         && commits.Jobs.Last().Files.Single().Output == report.Ready.Single().Output
         && new Workspace(new WorkspaceFile(local), new OutputStorage()).Data.ProfilePreferences.Count == 1 && Commit(report) == QueueResult.Stale,
         "解除故障后按确认路径提交一次，偏好随任务保存");
+
+    foreach (var k in new[] { 1, 2, 4 })
+    {
+        var limiter = new Documents();
+        var limited = new Workspace(new MemoryStore(), new OutputStorage());
+        limited.Data.Parallel = 5;
+        limited.Data.FilesPerJob = 4;
+        limited.Data.SiteDownloadLimits["docs"] = k;
+        var scheduler = new DownloadQueue(new Sites([limiter], []), limited,
+            new TemporaryCleanup(limited, new TemporaryDirectory()));
+        for (int i = 0; i < 3; i++)
+            limited.Data.Jobs.Add(Bundle(Enumerable.Range(1, 3)
+                .Select(n => FileAt($"limit-{k}-{i}-{n}", Status.Waiting)).ToArray()));
+        var files = limited.Jobs.SelectMany(j => j.Files).ToList();
+        scheduler.Pump();
+        scheduler.Pump();
+        Check(files.Count(e => e.State == Status.Running) == k && files.Count(e => e.State == Status.Waiting) == 9 - k,
+            $"跨三个清单共享 {k} 个文档空位，重复调度不超发");
+        // 生产队列在 UI 上下文串行更新。无 UI 的测试按次放行后台结果。
+        for (int n = 0; n < k; n++)
+        {
+            var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Saved() => changed.TrySetResult();
+            scheduler.Changed += Saved;
+            limiter.Stops[n].SetResult();
+            await changed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            scheduler.Changed -= Saved;
+        }
+        scheduler.Pump();
+        Check(scheduler.Idle && files.All(e => e.State == Status.Paused) && limiter.Calls == k,
+            "资料站限流后待执行文件全部暂停，无额外请求");
+    }
 }
 finally { dir.Delete(true); }
 
@@ -182,12 +216,22 @@ sealed class TestStorage : IOutputStorage
 
 sealed class Documents : ISite
 {
+    public int? DefaultDownloadLimit => 2;
+    public bool SupportsParallelDownloads => true;
+    public readonly TaskCompletionSource[] Stops = Enumerable.Range(0, 4)
+        .Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+    public int Calls;
     public string Id => "docs";
     public string Name => "资料站";
     public bool Matches(string input) => true;
     public Task<Catalog> Resolve(string input, CancellationToken token) => throw new NotSupportedException();
     public Task<Availability> Inspect(Resource file, Options options, CancellationToken token) =>
         Task.FromResult(new Availability());
-    public Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
-        CancellationToken token) => throw new Exception("提交测试不得启动下载");
+    public async Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
+        CancellationToken token)
+    {
+        var index = Interlocked.Increment(ref Calls) - 1;
+        await Stops[index].Task.WaitAsync(token);
+        throw new SitePauseRequired("暂时限制访问");
+    }
 }

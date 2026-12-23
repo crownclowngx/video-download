@@ -51,14 +51,23 @@ if (args is ["--browser"])
     try
     {
         using var driver = await Playwright.CreateAsync();
-        await using var context = await driver.Chromium.LaunchPersistentContextAsync(dir.FullName,
+        Task<IBrowserContext> OpenProfile() => driver.Chromium.LaunchPersistentContextAsync(dir.FullName,
             new() { Channel = "msedge", Headless = true, Offline = true, ChromiumSandbox = true,
                 ServiceWorkers = ServiceWorkerPolicy.Block, Timeout = 20000 });
-        await context.AddCookiesAsync([new() { Name = "synthetic", Value = "fixture",
-            Url = "https://accounts.google.com/" }]);
-        if ((await context.CookiesAsync(["https://www.youtube.com/"])).Count != 0)
-            throw new Exception("跨站点数据未隔离");
-        Console.WriteLine("PASS 临时 Edge 离线交接，跨站点数据隔离");
+        const string home = "https://www.youtube.com/";
+        await using (var context = await OpenProfile())
+        {
+            await context.AddCookiesAsync([new() { Name = "synthetic", Value = "fixture",
+                Url = "https://accounts.google.com/" }]);
+            if ((await context.CookiesAsync([home])).Count != 0)
+                throw new Exception("跨站点数据未隔离");
+            await context.AddCookiesAsync([new() { Name = "local-test", Value = "fixture", Url = home,
+                Expires = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds() }]);
+        }
+        await using var reopened = await OpenProfile();
+        if ((await reopened.CookiesAsync([home])).Single().Name != "local-test")
+            throw new Exception("专属环境未保留合成的本站数据");
+        Console.WriteLine("PASS 临时 Edge 离线交接、关闭后重开与跨站点数据隔离");
     }
     finally { dir.Delete(true); }
     return;
@@ -93,13 +102,13 @@ try
         using var transfer = YouTubeTransfer.Create(budget);
         var media = new MediaTools(local,workspace.Preferences);
         var extractor = new MediaExtractor(channel);
-        var site = new YouTubeSite(extractor,transfer,media,account);
+        var site = new YouTubeSite(extractor,transfer,media,workspace.Storage,account);
         var input = "https://www.youtube.com/watch?v=DTi8wZ1a1TA";
         if (args is ["--restricted"])
         {
             input = await PrivateLink(token);
             if (!site.Matches(input)) throw new InvalidDataException();
-            var guest = new YouTubeSite(extractor,transfer,media);
+            var guest = new YouTubeSite(extractor,transfer,media,workspace.Storage);
             try
             {
                 await guest.Resolve(input,token);
@@ -226,7 +235,7 @@ sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
         File.WriteAllBytes(path, seed);
         var server = new RotationChecks();
         using var store = new YouTubeLogin(data, server, server);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         var ct = stop.Token;
         using (var first = new YouTubeAccount(store))
         {
@@ -238,9 +247,10 @@ sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
             Check(await first.Validate(ct) && !File.ReadAllBytes(path).SequenceEqual(seed)
                 && !Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("fixture"), "仅持久化合规轮换项并保留加密");
             using var transfer = YouTubeTransfer.Create(new Bandwidth());
-            var site = new YouTubeSite(new MediaExtractor(server), transfer, new MediaTools(data, new Workspace(new WorkspaceFile(data), new OutputStorage()).Preferences), first);
+            var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
+            var site = new YouTubeSite(new MediaExtractor(server), transfer, new MediaTools(data, workspace.Preferences), workspace.Storage, first);
             for (var i = 0; i < 2; i++)
-                await Reject<ExtractionException>(() => site.Resolve("https://www.youtube.com/watch?v=A_1-3456789", ct));
+                await Reject<SitePauseRequired>(() => site.Resolve("https://www.youtube.com/watch?v=A_1-3456789", ct));
             Check(server.grants == 2 && server.sent.Count == 1 && first.Account != null, "解析使用轮换结果，短时复用且人机验证不注销");
         }
         using var restored = new YouTubeAccount(store);
@@ -266,16 +276,30 @@ sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
         await Reject<InvalidDataException>(() => restored.Validate(ct));
         server.Add(No + "g-recaptcha");
         await Reject<ExtractionException>(() => restored.Validate(ct));
-        Check(restored.Account == "等待官网复验" && File.ReadAllBytes(path).SequenceEqual(rotated),
+        Check(restored.Account == "需要官网确认" && File.ReadAllBytes(path).SequenceEqual(rotated),
             "二次复验断网、状态矛盾和人机验证都不改写或删除身份");
         server.Add(Yes, $"SID=fixture-again; Domain=youtube.com; Path=/; Expires={DateTimeOffset.UtcNow.AddDays(1):R}; Secure");
         Check(await restored.Validate(ct) && !File.ReadAllBytes(path).SequenceEqual(rotated),
             "运行中恢复网络后按官网 Expires 再次轮换");
         server.Add(No);
         server.Add(No);
-        Check(!await restored.Validate(ct) && restored.Account == null && !File.Exists(path)
+        var beforeNegative = File.ReadAllBytes(path);
+        Check(!await restored.Validate(ct) && restored.Account == "需要官网确认" && !File.Exists(path)
+            && File.ReadAllBytes(path + ".suspended").SequenceEqual(beforeNegative)
             && server.sent.TakeLast(2).All(x => x == "SID=fixture-again"),
-            "官网连续两次明确否定才注销");
+            "连续否定后隔离原密文，停止发送授权");
+        var profile = data.Location(Path.Combine("youtube-login", Guid.NewGuid().ToString("N")));
+        Directory.CreateDirectory(profile);
+        File.WriteAllText(profile + ".retained", "");
+        var unowned = Directory.CreateDirectory(data.Location("youtube-login/unrelated"));
+        using (var quarantined = new YouTubeAccount(store))
+        {
+            Check(quarantined.Account == "需要官网确认" && !await quarantined.Validate(ct) && Directory.Exists(profile),
+                "重启不复用隔离身份，保留专属浏览器供用户确认");
+            quarantined.Logout();
+            Check(quarantined.Account == null && !File.Exists(path + ".suspended") && !Directory.Exists(profile)
+                && Directory.Exists(unowned.FullName), "主动退出清理隔离密文和应用标记的专属环境");
+        }
         File.WriteAllBytes(path, seed);
         using var last = new YouTubeAccount(store);
         var late = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -290,7 +314,7 @@ sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
         var log = File.ReadAllText(data.Location("youtube-login.jsonl"));
         Check(damaged.Account == null && File.Exists(path) && !log.Contains("fixture") && !log.Contains("SID")
             && !log.Contains("LOGGED_IN") && !log.Contains("youtube.com")
-            && new[] { "RestoreFailed", "LocalExpired", "Rotated", "Negative", "Verified", "SignedOut",
+            && new[] { "RestoreFailed", "LocalExpired", "Rotated", "Negative", "Verified", "ConfirmationRequired",
                 "NetworkError", "Challenge", "Uncertain", "Logout" }.All(x => log.Contains(x)),
             "诊断区分读取失败、过期和复验结果，不含凭据、地址、页面或异常原文");
     }

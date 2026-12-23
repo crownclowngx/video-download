@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Web;
+using VideoDownload.Infrastructure;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
@@ -7,13 +8,14 @@ using VideoDownload.Infrastructure.Network;
 namespace VideoDownload.Providers.YouTube;
 
 public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransfer transfer, MediaTools media,
-    YouTubeAccount? account = null, bool playlists = false, bool acceptNew = true) : ISite
+    IOutputStorage storage, YouTubeAccount? account = null, bool playlists = false, bool acceptNew = true)
+    : ISite, IManifestFileSource
 {
     public const string SiteId = "youtube";
     public string Id => SiteId;
     public string Name => "YouTube";
-    public bool SupportsParallelInspection => true;
     public bool SupportsParallelDownloads => true;
+    public int? DefaultDownloadLimit => 2;
     public bool StableOutputs => true;
     internal static readonly ExtractionScope ItemScope = new("Youtube", [
         "https://www.youtube.com/watch", "https://www.youtube.com/youtubei/",
@@ -34,7 +36,8 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
 
     private static readonly OutputProfile Profile = new("avc-aac", Media: new([
         new(MediaMode.VideoAndAudio, Containers: [new("mp4", "MP4", "mp4")])
-    ]));
+    ]) { QualityLimits = [new(1080, "上限 1080p"), new(720, "上限 720p"), new(480, "上限 480p"),
+        new(360, "上限 360p"), new(240, "上限 240p"), new(144, "上限 144p")] });
 
     // 公开单条首次显示样本时消费一次解析所得的规格摘要。不会缓存媒体地址，也不跨会话复用。
     private readonly ConditionalWeakTable<Resource, FirstSample> samples = new();
@@ -72,11 +75,52 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
     private static Resource Video(string id) =>
         new(SiteId, "v1:video:" + id, "视频", "mp4", id, "个视频", "video") { Profile = Profile };
 
+    private static Resource ListedVideo(string id) =>
+        Video(id) with { DeferSample = true, InspectOnDownload = true };
+
+    public Resource? DescribeFile(string input) =>
+        acceptNew && ListEntry.Parse(input) == null && Parse(input) is { } id ? ListedVideo(id) : null;
+
+    internal static bool IsPlaylist(string input) => ListEntry.Parse(input) is { Current: null };
+
     private static string IdOf(ResourceRef file) =>
         file.Site == SiteId && file.Key.StartsWith("v1:video:", StringComparison.Ordinal) && ValidId(file.Key[9..])
             ? file.Key[9..] : throw new InvalidDataException("无法识别原视频，请重新解析链接。");
 
-    private async Task<Tracks> Read(string id, CancellationToken ct)
+    private readonly SemaphoreSlim playback = new(1, 1);
+    private sealed record Pause(string Message, bool RequiresConfirmation);
+    private volatile Pause? lastPause;
+
+    private Task<Tracks> Read(string id, CancellationToken ct) => Read(id, lastPause, ct);
+
+    // 排队和退避中的请求属于启动时的同一轮。收到站点限制后整轮停止，手动继续才启动新一轮。
+    private async Task<Tracks> Read(string id, Pause? previous, CancellationToken ct)
+    {
+        await playback.WaitAsync(ct);
+        try
+        {
+            if (lastPause is { } paused && !ReferenceEquals(previous, paused))
+                throw new SitePauseRequired(paused.Message, paused.RequiresConfirmation);
+            return await ReadOnce(id, ct);
+        }
+        catch (Exception e) when (e is ExtractionException { Error: ExtractionError.Challenge
+            or ExtractionError.Unverified or ExtractionError.RateLimited }
+            or HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests })
+        {
+            var pause = e switch
+            {
+                ExtractionException { Error: ExtractionError.Challenge } =>
+                    new Pause("YouTube 要求人机验证，请从设置打开专用浏览器确认账号后手动继续。", true),
+                ExtractionException { Error: ExtractionError.Unverified } => new Pause(e.Message, true),
+                _ => new Pause("YouTube 限制了请求频率，请稍后手动继续。", false)
+            };
+            lastPause = pause;
+            throw new SitePauseRequired(pause.Message, pause.RequiresConfirmation);
+        }
+        finally { playback.Release(); }
+    }
+
+    private async Task<Tracks> ReadOnce(string id, CancellationToken ct)
     {
         var page = new Uri(Watch(id));
         Task<PlaybackItem> Guest() => extractor.Item(ItemScope, page, ct);
@@ -125,11 +169,37 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
         if (!new MediaContainer("mp4", "mp4").MatchesPath(output.Path))
             throw new InvalidDataException("请重新确认 MP4 成品路径。");
 
-        async Task<Pair> ResolvePair() => (await Read(id, token)).Select(output.Options)
-            ?? throw new InvalidDataException(Specification);
+        var previous = lastPause;
+        async Task<Pair> ResolvePair()
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                progress.Report(new(attempt == 0 ? "正在解析播放地址" : $"正在重试解析（{attempt}/2）",
+                    Recovery: Recovery.Bytes));
+                try
+                {
+                    return (await Read(id, previous, token)).Select(output.Options)
+                        ?? throw new InvalidDataException(Specification);
+                }
+                catch (Exception e) when (attempt < 2 && !token.IsCancellationRequested &&
+                    e is ExtractionException { Error: ExtractionError.Timeout or ExtractionError.Network }
+                        or HttpRequestException { StatusCode: null or >= System.Net.HttpStatusCode.InternalServerError }
+                        or OperationCanceledException { InnerException: TimeoutException })
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(2 << attempt), token);
+                }
+            }
+        }
         var pair = await ResolvePair();
+        storage.CheckDirectory(work, pair.Bytes > long.MaxValue / 2 ? long.MaxValue : pair.Bytes * 2);
         var tools = await media.Ensure(progress, token);
-        var inputs = await transfer.Fetch(work, pair, ResolvePair, allowRestart, progress, token);
+        string[] inputs;
+        try { inputs = await transfer.Fetch(work, pair, ResolvePair, allowRestart, progress, token); }
+        catch (SitePauseRequired e)
+        {
+            lastPause = new(e.Message, e.RequiresConfirmation);
+            throw;
+        }
         progress.Report(new("核对独立音视频轨", pair.Bytes, pair.Bytes, Recovery.Step));
         // 防止误标的合轨整片被映射成单轨。工具只接收本地 ISO BMFF 输入。
         foreach (var input in inputs)

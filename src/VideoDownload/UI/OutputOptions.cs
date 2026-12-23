@@ -46,7 +46,8 @@ public partial class MainWindow
             else
                 s.Override(target, value);
             message = "";
-            Inspect(value);
+            if (sample.File!.InspectOnDownload) Draw();
+            else Inspect(value);
         }
         void ChangeMedia(MediaOptions media) => Change(new(Media: media));
         void Row(string label, Control value) => rows.Add(Col("*,Auto", T(label), value));
@@ -102,7 +103,8 @@ public partial class MainWindow
                         var next = nodes.FirstOrDefault(n => n.Id == id);
                         var probe = next ?? nodes.FirstOrDefault(n => !s.HasOverride(n)) ?? first;
                         var value = next == null ? profile.Effective(s.Batch(file)) : s.For(next);
-                        _ = Run("正在核对可用选项…", ct => InspectSample(s, probe, value, ct));
+                        if (probe.File!.InspectOnDownload) Draw();
+                        else _ = Run("正在核对可用选项…", ct => InspectSample(s, probe, value, ct));
                     }));
             if (target == null)
             {
@@ -124,7 +126,8 @@ public partial class MainWindow
             rows.Add(B("恢复统一设置", () =>
             {
                 s.Override(target, null);
-                Inspect(s.Batch(file));
+                if (sample.File!.InspectOnDownload) Draw();
+                else Inspect(s.Batch(file));
             }, "", "accent"));
 
         if (profile.Media is { } capabilities && intent.Media is { } o)
@@ -132,7 +135,7 @@ public partial class MainWindow
             var choices = info?.Media;
             if (o.Mode != MediaMode.Audio)
             {
-                var qualities = choices?.Qualities ?? [];
+                var qualities = choices?.Qualities ?? capabilities.QualityLimits ?? [];
                 if (qualities.Length > 0 || o.QualityLimit > 0)
                     Row("视频清晰度", Pick(qualities.Select(q => q.Limit).Prepend(0), o.QualityLimit,
                         limit => limit == 0 ? "最佳可用"
@@ -192,6 +195,8 @@ public partial class MainWindow
                 }
             }
         }
+        if (sample.File!.InspectOnDownload)
+            rows.Add(Wrap("排到该文件时再核对权限、实际规格和所需空间。", "SecondaryText", 12));
         if (!current || info?.Access == Access.Unknown)
             rows.Add(B("核对可用选项", () => Inspect(intent), "", "accent"));
         if (!current || info == null)

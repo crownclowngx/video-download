@@ -297,6 +297,8 @@ public partial class MainWindow
     private Control JobRow(Job job)
     {
         var state = job.State;
+        var hold = state == Status.Paused ? job.Files.FirstOrDefault(e => e.State == Status.Paused &&
+            e.Failure is FailureKind.SiteLimit or FailureKind.SiteConfirmation) : null;
         var color =
             state == Status.Running ? "Accent"
             : state is Status.Failed or Status.Login or Status.Restart ? "Error"
@@ -350,6 +352,8 @@ public partial class MainWindow
             var (name, button, icon) = state switch
             {
                 Status.Waiting => ("等待中", "优先", "arrow"),
+                Status.Paused when hold?.Failure == FailureKind.SiteConfirmation => ("需要官网确认", "继续", "play"),
+                Status.Paused when hold?.Failure == FailureKind.SiteLimit => ("站点限流", "继续", "play"),
                 Status.Paused => ("已暂停", "继续", "play"),
                 Status.Login => ("需要登录", "登录", "link"),
                 Status.Restart => ("需重新下载", "重下", "retry"),
@@ -389,6 +393,8 @@ public partial class MainWindow
             count.Text = known ? $"{ratio:P0}" : $"{done}/{job.Files.Count}";
             note.Text = active.Length > 1 ? $"同时下载 {active.Length} 个文件" : Remaining(now) ?? (
                 state == Status.Waiting ? "等待空闲位置"
+                : hold?.Failure == FailureKind.SiteConfirmation ? "请在设置中确认账号"
+                : hold?.Failure == FailureKind.SiteLimit ? "稍后手动继续"
                 : p?.Received > 0 ? "已保存 " + Bytes(p.Received)
                 : "查看任务详情"
             );

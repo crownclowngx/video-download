@@ -159,7 +159,11 @@ Click("返回设置");
 Expect("每个任务同时下载");
 Expect("每个文件并发分块");
 Expect("列表同时核对");
+Expect("测试站点 跨任务同时下载");
 if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-dark");
+SelectValue("4 个");
+if (workspace.Data.SiteDownloadLimits.GetValueOrDefault("test") != 4) throw new Exception("站点上限未保存");
+SelectValue("2 个");
 SelectValue("3 个文件");
 SelectValue("4 块");
 SelectValue("6 项");
@@ -912,6 +916,7 @@ sealed class FixtureAuth(string site = "test") : IAuthProvider
 
 sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : ISite
 {
+    public int? DefaultDownloadLimit => Id == "test" ? 2 : null;
     public bool SupportsParallelDownloads => Id == "test";
     public int ManualChecks { get; private set; }
     public int? PauseAfter { get; set; }

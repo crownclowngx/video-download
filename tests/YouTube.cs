@@ -12,6 +12,8 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using VideoDownload;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure;
+using VideoDownload.Manifests;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
@@ -40,7 +42,7 @@ try
     var budget = new Meter(bandwidth);
     int ranges = 2;
     using var transfer = live ? YouTubeTransfer.Create(budget) : new YouTubeTransfer(budget, fixture, () => ranges);
-    var site = new YouTubeSite(live ? new MediaExtractor(channel) : fixture, transfer, media);
+    var site = new YouTubeSite(live ? new MediaExtractor(channel) : fixture, transfer, media, workspace.Storage);
     var sites = new Sites([site], [], new(WebInputs.Candidates, null, site.Id));
     var resolver = new InputResolver(sites);
     var queue = new DownloadQueue(sites, workspace, temp);
@@ -55,14 +57,97 @@ try
     if (!live)
     {
         await Lists();
+        await Courses();
         await Failures();
     }
     Desktop();
 
+    async Task Courses()
+    {
+        var catalogSite = new YouTubeSite(fixture, transfer, media, workspace.Storage, playlists: true);
+        var registry = new Sites([catalogSite], [], new(WebInputs.Candidates, null, catalogSite.Id));
+        var inputs = new InputResolver(registry);
+        var shelf = new ManifestLibrary(new ManifestFiles(local));
+        var downloads = new ManifestDownloads(shelf, registry, inputs, [new YouTubeOverview()]);
+        registry.All.Add(downloads.Id, downloads);
+        var before = fixture.Items;
+        var path = local.Location("course.json");
+        File.WriteAllText(path, """
+            {"schemaVersion":1,"id":"yt","title":"暑期课程","revision":"v1","items":[
+              {"id":"year","type":"group","title":"2026 年","children":[
+                {"id":"course","type":"group","title":"流体力学","url":"https://www.youtube.com/playlist?list=PLdemo",
+                 "description":"课程简介","children":[
+                  {"id":"first","type":"source","title":"第一讲","url":"https://youtu.be/test0000001"},
+                  {"id":"second","type":"source","title":"第二讲","description":"00:18:00 讲师","url":"https://www.youtube.com/watch?v=test0000002"}
+                ]}]}]}
+            """);
+        var entry = shelf.Open(path);
+        async Task<Selection> Open(ShelfEntry origin, ManifestNode item)
+        {
+            var input = ManifestDownloads.Request(origin, item, false);
+            return new(((ResolvedInput)await inputs.Resolve(input, ct)).Catalog);
+        }
+        var course = entry.Document.Items[0].Children![0];
+        var all = await Open(entry, course);
+        var plan = await Preflight.Check(all, root, registry, workspace, ct);
+        Check(!all.HasPendingResolution() && plan is { Ready.Count: 3, UnknownSizes: 2 } &&
+            catalogSite.DescribeFile(source + "&list=PLdemo") == null && fixture.Items == before,
+            "离线列出两讲和综合资料，带播放列表的入口不折成单条");
+        var single = await Open(entry, course.Children![0]);
+        var files = single.Plan(root);
+        var summary = files.Single(p => p.Output.Path.EndsWith("综合.md"));
+        var preview = await downloads.Preview(summary.Node.File!, summary.Output.Options, ct);
+        Check(files.Count == 2 && summary.Output == plan.Ready.First().Output &&
+            preview?.Text is { } md && md.Contains("课程简介") && md.Contains("第二讲") && md.Contains("00:18:00 讲师")
+            && md.Contains("watch?v=test0000002") && md.Contains("2026 年"), "单讲附带整门课的目录、原址与说明");
+        single.Select(summary.Node.Id);
+        var report = await Preflight.Check(single, root, registry, workspace, ct);
+        var courseQueue = new DownloadQueue(registry, workspace, temp);
+        Check(report.Ready.Count == 1 && courseQueue.CommitSelection(single, report, root) == QueueResult.Applied,
+            "单独提交综合.md");
+        await RunOne(courseQueue, courseQueue.Jobs.Last().Files.Single());
+        Check(File.ReadAllText(summary.Output.Path) == preview!.Text && fixture.Items == before &&
+            (await Preflight.Check(all, root, registry, workspace, ct)).Downloaded == 1,
+            "综合资料预览与发布一致，同课程版本跳过已发布说明");
+        workspace.Data.Jobs.Clear();
+        if (args is ["--manifest", var inputPath, ..])
+        {
+            var original = shelf.Open(Path.GetFullPath(inputPath));
+            var title = original.Document.Items.First();
+            var topic = title.Children!.First(g => g.Title.StartsWith("湍流燃烧"));
+            int videos = 0, summaries = 0;
+            foreach (var group in original.Document.Items.Prepend(topic))
+            {
+                var watch = Stopwatch.StartNew();
+                var picked = await Open(original, group);
+                var result = await Preflight.Check(picked, root, registry, workspace, ct);
+                var count = result.Ready.Count(p => p.Output.File.Site == catalogSite.Id);
+                var notes = result.Ready.Count - count;
+                Check(!picked.HasPendingResolution() && fixture.Items == before && result.Problems.Count == 0,
+                    $"离线核对 {count} 个视频、{notes} 份说明，耗时 {watch.ElapsedMilliseconds} ms");
+                if (group == topic)
+                {
+                    if (count != 15 || notes != 1) throw new Exception("专题范围不符");
+                    if (args.Length == 3)
+                    {
+                        var note = result.Ready.Single(p => p.Output.File.Site == downloads.Id);
+                        using var dest = new StreamWriter(new FileStream(args[2], FileMode.CreateNew));
+                        dest.Write((await downloads.Preview(note.Node.File!, note.Output.Options, ct))!.Text);
+                    }
+                    continue;
+                }
+                if (group == title && count != 58) throw new Exception("年度范围不符");
+                videos += count;
+                summaries += notes;
+            }
+            Check(videos == 813 && summaries > 0, $"完整清单 {videos} 条、{summaries} 份课程说明，未联网");
+        }
+    }
+
     async Task Lists()
     {
         using var account = new YouTubeAccount(_ => Task.FromResult<IYouTubeSession>(new Session(fixture)));
-        var enabled = new YouTubeSite(fixture, transfer, media, account, playlists: true);
+        var enabled = new YouTubeSite(fixture, transfer, media, workspace.Storage, account, playlists: true);
         var registry = new Sites([enabled], [account]);
         const string list = "https://www.youtube.com/playlist?list=PLexample";
         Check(enabled.Matches(list) && !enabled.Matches(list.Replace("PLexample","RDexample"))
@@ -80,11 +165,11 @@ try
         await selection.ResolveSelected(ct);
         var planned = selection.Plan(root);
         var check = await Preflight.Check(selection, root, registry, workspace, ct);
-        Check(check.Ready.Count == 3 && fixture.Items == 3 && planned.SequenceEqual(check.Ready)
+        Check(check.Ready.Count == 3 && fixture.Items == 0 && check.UnknownSizes == 3 && planned.SequenceEqual(check.Ready)
             && check.Ready.Select(x => x.Output.Options.Media!.QualityLimit).SequenceEqual([0,0,360])
             && catalog.Title == "示例课程" && rootNode.Title == catalog.Title
             && check.Ready.Last().Output.Path.EndsWith(Path.Combine("示例课程","005 第五项.mp4")),
-            "100 项选 1、2、5，只查三条，单项覆盖和目录一致");
+            "100 项选 1、2、5，入队前零次取流，单项覆盖和目录一致");
         selection.Folders.Clear();
         selection.Numbered = false;
         var flat = await Preflight.Check(selection, root, registry, workspace, ct);
@@ -94,9 +179,9 @@ try
         selection.Numbered = true;
         fixture.Fault = "one-denied";
         var partial = await Preflight.Check(selection,root,registry,workspace,ct);
-        Check(partial.Problems.Count == 1 && partial.Ready.Count == 2 && partial.LoginSites.Contains(enabled.Id)
-            && partial.Ready.All(x => x.Node != nodes[1]) && selection.Plan(root).SequenceEqual(planned),
-            "单项受限保留问题与用户原选择，仅列出两份可供确认的成品");
+        Check(partial.Problems.Count == 0 && partial.Ready.SequenceEqual(planned) && fixture.Items == 0
+            && (await registry.Inspect(nodes[1].File!, selection.For(nodes[1]), ct)).Access == Access.Required,
+            "自动提交延后取址，用户主动检查时仍可识别需要登录的单项");
         fixture.Fault = "second";
         await Reject<LoginRequired>(() => selection.Expand(rootNode, ct));
         fixture.Fault = "drift";
@@ -121,8 +206,8 @@ try
             "整表单页完成，隐藏第 70 项并用原列表名建目录");
         var beforeCheck = fixture.Items;
         var fullCheck = await Preflight.Check(whole, root, registry, workspace, ct);
-        Check(fullCheck.Problems.Count == 0 && fullCheck.Ready.SequenceEqual(all) && fixture.Items == beforeCheck + 69,
-            "整表只预检有标题的 69 项");
+        Check(fullCheck.Problems.Count == 0 && fullCheck.Ready.SequenceEqual(all) && fixture.Items == beforeCheck
+            && fullCheck.UnknownSizes == 69, "整表本地预检 69 项，不取播放地址");
         fixture.Fault = "hidden-boundary";
         var afterHidden = await enabled.Resolve(source.Replace(id, Fixture.Id(1)) + "&list=PLexample&index=100", ct);
         Check(new Selection(afterHidden).Plan(root).Single().Node.Number == "100"
@@ -237,7 +322,7 @@ try
                 && !f.Reason.Contains("private-value"), "拒绝且不改道 " + invalidKind);
         }
         fixture.Fault = "";
-        var disabled = new YouTubeSite(fixture, transfer, media, acceptNew: false);
+        var disabled = new YouTubeSite(fixture, transfer, media, workspace.Storage, acceptNew: false);
         Check(!disabled.Matches(url) && !disabled.ExtractInputs("分享 " + url).Any()
             && (await disabled.Resolve(source, ct)).Source == source, "停用新输入时已绑定入口可重开");
         var catalog = await site.Resolve(url, ct);
@@ -284,7 +369,7 @@ try
         fixture.Fault = "expire";
         var before = fixture.Items;
         using var fresh = new YouTubeTransfer(budget, new Forward(fixture), () => 1);
-        await new YouTubeSite(fixture, fresh, media).Download(output, work, false, new Progress<Transfer>(), ct);
+        await new YouTubeSite(fixture, fresh, media, workspace.Storage).Download(output, work, false, new Progress<Transfer>(), ct);
         Check(fixture.Items == before + 2 && fixture.Starts.Take(2).All(n => n == 524288)
             && File.Exists(output.Path), "重建处理方后只取缺块，403 释放后刷新，源变化要求确认");
         var requests = fixture.Starts.Count;
@@ -444,11 +529,13 @@ try
                 bandwidth.Configure(4, 0, 4);
                 workspace.Data.Jobs.Add(group);
                 fixture.Fault = "wait";
+                var atStart = fixture.Items;
                 queue.Pump();
                 queue.Pump();
                 Check(group.Files.Select(f => f.State).SequenceEqual([Status.Running, Status.Running, Status.Waiting]),
                     "同一任务同时执行两个文件，重复调度不会重入");
                 Until(() => group.Files.Take(2).All(f => f.Progress?.Received > 0), "两个文件并行传输", 15);
+                Check(fixture.Items == atStart + 2, "下载位已满时第三条不取址");
                 queue.Pause(group);
                 Until(() => queue.Idle && group.Files.All(f => f.State == Status.Paused), "整组暂停", 15);
                 Check(budget.Active == 0, "整组暂停后释放配额");
@@ -457,6 +544,21 @@ try
                 Until(() => group.Finished != null && queue.Idle, "并行发布", 30);
                 Check(group.Files.All(f => f.State == Status.Completed && File.Exists(f.Output.Path))
                     && workspace.Data.PendingCleanup.Count == 0, "整组恢复自动补位，三份独立发布并完成清理");
+                workspace.Data.SiteDownloadLimits[site.Id] = 1;
+                var limited = new Job { Title = "限流测试", Source = source, Site = site.Id, Directory = root,
+                    Files = group.Files.Select(f => new Entry(f.Output with { Path = f.Output.Path + ".new.mp4" })).ToList() };
+                workspace.Data.Jobs.Add(limited);
+                foreach (var fault in new[] { "challenge", "rate" })
+                {
+                    fixture.Fault = fault;
+                    var start = fixture.Items;
+                    if (limited.State == Status.Paused) queue.Resume(limited, Status.Paused);
+                    queue.Pump();
+                    Until(() => queue.Idle && limited.Files.All(f => f.State == Status.Paused), "站点暂停", 10);
+                    var copy = new Workspace(new WorkspaceFile(local), new OutputStorage()).Jobs.Last();
+                    Check(fixture.Items == start + 1 && copy.Files.All(f => f.State == Status.Paused &&
+                        f.Error.Contains(fault == "challenge" ? "官网" : "频率")), "站点暂停不继续扫描，重启保留原因 " + fault);
+                }
             }
         }
         finally { window.Close(); Dispatcher.UIThread.RunJobs(); }
@@ -539,6 +641,8 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
     public Task<PlaybackItem> Item(ExtractionScope scope, Uri page, CancellationToken ct)
     {
         Interlocked.Increment(ref Items);
+        if (Fault == "challenge") throw new ExtractionException(ExtractionError.Challenge);
+        if (Fault == "rate") throw new ExtractionException(ExtractionError.RateLimited);
         if (Fault is "restricted" or "noaccess" || Fault == "one-denied" && page.Query.EndsWith(Id(2)))
             throw new ExtractionException(ExtractionError.Restricted);
         if (scope.Extractor != "Youtube" || page.Query.Contains("private-value")) throw new Exception("请求越界");

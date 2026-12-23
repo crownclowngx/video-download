@@ -84,7 +84,7 @@ public sealed partial class YouTubeSite
                 if (string.IsNullOrWhiteSpace(item.Title)) continue;
                 nodes.Add(new($"entry:{item.Id}:{occurrence}", item.Title)
                 {
-                    File = Video(item.Id) with { DeferSample = true },
+                    File = ListedVideo(item.Id),
                     Number = position.ToString("D3")
                 });
             }

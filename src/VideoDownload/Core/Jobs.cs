@@ -20,7 +20,11 @@ public enum Status
 }
 
 // 仅保存本地定义的失败类别，未知类别按任务状态给出提示。
-internal enum FailureKind { Unknown = 0, Network = 1, DiskFull = 2, AccessDenied = 3, InvalidData = 4 }
+internal enum FailureKind
+{
+    Unknown = 0, Network = 1, DiskFull = 2, AccessDenied = 3, InvalidData = 4,
+    SiteLimit = 5, SiteConfirmation = 6
+}
 
 /// <summary>
 /// 队列的最小执行和补下单位，Id 同时用于定位私有暂存目录。
@@ -43,6 +47,8 @@ public sealed class Entry(Output output)
         get => field ?? State switch
         {
             Status.Login => "请登录后继续。",
+            Status.Paused when Failure == FailureKind.SiteLimit => "站点限制了请求频率，请稍后手动继续。",
+            Status.Paused when Failure == FailureKind.SiteConfirmation => "请先在官网确认访问状态，再手动继续。",
             Status.Restart => "当前文件需从头下载。",
             Status.Failed => Failure switch
             {

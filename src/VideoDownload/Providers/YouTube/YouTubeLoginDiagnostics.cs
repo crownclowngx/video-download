@@ -5,8 +5,8 @@ namespace VideoDownload.Providers.YouTube;
 internal enum LoginEvent
 {
     Missing, RestoreFailed, Restored, LocalExpired, LoggedIn, Verified, Rotated,
-    Negative, SignedOut, Uncertain, NetworkError, Challenge, Denied, ToolUnverified,
-    NoPersistentCookies, SaveFailed, Logout
+    Negative, Uncertain, NetworkError, Challenge, Denied, ToolUnverified,
+    NoPersistentCookies, SaveFailed, Logout, ConfirmationRequired
 }
 
 // 只允许固定事件、时间和汇总计数进入本地诊断。诊断失败不得改变登录结果。

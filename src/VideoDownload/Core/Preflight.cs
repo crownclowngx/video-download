@@ -113,7 +113,10 @@ public sealed class Preflight
                 {
                     skipped[i] = history.Match(output);
                     if (skipped[i] == OutputHistory.MatchKind.None)
-                        results[i] = await sites.Inspect(node.File, output.Options, token);
+                        results[i] = node.File.InspectOnDownload && sites.All.ContainsKey(site)
+                            ? new Availability(Extension: node.File.Profile?.Choice(output.Options)?.Extension
+                                ?? node.File.Extension)
+                            : await sites.Inspect(node.File, output.Options, token);
                 }
                 lock (finished)
                 {

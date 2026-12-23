@@ -43,6 +43,8 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
         var occupied = jobs.Count(j => j.Active != null);
         var maxJobs = Math.Clamp(workspace.Data.Parallel, 1, 5);
         var maxFiles = Math.Clamp(workspace.Data.FilesPerJob, 1, 4);
+        var counts = jobs.SelectMany(j => j.Files).Where(e => e.State == Status.Running)
+            .GroupBy(e => e.Output.File.Site).ToDictionary(g => g.Key, g => g.Count());
         // 先给每个任务一次机会，再给已有任务补位。调低上限不会中断在途文件。
         for (int round = 0; round < maxFiles; round++)
         {
@@ -53,13 +55,17 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
                 var active = job.Files.Where(e => e.State == Status.Running).ToArray();
                 if (active.Length != round || round == 0 && occupied >= maxJobs)
                     continue;
-                var file = job.Files.FirstOrDefault(e => e.State == Status.Waiting);
+                var file = job.Files.FirstOrDefault(e => e.State == Status.Waiting &&
+                    (!sites.All.TryGetValue(e.Output.File.Site, out var owner)
+                        || counts.GetValueOrDefault(owner.Id) < workspace.Data.DownloadLimit(owner)));
                 if (file == null || running.ContainsKey(file.Id))
                     continue;
                 if (round > 0 && (active.Any(e => e.Output.File.Site != file.Output.File.Site)
                     || sites.All.GetValueOrDefault(file.Output.File.Site)?.SupportsParallelDownloads != true))
                     continue;
                 if (round == 0) occupied++;
+                var handler = file.Output.File.Site;
+                counts[handler] = counts.GetValueOrDefault(handler) + 1;
                 _ = Run(job, file);
             }
         }
@@ -266,6 +272,16 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
                 entry.Progress?.Recovery == Recovery.Restart ? Status.Restart : Status.Paused;
             if (entry.State == Status.Restart)
                 entry.Error = "当前文件需从头下载。";
+        }
+        catch (SitePauseRequired e)
+        {
+            foreach (var other in Jobs.SelectMany(j => j.Files).Where(f => f == entry ||
+                f.State == Status.Waiting && f.Output.File.Site == entry.Output.File.Site))
+            {
+                other.State = Status.Paused;
+                other.Failure = e.RequiresConfirmation ? FailureKind.SiteConfirmation : FailureKind.SiteLimit;
+                other.Error = e.Message;
+            }
         }
         catch (LoginRequired e)
         {

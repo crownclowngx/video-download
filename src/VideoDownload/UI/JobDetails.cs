@@ -239,7 +239,7 @@ public partial class MainWindow
             };
             if (running || file.State == Status.Paused && file.Progress?.Received > 0)
                 info.Children.Add(FileProgress(file, status));
-            if (blocked && file.Error.Length > 0)
+            if ((blocked || file.State == Status.Paused) && file.Error.Length > 0)
                 info.Children.Add(Wrap(file.Error, "Error", 13));
             if (file.State is Status.Failed or Status.Paused)
                 actions.Children.Add(B("重试", () =>

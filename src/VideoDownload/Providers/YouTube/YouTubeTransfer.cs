@@ -233,7 +233,7 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                 if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Gone or HttpStatusCode.Unauthorized)
                     throw new Expired();
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
-                    throw new InvalidOperationException("站点限制了请求频率，请稍后手动继续。");
+                    throw new SitePauseRequired("站点限制了请求频率，请稍后手动继续。");
                 if ((int)response.StatusCode >= 500)
                     throw new HttpRequestException();
                 var headers = response.Content.Headers;

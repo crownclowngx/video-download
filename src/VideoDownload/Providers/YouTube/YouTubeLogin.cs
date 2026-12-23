@@ -10,6 +10,15 @@ public sealed class YouTubeLogin(LocalData data, IExtractionChannel channel, Htt
 {
     private readonly YouTubeBrowser browser = new(data);
     private readonly string file = data.Location("youtube.session");
+    private string Suspended => file + ".suspended";
+    internal bool NeedsConfirmation
+    {
+        get
+        {
+            try { return File.Exists(Suspended) || browser.HasProfile; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+    }
     internal readonly YouTubeLoginDiagnostics Diagnostics = new(data);
     private readonly HttpClient verifier = new(handler ?? new HttpClientHandler
     {
@@ -56,7 +65,21 @@ public sealed class YouTubeLogin(LocalData data, IExtractionChannel channel, Htt
     {
         File.Delete(file);
         File.Delete(file + ".new");
+        File.Delete(Suspended);
+        if (reason == LoginEvent.Logout) browser.Forget();
         Diagnostics.Record(reason);
+    }
+
+    // 官网连续否定后隔离整份密文。重开也不再签发授权，只有用户主动确认才能换入新会话。
+    internal void Invalidate(IYouTubeSession session)
+    {
+        if (((Session)session).Jar.GetCookies(YouTubeBrowser.Home).Count == 0)
+        {
+            Clear(LoginEvent.LocalExpired);
+            return;
+        }
+        if (File.Exists(file)) File.Move(file, Suspended, true);
+        Diagnostics.Record(LoginEvent.ConfirmationRequired);
     }
 
     internal void Save(IYouTubeSession session)
@@ -78,6 +101,7 @@ public sealed class YouTubeLogin(LocalData data, IExtractionChannel channel, Htt
         {
             LocalData.Atomic(file, ProtectedData.Protect(raw, "Shiliu/YouTube/v1"u8.ToArray(),
                 DataProtectionScope.CurrentUser));
+            File.Delete(Suspended);
             active.SavedJar = active.Jar;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
@@ -91,8 +115,6 @@ public sealed class YouTubeLogin(LocalData data, IExtractionChannel channel, Htt
     internal void LoggedIn(IYouTubeSession session) => Diagnostics.Record(LoginEvent.LoggedIn, ((Session)session).Jar);
 
     internal bool CanReuse(IYouTubeSession session) => DateTime.UtcNow < ((Session)session).RefreshBy;
-    internal LoginEvent InvalidReason(IYouTubeSession session) =>
-        ((Session)session).Jar.GetCookies(YouTubeBrowser.Home).Count == 0 ? LoginEvent.LocalExpired : LoginEvent.SignedOut;
 
     private async Task<CookieContainer?> Check(CookieContainer jar, CancellationToken ct)
     {
@@ -134,7 +156,7 @@ public sealed class YouTubeLogin(LocalData data, IExtractionChannel channel, Htt
                 if (next == null)
                 {
                     owner.Diagnostics.Record(LoginEvent.Negative, Jar);
-                    await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct);
                     next = await owner.Check(Jar, ct);
                 }
                 ct.ThrowIfCancellationRequested();

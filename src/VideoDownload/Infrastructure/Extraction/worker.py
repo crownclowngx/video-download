@@ -133,6 +133,10 @@ def error_code(error):
     text = str(error).casefold()
     if challenge(error):
         return "challenge"
+    if "http error 429" in text or "too many requests" in text or "rate limit exceeded" in text:
+        return "rate_limited"
+    if any(s in text for s in ("timed out", "connection reset", "temporary failure in name resolution")):
+        return "network"
     if "protected by a password" in text or "video password" in text:
         return "password"
     if "embed-only video" in text or "cannot be played here" in text:

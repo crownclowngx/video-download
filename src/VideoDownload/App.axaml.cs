@@ -86,12 +86,13 @@ public partial class App : Application
                 .AddSingleton<IAuthProvider, VimeoAccount>()
                 .AddSingleton<ISite>(p => new YouTubeSite(p.GetRequiredService<IMediaExtractor>(),
                     p.GetRequiredService<YouTubeTransfer>(), p.GetRequiredService<MediaTools>(),
-                    p.GetRequiredService<YouTubeAccount>(), playlists: true))
+                    p.GetRequiredService<IOutputStorage>(), p.GetRequiredService<YouTubeAccount>(), playlists: true))
                 .AddSingleton(new InputRouting(WebInputs.Candidates, Specialized: [YouTubeSite.SiteId]))
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()
                 .AddSingleton<IManifestOverview, SlmathOverview>()
                 .AddSingleton<IManifestOverview, BimsaOverview>()
+                .AddSingleton<IManifestOverview, YouTubeOverview>()
                 .AddSingleton<ManifestDownloads>()
                 .AddSingleton<DownloadQueue>()
                 .AddSingleton<MainWindow>();

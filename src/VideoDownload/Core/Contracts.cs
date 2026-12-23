@@ -27,6 +27,8 @@ public record Resource(
     [JsonIgnore] public OutputProfile? Profile { get; init; }
     [JsonIgnore] public bool Media => Profile?.Media != null;
     [JsonIgnore] public bool DeferSample { get; init; }
+    // 成品后缀已确定，执行时由处理方在写入前核对权限、实际规格和空间。
+    [JsonIgnore] public bool InspectOnDownload { get; init; }
     [JsonIgnore] public bool Previewable { get; init; }
 }
 
@@ -209,6 +211,12 @@ public class LoginRequired(string reason, string? site = null) : Exception(reaso
 
 public class RestartRequired(string reason) : Exception(reason);
 
+/// <summary>处理方暂时不接受新任务。暂停同一处理方的待执行文件，等待用户手动继续。</summary>
+public sealed class SitePauseRequired(string reason, bool requiresConfirmation = false) : Exception(reason)
+{
+    public bool RequiresConfirmation { get; } = requiresConfirmation;
+}
+
 /// <summary>
 /// 公共流程只依赖识别、目录、预检和执行四个操作。站点内部可以自行组合解析器与下载策略。
 /// Inspect 不创建输出文件。Download 接收的 Output.Path 是暂存路径，返回时应已完成成品校验。
@@ -226,6 +234,8 @@ public interface ISite
     bool SupportsParallelInspection => false;
     /// <summary>同一任务中的独立文件是否可以同时传输。</summary>
     bool SupportsParallelDownloads => false;
+    /// <summary>声明跨任务的文件并发上限默认值，未声明时只受任务设置限制。</summary>
+    int? DefaultDownloadLimit => null;
     /// <summary>同一资源、规格和后缀的成品是否可跨路径判重。</summary>
     bool StableOutputs => false;
     Task<Availability> Inspect(Resource file, Options options, CancellationToken token);
@@ -289,6 +299,11 @@ public sealed class Sites
         catch (LoginRequired e)
         {
             info = new(Access.Required, e.Message, LoginSite: e.Site);
+        }
+        catch (SitePauseRequired) when (file.InspectOnDownload)
+        {
+            // 用户主动逐项检查时停止整轮请求，避免把站点限制当作单项失败继续扫描。
+            throw;
         }
         catch (Exception e) when (!token.IsCancellationRequested)
         {
