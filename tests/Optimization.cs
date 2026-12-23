@@ -255,6 +255,48 @@ try
     using(var pair=complete.GetAwaiter().GetResult())
         Check(pair.Frames==100 && File.Exists(pair.Frame(99)),"非零起点真实截取 10 秒并对齐 100 帧预览");
     Check(!Directory.Exists(complete.Result.Folder),"预览目录已释放");
+    const int crash=unchecked((int)0xc0000409);
+    var intel=new Adapter(0,"Intel(R) Arc(TM) 130T GPU",false,"test");
+    const string summary="""
+        [2026-12-23 09:52:05] [info] Video processed successfully
+
+        ====== Video2X Processing summary ======
+        Video file processed: input.mkv
+        Total frames processed: 150
+        Total time taken: 00:01:11
+        Average processing speed: 2.11 FPS
+        Output written to: 测试 output.mp4
+        """;
+    const string summaryTarget="测试 output.mp4";
+    Check(EngineHost.CompletedFrames(crash,intel,summary,"input.mkv",summaryTarget)==150 &&
+        EngineHost.CompletedFrames(1,intel,summary,"input.mkv",summaryTarget)==null &&
+        EngineHost.CompletedFrames(crash,intel with {Name="AMD"},summary,"input.mkv",summaryTarget)==null &&
+        EngineHost.CompletedFrames(crash,intel,summary,"input.mkv","other.mp4")==null &&
+        EngineHost.CompletedFrames(crash,intel,summary,"other.mkv",summaryTarget)==null &&
+        EngineHost.CompletedFrames(crash,intel,summary.Replace("successfully","failed"),"input.mkv",summaryTarget)==null &&
+        EngineHost.CompletedFrames(crash,intel,summary.Replace("150","0"),"input.mkv",summaryTarget)==null,
+        "仅 Intel 指定退出码、成功摘要与当前输出匹配时才进入复核");
+    engine.FramesToVerify=150;
+    var recoveredPreview=processor.Compare(scanned.Result.Files.Single(),new Recipe(),"test",2,new Progress<Reading>(),default);
+    Until(()=>recoveredPreview.IsCompleted);
+    using(var pair=recoveredPreview.GetAwaiter().GetResult())
+        Check(pair.Frames==100,"退出异常后逐帧复核输入和输出，保留完整试片");
+    engine.TrimAt=149;
+    var incomplete=processor.Compare(scanned.Result.Files.Single(),new Recipe(),"test",2,new Progress<Reading>(),default);
+    Until(()=>incomplete.IsCompleted);
+    Check(incomplete.Exception?.GetBaseException() is EnvironmentFailure,"即使时长误差在容限内也拒绝缺帧试片");
+    engine.FramesToVerify=149;
+    var shortPreview=processor.Compare(scanned.Result.Files.Single(),new Recipe(),"test",2,new Progress<Reading>(),default);
+    Until(()=>shortPreview.IsCompleted);
+    Check(shortPreview.Exception?.GetBaseException() is EnvironmentFailure,"FFV1 试片帧数也必须与原始片段一致");
+    engine.FramesToVerify=engine.TrimAt=178;
+    var stage=Path.Combine(dir,"重新校验.mp4");
+    var direct=processor.Process(scanned.Result.Files.Single(),new Recipe(),"test",stage,new Progress<Reading>(),default);
+    Until(()=>direct.IsCompleted);
+    direct.GetAwaiter().GetResult();
+    Check(File.Exists(stage),"H.264 直读的两帧差额与解码重排延迟一致，校验后封装");
+    engine.TrimAt=null;
+    engine.FramesToVerify=null;
     var devices=EngineHost.ParseDevices("0. Intel\n Type: Integrated GPU\n3. NVIDIA RTX\n Type: Discrete GPU\n Device ID: 0x1234");
     var discrete=new Engine("","",devices).Pick(new Recipe());
     Check(discrete.Id==3 && discrete.Identity.Contains("0x1234"),"优先选择独显，保留真实设备号和身份");
@@ -314,12 +356,15 @@ sealed class CpuFixture(string directory):IVideoEngine
         p.WaitForExit();
         if(p.ExitCode!=0)throw new IOException("测试 FFmpeg 失败");
     }
-    public async Task<double> Encode(Binding e,Recipe recipe,string input,string output,IProgress<Reading> progress,CancellationToken ct)
+    public long? FramesToVerify;
+    public int? TrimAt;
+    public async Task<EncodeResult> Encode(Binding e,Recipe recipe,string input,string output,IProgress<Reading> progress,CancellationToken ct)
     {
         Runs++;
         if(Block){ Entered=true;await Task.Delay(Timeout.Infinite,ct); }
         progress.Report(new("优化中",.5,15));
-        await Task.Run(()=>Run(["-i",input,"-vf","scale=640:360","-an","-c:v","libx264",output]),ct);
-        return 15;
+        var filter=TrimAt is int end?$"trim=end_frame={end},scale=640:360":"scale=640:360";
+        await Task.Run(()=>Run(["-i",input,"-vf",filter,"-an","-c:v","libx264",output]),ct);
+        return new(FramesToVerify);
     }
 }

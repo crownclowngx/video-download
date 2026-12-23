@@ -113,6 +113,46 @@ public sealed class ClipProcessor(IVideoEngine host, MediaTools media, ClipScrat
         return new(path, relative, file.Length, modified, width, height, seconds, fps, audio.Length, convertAudio, subtitles);
     }
 
+    private async Task Encode(MediaSession tools, Binding engine, Recipe recipe, string input, string output,
+        IProgress<Reading> progress, CancellationToken ct)
+    {
+        var result = await host.Encode(engine, recipe, input, output, progress, ct);
+        if (result.FramesToVerify is not long frames) return;
+
+        progress.Report(new("Video2X 退出异常，正在逐帧校验", .999));
+        async Task<long> CountFrames(string path)
+        {
+            var report = await tools.Run("ffmpeg", ["-nostdin","-v","error","-xerror","-stats_period","3600",
+                "-progress","pipe:1","-protocol_whitelist","file","-i",path,"-map","0:V:0",
+                "-fps_mode","passthrough","-f","null","-"], ct);
+            var lines = report.Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries);
+            var count = lines.LastOrDefault(s => s.StartsWith("frame=", StringComparison.Ordinal));
+            if (lines.LastOrDefault() != "progress=end" || count == null ||
+                !long.TryParse(count.AsSpan(6), NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+                throw new InvalidDataException();
+            return n;
+        }
+        try
+        {
+            if (frames > 0 && await CountFrames(output) == frames)
+            {
+                var difference = await CountFrames(input) - frames;
+                if (difference == 0) return;
+                // 6.4.0 直读 H.264 时末尾可能少解码器重排缓冲中的帧。FFV1 试片没有此延迟。
+                if (difference is > 0 and <= 3)
+                {
+                    var stream = await tools.Run("ffprobe", ["-v","error","-protocol_whitelist","file",
+                        "-select_streams","V:0","-show_entries","stream=codec_name,has_b_frames","-of","json",input], ct);
+                    var video = JsonNode.Parse(stream)?["streams"]?[0];
+                    if (video?["codec_name"]?.ToString() == "h264" && Value(video["has_b_frames"]) == difference)
+                        return;
+                }
+            }
+        }
+        catch (InvalidDataException) { /* 解码出错时按工具故障暂停后续任务。 */ }
+        throw new EnvironmentFailure("Video2X 异常退出后未通过逐帧校验，请更新显卡驱动并重新试片。");
+    }
+
     public async Task Process(Clip clip, Recipe recipe, string engineKey, string staging, IProgress<Reading> progress, CancellationToken ct)
     {
         await gpu.WaitAsync(ct);
@@ -128,7 +168,7 @@ public sealed class ClipProcessor(IVideoEngine host, MediaTools media, ClipScrat
             clip.Check();
             await Guard(staging, async token =>
             {
-                await host.Encode(engine, recipe, clip.Source, video, progress, token);
+                await Encode(tools, engine, recipe, clip.Source, video, progress, token);
                 Space(staging, new FileInfo(video).Length + Capacity.Margin);
             }, ct);
             progress.Report(new("封装与校验", .999));
@@ -177,7 +217,7 @@ public sealed class ClipProcessor(IVideoEngine host, MediaTools media, ClipScrat
             await Guard(source, token => tools.Run("ffmpeg", ["-nostdin","-v","error","-ss", Num(Math.Clamp(start,0,Math.Max(0,clip.Seconds-10))),
                 "-protocol_whitelist","file","-i",clip.Source,"-t","10","-map","0:V:0","-c:v","ffv1","-an",source],token),ct);
             var timer = Stopwatch.StartNew();
-            await Guard(result, token => host.Encode(engine, recipe, source, result, progress, token), ct);
+            await Guard(result, token => Encode(tools, engine, recipe, source, result, progress, token), ct);
             var speed = clip.Fps > 0 ? duration * clip.Fps / timer.Elapsed.TotalSeconds : 0;
             var output = await Probe(tools, result, "", ct);
             if (output.Width != clip.Width * recipe.Scale || output.Height != clip.Height * recipe.Scale ||

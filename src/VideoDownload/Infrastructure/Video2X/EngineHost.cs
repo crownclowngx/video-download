@@ -32,13 +32,16 @@ public sealed class OptimizationStore(LocalData local) : IOptimizationStore
     public void Save(List<Batch> batches) => LocalData.Atomic(path, JsonSerializer.SerializeToUtf8Bytes(batches));
 }
 
+// 非空时进程在写完文件后异常退出，调用方必须独立验证输入和输出。
+public readonly record struct EncodeResult(long? FramesToVerify);
+
 public interface IVideoEngine
 {
     string DirectoryPath { get; }
     Task<Engine> Inspect(string? directory, CancellationToken ct);
     Task Select(string path, CancellationToken ct);
     Task<Binding> Prepare(Recipe r, CancellationToken ct);
-    Task<double> Encode(Binding binding, Recipe recipe, string input, string output,
+    Task<EncodeResult> Encode(Binding binding, Recipe recipe, string input, string output,
         IProgress<Reading> progress, CancellationToken ct);
 }
 
@@ -89,10 +92,10 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
         foreach (var name in new[] { "libvideo2x.dll", "avcodec-61.dll", "ncnn.dll",
             "librealcugan-ncnn-vulkan.dll", "librealesrgan-ncnn-vulkan.dll" })
             Require(path, name);
-        var version = (await Invoke(path, ["-V"], null, ct)).Trim();
+        var version = (await Invoke(path, ["-V"], null, ct)).Text.Trim();
         if (!version.Equals("Video2X version 6.4.0", StringComparison.Ordinal))
             throw new InvalidDataException("请使用 Video2X 6.4.0 命令行版。");
-        var list = await Invoke(path, ["-l"], null, ct);
+        var list = (await Invoke(path, ["-l"], null, ct)).Text;
         var devices = ParseDevices(list);
         if (devices.Length == 0) throw new InvalidOperationException("没有找到 Vulkan 设备，请检查显卡和驱动。");
         return new(path, "6.4.0", devices);
@@ -172,26 +175,45 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
         return args;
     }
 
-    public async Task<double> Encode(Binding binding, Recipe recipe, string input, string output,
+    public async Task<EncodeResult> Encode(Binding binding, Recipe recipe, string input, string output,
         IProgress<Reading> progress, CancellationToken ct)
     {
         var args = Arguments(binding, recipe, input, output);
         var clock = Stopwatch.StartNew();
-        double last = 0, speed = 0;
-        await Invoke(binding.Engine.Directory, args, line =>
+        double last = 0;
+        var run = await Invoke(binding.Engine.Directory, args, line =>
         {
             var m = Frame.Match(line);
             if (!m.Success || !double.TryParse(m.Groups[1].Value, out var n) ||
                 !double.TryParse(m.Groups[2].Value, out var total)) return;
             if (clock.Elapsed.TotalMilliseconds - last < 240) return;
             last = clock.Elapsed.TotalMilliseconds;
-            double.TryParse(m.Groups[3].Value, CultureInfo.InvariantCulture, out speed);
+            double.TryParse(m.Groups[3].Value, CultureInfo.InvariantCulture, out var speed);
             progress.Report(new("优化中", total > 0 ? Math.Clamp(n / total, 0, .999) : 0, speed));
-        }, ct, recipe.Hardware);
-        return speed;
+        }, ct, (binding.Device, input, output, recipe.Hardware));
+        return run.Encoding;
     }
 
-    private static async Task<string> Invoke(string path, List<string> args, Action<string>? line, CancellationToken ct, bool hardware = false)
+    // Intel Vulkan 驱动可能在 Video2X 6.4.0 写出完整摘要后崩溃。退出码本身不能证明成功。
+    public static long? CompletedFrames(int exitCode, Adapter device, string stdout, string input, string output)
+    {
+        if (exitCode != unchecked((int)0xc0000409) ||
+            !device.Name.Contains("Intel", StringComparison.OrdinalIgnoreCase)) return null;
+        var lines = stdout.Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries);
+        const string prefix = "Total frames processed: ";
+        if (lines.Length < 7 || !lines[^7].EndsWith("[info] Video processed successfully", StringComparison.Ordinal)
+            || lines[^6] != "====== Video2X Processing summary ======"
+            || lines[^5] != "Video file processed: " + input
+            || !lines[^4].StartsWith(prefix, StringComparison.Ordinal)
+            || !lines[^3].StartsWith("Total time taken: ", StringComparison.Ordinal)
+            || !lines[^2].StartsWith("Average processing speed: ", StringComparison.Ordinal)
+            || lines[^1] != "Output written to: " + output) return null;
+        return long.TryParse(lines[^4].AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture,
+            out var frames) && frames > 0 ? frames : null;
+    }
+
+    private static async Task<(string Text, EncodeResult Encoding)> Invoke(string path, List<string> args,
+        Action<string>? line, CancellationToken ct, (Adapter Device, string Input, string Output, bool Hardware)? job = null)
     {
         var exe = Path.Combine(path, "video2x.exe");
         if (!File.Exists(exe)) throw new EnvironmentFailure("找不到 video2x.exe，请在设置 → 外部工具中选择目录。");
@@ -233,7 +255,9 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
             if (!ct.IsCancellationRequested) throw new EnvironmentFailure("设备检测超时，请检查 Vulkan 驱动和运行库。");
             throw;
         }
-        var result = await stdout + await stderr;
+        var log = await stdout;
+        var result = log + await stderr;
+        ct.ThrowIfCancellationRequested();
         if (process.ExitCode != 0)
         {
             if (Regex.IsMatch(result, "no space left|disk full", RegexOptions.IgnoreCase))
@@ -242,9 +266,14 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
                 throw new InvalidDataException("无法解码，请检查输入视频。");
             if (process.ExitCode == unchecked((int)0xc0000135) || process.ExitCode == unchecked((int)0xc0000139))
                 throw new EnvironmentFailure("运行库缺失或版本过低，请更新 Visual C++ v14 x64 运行库并核对完整工具目录。");
+            if (job is {} encode &&
+                CompletedFrames(process.ExitCode, encode.Device, log, encode.Input, encode.Output) is long frames)
+                return (result, new(frames));
+            if (process.ExitCode == unchecked((int)0xc0000409))
+                throw new EnvironmentFailure("Video2X 异常退出 (0xC0000409)，请更新显卡驱动并重新试片。");
             throw new EnvironmentFailure($"Video2X 退出码 {process.ExitCode}，请检查 Vulkan 驱动、显存和模型。" +
-                (hardware ? "硬件编码不可用时请切换为软件编码后重新试片。" : ""));
+                (job?.Hardware == true ? "硬件编码不可用时请切换为软件编码后重新试片。" : ""));
         }
-        return result;
+        return (result, default);
     }
 }
