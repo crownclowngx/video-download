@@ -28,6 +28,7 @@
     <EmbeddedResource Include="../../design/assets/wave.svg" LogicalName="wave" />
     <EmbeddedResource Include="../../design/tokens.json" LogicalName="tokens" />
     <EmbeddedResource Include="Infrastructure/Extraction/worker.py" LogicalName="extraction.worker" />
+    <EmbeddedResource Include="Infrastructure/Extraction/xiaohongshu.py" LogicalName="extraction.xiaohongshu" />
     <EmbeddedResource Include="Infrastructure/Extraction/runtime.json" LogicalName="extraction.runtime" />
     <EmbeddedResource Include="Infrastructure/Extraction/requirements.txt" LogicalName="extraction.pins" />
   </ItemGroup>

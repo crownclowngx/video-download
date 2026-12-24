@@ -41,7 +41,7 @@ public interface IMediaExtractor
 public enum ExtractionError
 {
     Missing, Integrity, Version, InvalidData, Blocked, Unsupported, Failed, Timeout, Limit,
-    Restricted, Challenge, Password, Embedding, Team, Unverified, RateLimited, Network
+    Restricted, Challenge, Password, Embedding, Team, Unverified, RateLimited, Network, Unavailable, NotVideo
 }
 
 public sealed class ExtractionException(ExtractionError error) : Exception(error switch
@@ -53,6 +53,8 @@ public sealed class ExtractionException(ExtractionError error) : Exception(error
     ExtractionError.Blocked => "请求超出当前站点允许的解析范围。",
     ExtractionError.Unsupported => "当前入口没有支持的媒体候选。",
     ExtractionError.Restricted => "此内容需要有访问权限的账号。",
+    ExtractionError.Unavailable => "当前内容暂时无法浏览，请确认官网可访问后重新粘贴有效分享链接。",
+    ExtractionError.NotVideo => "当前仅支持视频笔记，暂不支持图文笔记。",
     ExtractionError.Challenge => "站点要求人机验证，请在官网确认访问状态或稍后再试。",
     ExtractionError.RateLimited => "站点限制了请求频率，请稍后再试。",
     ExtractionError.Network => "解析网络连接失败，请稍后重试。",
@@ -108,6 +110,10 @@ public sealed class MediaExtractor(IExtractionChannel channel) : IMediaExtractor
         return item;
     }
 
+    internal Task<string> Identity(ExtractionScope scope, Uri page, CancellationToken ct) =>
+        grant == null ? throw new ExtractionException(ExtractionError.Blocked) :
+            Read<string>("identity", scope, page, 0, 0, ct);
+
     public async Task<MediaPage> Page(ExtractionScope scope, Uri page, int offset, int count, CancellationToken ct)
     {
         if (offset is < 0 or > 10000 || count is < 1 or > 100)
@@ -162,6 +168,8 @@ public sealed class MediaExtractor(IExtractionChannel channel) : IMediaExtractor
                     "blocked" => ExtractionError.Blocked,
                     "unsupported" => ExtractionError.Unsupported,
                     "restricted" => ExtractionError.Restricted,
+                    "unavailable" => ExtractionError.Unavailable,
+                    "not_video" => ExtractionError.NotVideo,
                     "challenge" => ExtractionError.Challenge,
                     "rate_limited" => ExtractionError.RateLimited,
                     "network" => ExtractionError.Network,

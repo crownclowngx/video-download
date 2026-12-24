@@ -9,6 +9,10 @@ namespace VideoDownload.Providers.Vimeo;
 public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler handler) : IDisposable
 {
     public static VimeoTransfer Create(ITransferBudget budget) => new(budget, new PublicMediaHandler());
+    // 单独的传输实例限定到调用站点，重定向、下级清单和分片共用同一限制。
+    private readonly Func<Uri, bool> accepts = Allowed;
+    internal VimeoTransfer(ITransferBudget budget, HttpMessageHandler handler, Func<Uri, bool> accepts)
+        : this(budget, handler) => this.accepts = accepts;
     private readonly HttpClient http = new(handler);
     public void Dispose() => http.Dispose();
 
@@ -25,7 +29,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
             // One() 返回后已释放响应和主机配额。每次跳转都重新核对地址，重新创建无身份请求。
             var result = await One(part, output, limit, prior, ct);
             if (result.Redirect == null) return (part.Address, result.Tag);
-            if (hops >= 3 || !Uri.TryCreate(part.Address, result.Redirect, out var next) || !Allowed(next))
+            if (hops >= 3 || !Uri.TryCreate(part.Address, result.Redirect, out var next) || !accepts(next))
                 throw new InvalidDataException("点播跳转越界或次数过多。");
             part = part with { Address = next };
         }
@@ -34,7 +38,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
     private async Task<(Uri? Redirect, string? Tag)> One(Part part, Stream output, long limit,
         string? prior, CancellationToken ct)
     {
-        if (!Allowed(part.Address)) throw new InvalidDataException("点播链接越出允许范围。");
+        if (!accepts(part.Address)) throw new InvalidDataException("点播链接越出允许范围。");
         using var slot = await budget.Acquire(part.Address.IdnHost, ct);
         using var request = new HttpRequestMessage(HttpMethod.Get, part.Address);
         if (part.Length != null) request.Headers.Range = new(part.Start, part.Start + part.Length - 1);
@@ -104,8 +108,8 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
             if (track == null && (double)decimal.Floor(result.Picture.Seconds) == duration)
                 duration = (double)result.Picture.Seconds;
             result.Check(duration);
-            if (result.Inputs.Any(r => r.Parts.Any(p => !Allowed(p.Address))
-                || r.Init != null && !Allowed(r.Init.Address))) throw new InvalidDataException("分片地址越界。");
+            if (result.Inputs.Any(r => r.Parts.Any(p => !accepts(p.Address))
+                || r.Init != null && !accepts(r.Init.Address))) throw new InvalidDataException("分片地址越界。");
             return result;
         }
         catch (Exception e) when (e is System.Xml.XmlException or FormatException or ArgumentException

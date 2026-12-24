@@ -14,7 +14,7 @@ class Rejected(Exception):
     pass
 
 
-def guard(prefixes, node, origin=None, local_port=None, scripts=False):
+def guard(prefixes, node, origin=None, local_port=None, scripts=False, check_path=None):
     # The pinned stdlib urllib backend emits this event again for redirects.
     # This is a dedicated-provider restriction, not a general network sandbox.
     remaining = {"urllib.Request": 96, "socket.connect": 128, "subprocess.Popen": 8}
@@ -37,6 +37,8 @@ def guard(prefixes, node, origin=None, local_port=None, scripts=False):
                     or any(ord(char) < 32 for char in decoded)):
                 raise Rejected("blocked")
             path = parts._replace(query="", fragment="").geturl()
+            if check_path:
+                check_path(parts)
             if parts.scheme != "https" or not any(
                     path.startswith(p) if p.endswith("/") else path == p for p in prefixes):
                 raise Rejected("blocked")
@@ -67,6 +69,10 @@ def extract(ydl, request):
     scope = request["scope"]
     key = scope["extractor"]
     extractor = ydl.get_info_extractor(key)
+    if key == "XiaoHongShu":
+        return xhs_extract(extractor, request)
+    if op == "identity":
+        raise Rejected("blocked")
     # 网站复验之外，确认提取器也识别了所授身份，避免静默按访客解析。
     if request.get("session") and getattr(extractor, "is_authenticated", False) is not True:
         raise Rejected("unverified")
@@ -155,7 +161,7 @@ def bind_session(ydl, origin, entries):
 
 
 def run(request):
-    if request.get("version") != 1 or request.get("op") not in ("probe", "page", "item"):
+    if request.get("version") != 1 or request.get("op") not in ("probe", "page", "item", "identity"):
         raise Rejected("version")
     node, *wheels = sys.argv[1:]
     sys.path[:0] = wheels
@@ -172,7 +178,7 @@ def run(request):
     if request["op"] == "probe":
         # Exercise the extractor registry and conversion without network or credentials.
         with YoutubeDL({"quiet": True, "cachedir": False}, auto_init=False) as ydl:
-            for key in ("Youtube", "Vimeo"):
+            for key in ("Youtube", "Vimeo", "XiaoHongShu"):
                 if not ydl.get_info_extractor(key):
                     raise Rejected("version")
             ydl.extract_info = lambda *a, **k: {"id": "sample", "title": "Sample", "formats": [
@@ -188,7 +194,18 @@ def run(request):
     if port is not None and (type(port) is not int or not 1 <= port <= 65535):
         raise Rejected("blocked")
     scripts = request["scope"].get("allowScriptRuntime") is True
-    sys.addaudithook(guard(prefixes, node, origin, port, scripts))
+    # urllib errors can be wrapped by yt-dlp's request director. Remember only
+    # the local classification, never the redirect URL or upstream error text.
+    rejection = None
+    def classify(parts):
+        nonlocal rejection
+        try:
+            xhs_redirect(parts)
+        except Rejected as error:
+            rejection = str(error)
+            raise
+    check = classify if request["scope"]["extractor"] == "XiaoHongShu" else None
+    sys.addaudithook(guard(prefixes, node, origin, port, scripts, check))
     with YoutubeDL({
         "simulate": True, "skip_download": True, "check_formats": False,
         "noplaylist": request["op"] == "item", "extract_flat": True,
@@ -202,7 +219,11 @@ def run(request):
         try:
             return extract(ydl, request)
         except (DownloadError, ExtractorError) as error:
-            raise Rejected(error_code(error)) from None
+            raise Rejected(rejection or error_code(error)) from None
+        except Exception:
+            if rejection:
+                raise Rejected(rejection) from None
+            raise
 
 
 def main():

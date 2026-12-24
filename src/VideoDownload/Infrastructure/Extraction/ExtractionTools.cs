@@ -31,10 +31,11 @@ public sealed class ExtractionTools(string directory, string python, string node
 
         var assembly = typeof(ExtractionTools).Assembly;
         using var script = new StreamReader(assembly.GetManifestResourceStream("extraction.worker")!);
+        using var notes = new StreamReader(assembly.GetManifestResourceStream("extraction.xiaohongshu")!);
         var start = new ProcessStartInfo(python)
         {
             WorkingDirectory = home,
-            ArgumentList = { "-I", "-B", "-S", "-c", await script.ReadToEndAsync(ct), node }
+            ArgumentList = { "-I", "-B", "-S", "-c", await notes.ReadToEndAsync(ct) + "\n" + await script.ReadToEndAsync(ct), node }
         };
         // 不从用户环境加载 Node 预执行脚本、代理配置、浏览器或其他下载工具。
         start.Environment.Clear();

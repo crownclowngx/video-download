@@ -224,6 +224,10 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 
 运行 `dotnet run --file tests/Slmath.cs -c Release` 核对入口绑定和来源限制，使用 `tests/Vimeo.cs` 复查分段、刷新、恢复与本地封装。真实清单复验需分别记录播放器可用、预检通过和队列发布的数量。仅有播放器配置不能证明全部分段可下载。
 
+### 小红书视频笔记
+
+[专属入口、登录与验证](media-extraction/xiaohongshu.md)沿用现有账号、内容选择器和下载队列。仅小红书允许经核对的官网播放器主播放 MP4。分享参数与媒体地址留在内存，历史和任务按笔记 ID 定位。重新分享同一笔记可更新当前应用内的访问上下文。运行 `dotnet run --file tests/Xiaohongshu.cs -c Release` 复查身份隔离、来源变化与续传。
+
 ## 用实际场景核对边界
 
 B 站 V1.0 的实施顺序见 [阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。构建、离线用例和真实账号待验项见 [阶段 A 验收记录](bilibili/phase-a-verification.md)。新增内容入口的路线与实测见 [阶段 B 实施计划](bilibili/phase-b-implementation-plan.md) 和 [阶段 B 验收记录](bilibili/phase-b-verification.md)。首版解析与传输设计、阶段 0 交付记录见 [Bilibili 下载适配器开发计划（历史）](bilibili/bilibili-download-adapter.md)。

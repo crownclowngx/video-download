@@ -19,6 +19,7 @@ using VideoDownload.Providers.Slmath;
 using VideoDownload.Providers.Study163;
 using VideoDownload.Providers.YouTube;
 using VideoDownload.Providers.Vimeo;
+using VideoDownload.Providers.Xiaohongshu;
 
 namespace VideoDownload;
 
@@ -95,10 +96,14 @@ public partial class App : Application
                 .AddSingleton(p => new YouTubeAccount(p.GetRequiredService<YouTubeLogin>()))
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<YouTubeAccount>())
                 .AddSingleton<IAuthProvider, VimeoAccount>()
+                .AddSingleton<XiaohongshuLinks>()
+                .AddSingleton<XiaohongshuAccount>()
+                .AddSingleton<IAuthProvider>(p => p.GetRequiredService<XiaohongshuAccount>())
+                .AddSingleton<ISite, XiaohongshuSite>()
                 .AddSingleton<ISite>(p => new YouTubeSite(p.GetRequiredService<IMediaExtractor>(),
                     p.GetRequiredService<YouTubeTransfer>(), p.GetRequiredService<MediaTools>(),
                     p.GetRequiredService<IOutputStorage>(), p.GetRequiredService<YouTubeAccount>(), playlists: true))
-                .AddSingleton(new InputRouting(WebInputs.Candidates, Specialized: [YouTubeSite.SiteId]))
+                .AddSingleton(new InputRouting(WebInputs.Candidates, Specialized: [YouTubeSite.SiteId, XiaohongshuSite.SiteId]))
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()
                 .AddSingleton<IManifestOverview, SlmathOverview>()
