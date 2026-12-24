@@ -25,7 +25,7 @@ try
         var token = limit.Token;
         var budget = new Bandwidth();
         using var transfer = new VimeoTransfer(budget,new FirstSegment(budget));
-        var site = new VimeoSite(new Guest(resolver),transfer,new MediaTools(local,workspace.Preferences));
+        var site = new VimeoSite(new Guest(resolver),transfer,new MediaTools(local,workspace.Preferences),workspace.Storage);
         string stage = "解析";
         try
         {

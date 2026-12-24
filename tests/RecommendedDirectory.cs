@@ -120,6 +120,14 @@ try
     await site.Download(output, temp.FullName, false, new Progress<Transfer>(), default);
     Check(File.ReadAllText(output.Path) == preview.Text && preview.Text.IndexOf("/schedules/2") > 4500,
         "综合 Markdown 保留双语介绍、标签和长文末尾的讲次链接");
+    var association = new ManifestFiles(local);
+    var index = association.Load(entry.Key);
+    library.Save(entry with { LastHash = ManifestLibrary.Hash([]) });
+    try { await site.Inspect(node.File!, output.Options, default); throw new Exception("未复查关联"); }
+    catch (InvalidDataException) { Check(true, "已解析的综合资料不会沿用已变更的清单关联"); }
+    finally { association.Save(entry.Key, index); }
+    Check((await site.Preview(node.File!, output.Options, default))?.Text == preview.Text,
+        "原关联恢复后可复用同版综合资料");
     File.AppendAllText(entry.Source!, " ");
     try { await site.Inspect(node.File!, output.Options, default); throw new Exception("未复查清单"); }
     catch (InvalidDataException) { Check(true, "清单变化后拒绝旧文档任务"); }

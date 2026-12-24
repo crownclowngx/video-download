@@ -120,16 +120,32 @@ public sealed partial class ManifestLibrary(IManifestFiles files)
         return entry;
     }
 
-    // 队列可在重启后按清单编号读取已确认版本，不依赖阅读器当前打开的内容。
+    // 批量生成综合资料时仅保留最近一次独立解析的只读快照，不引用阅读器或草稿中的可变对象。
+    private sealed record ConfirmedVersion(Guid Key, string IndexHash, string Source, string Hash, Manifest Document);
+    private volatile ConfirmedVersion? lastVersion;
+
+    // 重启后也从持久化关联定位。每次仍核对关联与源文件，只有两者都没变时才省去整份清单的重复解析。
     internal Manifest ReadVersion(Guid key, string hash)
     {
-        var entry = JsonSerializer.Deserialize<ShelfEntry>(files.Load(key), ManifestFormat.Json);
+        var index = files.Load(key);
+        var indexHash = Hash(index);
+        if (lastVersion is { } saved && saved.Key == key && saved.IndexHash == indexHash && saved.Hash == hash)
+        {
+            if (Hash(files.Read(saved.Source)) != hash) throw Changed();
+            return saved.Document;
+        }
+        var entry = JsonSerializer.Deserialize<ShelfEntry>(index, ManifestFormat.Json);
         if (entry?.Key == key && entry.Source != null && entry.LastHash == hash)
         {
             var bytes = files.Read(entry.Source);
-            if (Hash(bytes) == hash) return ManifestFormat.Parse(bytes);
+            if (Hash(bytes) != hash) throw Changed();
+            var document = ManifestFormat.Parse(bytes);
+            lastVersion = new(key, indexHash, entry.Source, hash, document);
+            return document;
         }
-        throw new InvalidDataException("原清单已变化，请重新打开并核对综合资料。");
+        throw Changed();
+
+        static InvalidDataException Changed() => new("原清单已变化，请重新打开并核对综合资料。");
     }
 
     public void Refresh(ShelfEntry entry)

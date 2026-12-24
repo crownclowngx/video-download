@@ -104,7 +104,8 @@ public partial class App : Application
                     return VimeoTransfer.Create(p.GetRequiredService<ITransferBudget>(), () => settings.RangesPerFile);
                 })
                 .AddSingleton<ISite>(p => new VimeoSite(p.GetRequiredService<IVimeoPlayer>(),
-                    p.GetRequiredService<VimeoTransfer>(), p.GetRequiredService<MediaTools>()))
+                    p.GetRequiredService<VimeoTransfer>(), p.GetRequiredService<MediaTools>(),
+                    p.GetRequiredService<IOutputStorage>()))
                 .AddSingleton<XiaohongshuLinks>()
                 .AddSingleton<XiaohongshuAccount>()
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<XiaohongshuAccount>())

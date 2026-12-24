@@ -12,11 +12,11 @@ try
     var data = new LocalData(temp.FullName);
     var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
     var pages = new Fixture();
-    using var site = new SlmathSite(new Bandwidth(), new MediaTools(data, workspace.Preferences), pages, new Fixture());
+    using var site = new SlmathSite(new Bandwidth(), new MediaTools(data, workspace.Preferences), workspace.Storage, pages, new Fixture());
     const string input = "https://www.slmath.org/workshops/10/schedules/20#vimeo-30";
     var file = site.DescribeFile(input)!;
-    Check(file.Key == "workshops/10/schedules/20#vimeo-30" && pages.Calls == 0,
-        "离线绑定仅保留活动、讲次和录像编号");
+    Check(file.Key == "workshops/10/schedules/20#vimeo-30" && pages.Calls == 0 && file.DeferSample && file.InspectOnDownload,
+        "清单离线绑定活动、讲次和录像编号，推迟样本与逐讲核对");
     Check(new[] { input + "?h=value", input.Replace(".org/", ".org.example/"), input.Replace("20#", "../#"),
         "https://player.vimeo.com/video/30?h=fixture", input.Split('#')[0] }.All(x => !site.Matches(x)),
         "不接管外站、裸讲次、播放器或带访问参数的地址");
@@ -26,8 +26,11 @@ try
     Check(catalog.Source == input && catalog.Root.File!.Reference == file.Reference,
         "从入口重开仍对应同一份录像");
     var options = new Selection(catalog).For(catalog.Root);
+    var before = pages.Calls;
+    var plan = await Preflight.Check(new Selection(catalog), temp.FullName, sites, workspace, default);
+    Check(plan.Ready.Count == 1 && plan.UnknownSizes == 1 && pages.Calls == before, "入队前不重查日程或播放器");
     await site.Inspect(file, options, default);
-    Check(pages.Players == 1, "播放器仅在预检请求，支持整数秒与精确清单时长");
+    Check(pages.Players == 1, "主动核对才访问播放器，支持整数秒与精确清单时长");
     foreach (var fault in new[] { "host", "id", "schedule", "non-vimeo", "disabled", "drm", "duration", "live", "progressive" })
     {
         pages.Fault = fault;

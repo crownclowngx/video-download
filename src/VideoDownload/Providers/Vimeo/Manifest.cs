@@ -15,6 +15,7 @@ internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, 
 {
     public IEnumerable<Rendition> Inputs => Sound == null ? [Picture] : [Picture, Sound];
     public long Seconds => Math.Max(1, (long)Math.Round(Picture.Seconds));
+    public long? EstimatedBytes { get; private init; }
 
     public void Check(double expected)
     {
@@ -88,7 +89,11 @@ internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, 
             if (row?.GetValueOrDefault("URI") is not { } sound) throw Invalid();
             audio = await Child(sound);
         }
-        return new(video, audio, width, height);
+        // 主清单的组合码率涵盖音轨。只用来估算空间，不作为断点版本或实际传输大小。
+        var rate = chosen.Attrs.GetValueOrDefault("AVERAGE-BANDWIDTH") ?? chosen.Attrs.GetValueOrDefault("BANDWIDTH");
+        long? estimate = long.TryParse(rate, NumberStyles.None, CultureInfo.InvariantCulture, out var bits) && bits > 0
+            ? checked((long)Math.Ceiling(Math.Max(video.Seconds, audio?.Seconds ?? 0) * bits / 8)) : null;
+        return new(video, audio, width, height) { EstimatedBytes = estimate };
     }
 
     private static string[] Lines(string text)

@@ -47,7 +47,7 @@ try
     var media = new MediaTools(data, workspace.Preferences);
     using var fixture = new Server();
     using var transport = new VimeoTransfer(new Bandwidth(), fixture);
-    var site = new VimeoSite(fixture, transport, media);
+    var site = new VimeoSite(fixture, transport, media, workspace.Storage);
     var fallback = new Trap();
     var resolver = new InputResolver(new Sites([fallback,site], [], new(WebInputs.Candidates, fallback.Id, site.Id)));
     const string link = "https://vimeo.com/123";
@@ -106,7 +106,7 @@ try
     {
         var browser = new Player();
         using var remote = new VimeoTransfer(new Bandwidth(), fixture, () => 3, retries: 2);
-        var vimeo = new VimeoSite(browser, remote, media);
+        var vimeo = new VimeoSite(browser, remote, media, workspace.Storage);
         var sites = new Sites([vimeo, fallback], [], new(WebInputs.Candidates, fallback.Id, vimeo.Id));
         var inputs = new InputResolver(sites);
         var library = new ManifestLibrary(new ManifestFiles(data));
@@ -125,9 +125,21 @@ try
         var selection = new Selection(((ResolvedInput)await inputs.Resolve(request, ct)).Catalog);
         await selection.ResolveSelected(ct);
         var nodes = selection.Nodes.Where(n => n.File != null).ToArray();
-        Check(nodes.Length == 16 && nodes.All(n => n.File!.Site == vimeo.Id && !n.HasMore) &&
+        Check(nodes.Length == 16 && nodes.All(n => n.File!.Site == vimeo.Id && !n.HasMore &&
+            n.File.DeferSample && n.File.InspectOnDownload) &&
             nodes.Select(n => n.File!.Key).Distinct().Count() == 16 && browser.Calls == 0,
-            "16 条播放器链接离线绑定 Vimeo，不依赖目录名称、登录或加载器");
+            "16 条播放器链接离线绑定 Vimeo，打开选择页不请求首讲样本");
+        var first = nodes[0].File!;
+        var intent = selection.For(nodes[0]);
+        Check(first.Profile!.Media!.QualityLimits!.Any(q => q.Limit == 720), "无样本也可选择画质上限");
+        selection.SetBatch(first, intent with { Media = intent.Media! with { QualityLimit = 720 } });
+        selection.Override(nodes[1], intent with { Media = intent.Media! with { QualityLimit = 360 } });
+        var batch = await Preflight.Check(selection, dir.FullName, sites, workspace, ct);
+        Check(batch.Ready.Count == 16 && batch.UnknownSizes == 16 && batch.Problems.Count == 0 &&
+            batch.Ready.All(p => p.Output.Options.Media?.QualityLimit == (p.Node == nodes[1] ? 360 : 720)) &&
+            browser.Calls == 0, "整批入队前零次请求，保留统一画质与单讲覆盖");
+        Check(workspace.Data.DownloadLimit(vimeo) == 2 && vimeo.SupportsParallelDownloads,
+            "Vimeo 默认共享两个文件下载位置");
         const string playerLink = "https://player.vimeo.com/video/123";
         Check(vimeo.DescribeFile(playerLink + "?h=private-value") == null &&
             vimeo.DescribeFile(link + "/private-value") == null &&
@@ -135,8 +147,28 @@ try
             vimeo.DescribeFile("https://player.vimeo.com.example/video/123") == null,
             "拒绝将非公开和外站链接转为裸编号");
         var direct = ((ResolvedInput)await inputs.Resolve(inputs.Prepare("观看 " + playerLink).Single(), ct)).Catalog;
-        Check(direct.Title == "示例讲次" && direct.Source == link && direct.Root.File!.Reference == nodes[0].File!.Reference,
-            "直链、分享、清单与规范重开引用相同");
+        await Preflight.Check(new Selection(direct), dir.FullName, sites, workspace, ct);
+        Check(direct.Title == "示例讲次" && direct.Source == link && direct.Root.File!.Reference == first.Reference &&
+            direct.Root.File.DeferSample && browser.Calls == 1, "直链只查一次标题，与清单引用相同");
+        var limiter = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        browser.Hold = limiter.Task;
+        var active = sites.Inspect(first, intent, ct);
+        var waiting = sites.Inspect(nodes[1].File!, intent, ct);
+        Check(browser.Calls == 2 && !waiting.IsCompleted, "播放器串行取址，第二讲等待首讲解析结束");
+        limiter.SetException(new SitePauseRequired("暂时限流"));
+        await Reject<SitePauseRequired>(() => active);
+        await Reject<SitePauseRequired>(() => waiting);
+        browser.Hold = null;
+        Check(browser.Calls == 2, "限流时等待中的解析不再访问下一讲");
+        var space = new NoSpace();
+        var constrained = new VimeoSite(browser, remote, media, space);
+        var candidate = batch.Ready[0].Output;
+        await Reject<InvalidDataException>(() => constrained.Download(candidate with { Path = "wrong.webm" },
+            dir.FullName, false, new Progress<Transfer>(), ct));
+        Check(browser.Calls == 2, "错误成品后缀在取址前拒绝");
+        await Reject<IOException>(() => constrained.Download(candidate, dir.FullName, false, new Progress<Transfer>(), ct));
+        Check(space.Required >= 1_000_000 && browser.Calls == 3 && !File.Exists(candidate.Path),
+            "按选中码率和时长核对分段与成品空间，不足时不写媒体");
         foreach (var fault in new[] { "id", "live", "drm", "origin", "progressive", "json" })
         {
             browser.Fault = fault;
@@ -145,11 +177,11 @@ try
         }
         selection.Select([nodes[0].Id]);
         browser.Fault = "login";
-        var blocked = await Preflight.Check(selection, dir.FullName, sites, workspace, ct);
-        Check(blocked.Ready.Count == 0 && blocked.LoginSites.SetEquals([vimeo.Id]), "仅目标录像要求 Vimeo 身份");
-        browser.Fault = "";
+        var before = browser.Calls;
         var plan = await Preflight.Check(selection, dir.FullName, sites, workspace, ct);
-        Check(plan.Ready.Count == 1 && plan.Problems.Count == 0, "登录后复查原清单");
+        Check(plan.Ready.Count == 1 && plan.Problems.Count == 0 && browser.Calls == before, "单选入队不依赖在线身份");
+        Check(await sites.Inspect(first, selection.For(nodes[0]), ct) is { Access: Access.Required, LoginSite: VimeoSite.SiteId }
+            && browser.Calls == before + 1, "主动核对仍能提示 Vimeo 登录");
         workspace.Data.Jobs.Add(new() { Title = "课程", Site = local.Id, Source = selection.Catalog.Source,
             Directory = dir.FullName, Files = [new(plan.Ready.Single().Output)] });
         new WorkspaceFile(data).Save(workspace.Data);
@@ -157,8 +189,14 @@ try
         var job = restored.Data.Jobs.Single();
         var entry = job.Files.Single();
         var queue = new DownloadQueue(sites, restored, new TemporaryCleanup(restored, new TemporaryDirectory()));
+        queue.Pump();
+        while (!queue.Idle) await Task.Delay(20, ct);
+        Check(entry.State == Status.Login && entry.RequiredSite == vimeo.Id && !File.Exists(entry.Output.Path),
+            "实际执行时发现登录过期，保留原任务等待 Vimeo 登录");
+        browser.Fault = "";
+        queue.Authenticated(vimeo.Id);
         fixture.Fault = "temporary";
-        var before = browser.Calls;
+        before = browser.Calls;
         queue.Pump();
         while (!queue.Idle) await Task.Delay(20, ct);
         Check(entry.State == Status.Completed && File.Exists(entry.Output.Path) &&
@@ -262,10 +300,12 @@ static async Task Reject<T>(Func<Task> run) where T : Exception
 sealed class Player : IVimeoPlayer
 {
     public int Calls;
+    public Task<string>? Hold;
     public string Fault = "";
     public Task<string> Read(string id, CancellationToken token)
     {
         Calls++;
+        if (Hold != null) return Hold.WaitAsync(token);
         if (id != "123") throw new Exception("请求了未选择的讲次");
         if (Fault == "login") throw new LoginRequired("需要登录", VimeoSite.SiteId);
         const string page = """
@@ -282,6 +322,18 @@ sealed class Player : IVimeoPlayer
             "json" => page.Replace("123", "private-value"),
             _ => page
         });
+    }
+}
+
+sealed class NoSpace : IOutputStorage
+{
+    public long Required;
+    public bool Exists(string path) => throw new NotSupportedException();
+    public (long Length, DateTime WriteUtc)? Inspect(string path) => throw new NotSupportedException();
+    public void CheckDirectory(string directory, long estimated)
+    {
+        Required = estimated;
+        throw new IOException("空间不足");
     }
 }
 

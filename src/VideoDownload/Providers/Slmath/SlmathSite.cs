@@ -9,7 +9,7 @@ using VideoDownload.Providers.Vimeo;
 namespace VideoDownload.Providers.Slmath;
 
 // 清单的片段只标识讲次中的录像。播放器地址及其访问参数每次从官网重取。
-public sealed class SlmathSite(ITransferBudget budget, MediaTools tools, HttpMessageHandler? pages = null,
+public sealed class SlmathSite(ITransferBudget budget, MediaTools tools, IOutputStorage storage, HttpMessageHandler? pages = null,
     HttpMessageHandler? media = null) : ISite, IManifestFileSource, IDisposable
 {
     private const string Home = "https://www.slmath.org/";
@@ -26,9 +26,7 @@ public sealed class SlmathSite(ITransferBudget budget, MediaTools tools, HttpMes
         transfer.Dispose();
     }
 
-    private static readonly OutputProfile Profile = new("slmath-avc-aac", Media: new([
-        new(MediaMode.VideoAndAudio, Containers: [new("mp4", "MP4", "mp4")])
-    ]));
+    private static readonly OutputProfile Profile = VimeoVod.Profile("slmath-avc-aac");
 
     private sealed record Lecture(string Kind, string Event, string Schedule, string Video)
     {
@@ -45,7 +43,8 @@ public sealed class SlmathSite(ITransferBudget budget, MediaTools tools, HttpMes
     public bool Matches(string input) => Parse(input) != null;
     public IEnumerable<string> ExtractInputs(string text) => WebInputs.Candidates(text).Select(x => x.Input).Where(Matches);
     public Resource? DescribeFile(string input) => Parse(input) is { } item
-        ? new(Id, item.Key, "视频", "mp4", item.Video, "段录像", "video") { Profile = Profile } : null;
+        ? new(Id, item.Key, "视频", "mp4", item.Video, "段录像", "video")
+            { Profile = Profile, DeferSample = true, InspectOnDownload = true } : null;
 
     private async Task<string> Page(HttpClient client, Uri uri, int maximum, CancellationToken ct)
     {
@@ -168,15 +167,8 @@ public sealed class SlmathSite(ITransferBudget budget, MediaTools tools, HttpMes
         }
     }
 
-    public async Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
-        CancellationToken token)
-    {
-        var mediaTools = await tools.Ensure(progress, token);
-        var (plan, files) = await transfer.Fetch(output.File.Key, () => Plan(output.File, output.Options, token),
-            work, allowRestart, progress, token);
-        progress.Report(new("封装点播", Recovery: Recovery.Step));
-        await mediaTools.Mux(files, false, output.Path, output.Options.Media!, plan.Seconds, token,
-            new(new("mp4", "mp4"), "h264", "aac", plan.Width, plan.Height),
-            new(Video: new(0), Audio: new(files.Length - 1)));
-    }
+    public Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
+        CancellationToken token) =>
+        VimeoVod.Download(output.File.Key, () => Plan(output.File, output.Options, token),
+            transfer, tools, storage, output, work, allowRestart, progress, token);
 }

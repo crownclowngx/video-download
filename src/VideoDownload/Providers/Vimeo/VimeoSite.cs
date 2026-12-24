@@ -16,13 +16,15 @@ public sealed class VimeoSite : ISite, IManifestFileSource
 {
     private readonly VimeoTransfer transport;
     private readonly MediaTools tools;
+    private readonly IOutputStorage storage;
     private readonly Func<string, CancellationToken, Task<Video>> read;
     private sealed record Video(string Title, double Seconds, Uri? Master, PlaybackTrack[] Tracks);
 
-    public VimeoSite(IVimeoPlayer player, VimeoTransfer transport, MediaTools tools)
+    public VimeoSite(IVimeoPlayer player, VimeoTransfer transport, MediaTools tools, IOutputStorage storage)
     {
         this.transport = transport;
         this.tools = tools;
+        this.storage = storage;
         read = async (id, ct) =>
         {
             var (title, master, seconds) = Hls(await player.Read(id, ct), id);
@@ -30,20 +32,20 @@ public sealed class VimeoSite : ISite, IManifestFileSource
         };
     }
 
-    public VimeoSite(IMediaExtractor extractor, VimeoTransfer transport, MediaTools tools)
+    public VimeoSite(IMediaExtractor extractor, VimeoTransfer transport, MediaTools tools, IOutputStorage storage)
     {
         this.transport = transport;
         this.tools = tools;
+        this.storage = storage;
         read = (id, ct) => Extract(extractor, id, ct);
     }
 
     public const string SiteId = "vimeo";
     public string Id => SiteId;
     public string Name => "Vimeo";
-    public bool SupportsParallelInspection => true;
-    private static readonly OutputProfile Profile = new("vod-avc-aac", Media: new([
-        new(MediaMode.VideoAndAudio, Containers: [new("mp4","MP4","mp4")])
-    ]));
+    public bool SupportsParallelDownloads => true;
+    public int? DefaultDownloadLimit => 2;
+    private static readonly OutputProfile Profile = VimeoVod.Profile("vod-avc-aac");
     private static string Page(string id) => "https://vimeo.com/" + id;
 
     private static (string Id, bool Private)? Parse(string raw)
@@ -75,8 +77,9 @@ public sealed class VimeoSite : ISite, IManifestFileSource
         && Regex.IsMatch(file.Key, @"\Av1:video:[1-9][0-9]{0,18}\z") ? file.Key[9..]
             : throw new InvalidDataException("原视频标识无效。");
 
-    private static Resource File(string id) =>
-        new(SiteId, "v1:video:" + id, "视频", "mp4", id, "个视频", "video") { Profile = Profile };
+    private static Resource File(string id, bool defer = true) =>
+        new(SiteId, "v1:video:" + id, "视频", "mp4", id, "个视频", "video")
+        { Profile = Profile, DeferSample = defer, InspectOnDownload = defer };
 
     public Resource? DescribeFile(string input) => Parse(input) is { Private: false } entry ? File(entry.Id) : null;
 
@@ -142,6 +145,28 @@ public sealed class VimeoSite : ISite, IManifestFileSource
 
     private static InvalidDataException Invalid() => new("没有可验证的明文 HLS 或静态 DASH 点播，不能使用完整文件。");
 
+    // 同时只打开一个播放器。限制发生前已排在门外的请求也停止，分段传输不占解析位置。
+    private readonly SemaphoreSlim playback = new(1, 1);
+    private sealed record Pause(string Message, bool RequiresConfirmation);
+    private volatile Pause? lastPause;
+
+    private async Task<T> Serialize<T>(Func<Task<T>> resolve, Pause? previous, CancellationToken token)
+    {
+        await playback.WaitAsync(token);
+        try
+        {
+            if (lastPause is { } paused && !ReferenceEquals(paused, previous))
+                throw new SitePauseRequired(paused.Message, paused.RequiresConfirmation);
+            return await resolve();
+        }
+        catch (SitePauseRequired e)
+        {
+            if (ReferenceEquals(lastPause, previous)) lastPause = new(e.Message, e.RequiresConfirmation);
+            throw;
+        }
+        finally { playback.Release(); }
+    }
+
     private async Task<Manifest> Choose(string id, Options options, CancellationToken ct)
     {
         if (options.Format != "" || options.Media is not { Mode: MediaMode.VideoAndAudio, Container: "mp4",
@@ -160,18 +185,19 @@ public sealed class VimeoSite : ISite, IManifestFileSource
     {
         var entry = Parse(input) ?? throw new InvalidDataException("无法识别此 Vimeo 链接。");
         if (entry.Private) throw new InvalidOperationException("含访问材料的链接尚不能安全重开，请使用获准保存的公开入口。");
-        var item = await read(entry.Id, token);
-        var root = new Node(entry.Id, item.Title) { File = File(entry.Id) };
+        var item = await Serialize(() => read(entry.Id, token), lastPause, token);
+        var root = new Node(entry.Id, item.Title) { File = File(entry.Id, defer: item.Master != null) };
         return new(Id, item.Title, Page(entry.Id), null, root, root.Id, [root.Id], [new("当前视频", root.Id)], []);
     }
 
     public async Task<Availability> Inspect(Resource file, Options options, CancellationToken token)
     {
+        var previous = lastPause;
         for (int attempt = 0; ; attempt++)
         {
             try
             {
-                var manifest = await Choose(Key(file.Reference), options, token);
+                var manifest = await Serialize(() => Choose(Key(file.Reference), options, token), previous, token);
                 int quality = Math.Min(manifest.Width, manifest.Height);
                 return new(Extension: "mp4", Media: new(Qualities: [new(quality, $"{quality}p")]));
             }
@@ -179,16 +205,12 @@ public sealed class VimeoSite : ISite, IManifestFileSource
         }
     }
 
-    public async Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
+    public Task Download(Output output, string work, bool allowRestart, IProgress<Transfer> progress,
         CancellationToken token)
     {
         var id = Key(output.File);
-        var media = await tools.Ensure(progress, token);
-        Task<Manifest> ResolveManifest() => Choose(id, output.Options, token);
-        var (manifest, files) = await transport.Fetch(id, ResolveManifest, work, allowRestart, progress, token);
-        progress.Report(new("封装点播", Recovery: Recovery.Step));
-        await media.Mux(files, false, output.Path, output.Options.Media!, manifest.Seconds, token,
-            new(new("mp4","mp4"), "h264","aac", manifest.Width, manifest.Height),
-            new(Video: new(0), Audio: new(files.Length - 1)));
+        var previous = lastPause;
+        Task<Manifest> ResolveManifest() => Serialize(() => Choose(id, output.Options, token), previous, token);
+        return VimeoVod.Download(id, ResolveManifest, transport, tools, storage, output, work, allowRestart, progress, token);
     }
 }
