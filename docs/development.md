@@ -218,6 +218,8 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 
 ### SLMath 课程清单与 Vimeo 录像
 
+Windows 自包含发布时，[工程文件](../src/VideoDownload/VideoDownload.csproj) 将目标架构的 `WebView2Loader.dll` 放到 `VideoDownload.exe` 旁。[发布脚本](../tools/Publish.ps1) 对照包内 `runtimes/win-x64/native` 下的原生文件核对摘要。仅用 `dotnet run` 可能漏掉发布目录中的加载错误。发布后从成品目录运行，核对 Vimeo 单讲的可用画质和网易登录页能否加载。
+
 [VimeoSite](../src/VideoDownload/Providers/Vimeo/VimeoSite.cs) 认领普通视频页和播放器的单条 HTTPS 链接。清单中的 `player.vimeo.com/video/编号` 通过 IManifestFileSource 离线列出，原清单层级和讲次标题保持不变。直接输入、历史和清单使用同一份 `v1:video:编号` 文件引用。含访问参数的地址不降为裸编号。
 
 桌面通过 [VimeoPlayer](../src/VideoDownload/Providers/Vimeo/VimeoPlayer.cs) 读取指定播放器的网页响应。账号登录继续使用独立 Edge。解析时按需复验本站会话，临时 InPrivate WebView2 只等待官网加载，不操作验证页面，不播放媒体。预检和执行分别核对播放器编号、时长和默认 CDN 的 AVC 清单。播放清单、音视频分段和跳转均由不带身份的 C# 客户端按共享预算读取。分段并发受单文件设置限制，按清单顺序本地封装。缺少强版本证据的旧分段需确认重下。实验性提取器和 DASH 仍只用于专项测试。

@@ -31,6 +31,9 @@ function Get-VerifiedFile([string]$Name, [string]$Url, [string]$Hash, [string]$E
 New-Item -ItemType Directory -Force $cache | Out-Null
 dotnet publish "$source/VideoDownload.csproj" -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o $Destination
 if ($LASTEXITCODE) { throw '应用发布失败' }
+# 自包含程序从应用根目录加载 WebView2。仅检查 runtimes 目录会漏掉发布版启动失败。
+$loaderHash = (Get-FileHash -LiteralPath "$Destination/runtimes/win-x64/native/WebView2Loader.dll" -Algorithm SHA256).Hash
+Confirm-Digest "$Destination/WebView2Loader.dll" $loaderHash
 New-Item -ItemType Directory -Force $media,"$extract/node" | Out-Null
 $python = Get-VerifiedFile 'python-3.13.5-embed-amd64.zip' 'https://www.python.org/ftp/python/3.13.5/python-3.13.5-embed-amd64.zip' '7D2650FD9D1B9D002D4A315D5F354247FD6A44F30517C7EF577B08F57A0FB6D9'
 Expand-Archive -LiteralPath $python -DestinationPath "$extract/python"

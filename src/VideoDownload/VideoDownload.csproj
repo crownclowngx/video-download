@@ -21,7 +21,11 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" />
     <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" PrivateAssets="all" GeneratePathProperty="true" />
+    <!-- 指定 Windows RID 发布时，原生加载器必须与 WebView2.Core.dll 同目录。 -->
+    <None Include="$(PkgMicrosoft_Web_WebView2)/runtimes/$(RuntimeIdentifier)/native/WebView2Loader.dll"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'win-x86' Or '$(RuntimeIdentifier)' == 'win-arm64'"
+          Link="WebView2Loader.dll" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="QRCoder" Version="1.8.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
     <EmbeddedResource Include="../../design/assets/icons.json" LogicalName="icons" />
