@@ -52,9 +52,11 @@ public partial class App : Application
                 .AddSingleton<IOutputStorage, OutputStorage>()
                 .AddSingleton<Workspace>()
                 .AddSingleton<IUserWorkspace>(p => p.GetRequiredService<Workspace>())
+                .AddSingleton<AppPreferences>(p => p.GetRequiredService<Workspace>().Preferences)
                 .AddSingleton<IMediaToolSettings>(p => p.GetRequiredService<Workspace>().Preferences)
                 .AddSingleton<ITemporaryFiles, TemporaryDirectory>()
                 .AddSingleton<Bandwidth>()
+                .AddSingleton<ITransferMonitor>(provider => provider.GetRequiredService<Bandwidth>())
                 .AddSingleton<ITransferBudget>(provider => provider.GetRequiredService<Bandwidth>())
                 .AddSingleton<ITemporaryStorage, TemporaryCleanup>()
                 .AddSingleton<MediaTools>()
@@ -80,7 +82,16 @@ public partial class App : Application
                     var settings = p.GetRequiredService<Workspace>().Preferences;
                     return YouTubeTransfer.Create(p.GetRequiredService<ITransferBudget>(), () => settings.RangesPerFile);
                 })
-                .AddSingleton<YouTubeLogin>()
+                .AddSingleton<IYouTubeBrowser, YouTubeBrowser>()
+                .AddSingleton(p => new YouTubeLogin(p.GetRequiredService<LocalData>(),
+                    p.GetRequiredService<IExtractionChannel>(), browser: p.GetRequiredService<IYouTubeBrowser>(),
+                    recovery: Environment.GetEnvironmentVariable("SHILIU_YOUTUBE_RECOVERY") switch
+                    {
+                        "offline" => YouTubeRecoveryMode.Offline,
+                        "online" => YouTubeRecoveryMode.Online,
+                        "scheduled" => YouTubeRecoveryMode.Scheduled,
+                        _ => YouTubeRecoveryMode.Disabled
+                    }))
                 .AddSingleton(p => new YouTubeAccount(p.GetRequiredService<YouTubeLogin>()))
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<YouTubeAccount>())
                 .AddSingleton<IAuthProvider, VimeoAccount>()

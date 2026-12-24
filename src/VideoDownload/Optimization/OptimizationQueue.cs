@@ -159,6 +159,24 @@ public sealed class OptimizationQueue
     public void Pump()
     {
         if (shutdown || !Idle || Error != null) return;
+        // 已发布的成品仍可按摘要认领。缺少组件时，未处理的文件保留原配置，等待手动重试。
+        if (batches.Any(b => b.Files.Any(f => f.State == ClipState.Waiting)) && !Processor.Installed)
+        {
+            var paused = false;
+            foreach (var file in batches.SelectMany(b => b.Files).Where(f => f.State == ClipState.Waiting))
+            {
+                if (file.Digest != null && File.Exists(file.Target)) continue;
+                file.State = ClipState.Interrupted;
+                file.Failure = "未找到优化组件，请安装或选择原目录后重试。";
+                paused = true;
+            }
+            if (paused)
+            {
+                Save();
+                Changed?.Invoke();
+                if (Error != null) return;
+            }
+        }
         foreach (var batch in batches)
         {
             var next = batch.Files.FirstOrDefault(x => x.State == ClipState.Waiting);

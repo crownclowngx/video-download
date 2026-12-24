@@ -464,6 +464,10 @@ body:has(#v2:target) footer .wrap{display:none}
 .vbox{min-width:0;min-height:0;display:flex;flex-direction:column;padding-left:clamp(24px,2.7vw,42px)}
 .vbox>*{flex-shrink:0}
 .vbox .vscroll{flex:1;min-height:0;overflow:auto}
+.vinstall{max-width:560px;margin:clamp(20px,7vh,76px) auto 16px}
+.vinstall .row{gap:10px;margin-bottom:12px}
+.vinstall p{line-height:1.6;margin:10px 0 16px}
+.vinstall .vzip{background:var(--box);border:1px solid var(--border);border-radius:10px;padding:14px}
 .vhead{margin-top:23px}
 .vgpu{gap:7px}.vgpu:before{content:'';background:var(--leaf);width:7px;height:7px;border-radius:50%}
 #v2 .speed{height:clamp(88px,13vh,126px)}
@@ -655,7 +659,7 @@ body:has(#v2:target) footer .wrap{display:none}
 <path d="M0 97 C110 97 110 110 199 110 S322 36 419 47 S595 170 690 129 S810 0 925 63" fill="none" stroke="url(#lime)" opacity="0.47" stroke-width="0.78"/>
 </svg></div>
 <div class="entry"><svg class="i link" width="21" height="21" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-link"/></svg><input id="urlPreview" class="grow" aria-label="下载链接" placeholder="粘贴课程、视频或文件链接" autocomplete="off"><kbd>Ctrl + V</kbd><button class="plain" id="urlExamples">示例</button><button class="btn primary" id="resolveLink">解析链接 <svg class="i arrow" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-arrow"/></svg></button></div>
-<div class="filters"><label><input id="all" class="hide" type="radio" name="filter" checked>全部 <small>5</small></label><label><input id="active" class="hide" type="radio" name="filter" >下载中 <small></small></label><label><input id="paused" class="hide" type="radio" name="filter" >已暂停 <small></small></label><label><input id="pending" class="hide" type="radio" name="filter" >等待中 <small>1</small></label><label><input id="issue" class="hide" type="radio" name="filter" >需处理 <small>1</small></label><div class="row end"><button popovertarget="find" aria-label="搜索任务" class="icon"><svg class="i search" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-search"/></svg></button><span class="sep"></span><button class="btn" popovertarget="batch"><svg class="i pause" width="15" height="15" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-pause"/></svg>全部暂停</button></div></div>
+<div class="filters"><label><input id="all" class="hide" type="radio" name="filter" checked>全部 <small>5</small></label><label><input id="active" class="hide" type="radio" name="filter" >进行中 <small></small></label><label><input id="paused" class="hide" type="radio" name="filter" >已暂停 <small></small></label><label><input id="pending" class="hide" type="radio" name="filter" >等待中 <small>1</small></label><label><input id="issue" class="hide" type="radio" name="filter" >需处理 <small>1</small></label><div class="row end"><button popovertarget="find" aria-label="搜索任务" class="icon"><svg class="i search" width="17" height="17" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-search"/></svg></button><span class="sep"></span><button class="btn" popovertarget="batch"><svg class="i pause" width="15" height="15" aria-hidden="true" viewBox="0 0 24 24"><use href="#i-pause"/></svg>全部暂停</button></div></div>
 <article class="task ">
 <div class="r">
 <svg class="art" aria-hidden="true" viewBox="0 0 180 102"><use href="#art0"/></svg>
@@ -1640,8 +1644,26 @@ function dialog(title,html,wide=false){
 }
 pop.onclose=()=>{playing=false;cancelAnimationFrame(anim);showDetail=null}
 function animateBox(){box.classList.remove("vin");void box.offsetWidth;box.classList.add("vin")}
+let installing=new URLSearchParams(location.search).get('install')==='1'
+function installGuide(){
+ $('#vstatus').textContent='未安装'
+ box.innerHTML=`<h1 class="vhead">视频优化</h1><div class="vscroll"><div class="vinstall">
+ <h2 class="row">${ico('spark',30)}安装 Video2X 组件</h2>
+ <p class="sub">提升课程、板书和真人视频的清晰度。视频在本机处理，原文件会保留。</p>
+ <p>Video2X 6.4.0　·　Windows x64 命令行版　·　197 MB　·　显卡需支持 Vulkan</p>
+ <div class="row">${btn('downloadZip','下载组件','queue','btn primary')}${btn('importZip','导入安装包','file')}${btn('importZip','选择已有目录','folder')}</div>
+ <div class="row sub">默认使用作者镜像，备用下载 ${btn('downloadZip','GitHub','link','sub')}${btn('downloadZip','SourceForge','link','sub')}</div>
+ <div class="row vzip">${ico('file')}将 ZIP 拖到这里，拾流会自动校验并解压</div>
+ <p class="sub">手动解压到 tools\\video2x 时，请将 video2x.exe 和 models 文件夹放在该目录下。</p>
+ <div class="row">${btn('openZipFolder','打开默认目录','folder','sub')}${btn('importZip','重新检测','retry')}</div>
+ </div></div>`
+ const drop=box.querySelector('.vzip')
+ drop.ondragover=e=>e.preventDefault()
+ drop.ondrop=e=>{e.preventDefault();act('importZip')}
+}
 function queue(){animateBox();
  draft=null;info()
+ if(installing)return installGuide()
  box.innerHTML=`<div class="row vhead"><h1>视频优化<span class="vcompact"> / Video2X</span></h1><span class="end row sub vgpu">Intel Arc 130T</span></div>
  <div class="speed"><div><div class="rate">${ico('gauge')}实时处理速度</div><div class="num"><b id="vrate" class="speedNo">${running()?'12.6':'0.0'}</b><span>FPS</span></div></div>${wave}</div>
  <div class="entry" id="vdrop">${ico('video',22)}<span class="grow vclip">拖入视频或文件夹，批量优化课程画面</span>${btn('file','添加文件','plus')}${btn('folder','添加文件夹','folder','btn primary')}</div>
@@ -1804,6 +1826,9 @@ function commit(){
 }
 function act(raw){
  let [a,b,x]=raw.split(':'),k=+b,d=draft,j=jobs[k]
+ if(a==='downloadZip')return message('原型不下载文件。点击「导入安装包」模拟安装。')
+ if(a==='openZipFolder')return message('示例目录 · tools\\video2x')
+ if(a==='importZip'){installing=false;queue();return message('模拟检查通过，已进入优化队列')}
  if(a==='close')return pop.close()
  if(a==='folder'||a==='file'){pop.close();create(a==='file')}
  if(a==='change')dialog('重新选择来源',`<p class="sub">重新选择将清除本次草稿。原型使用示例文件。</p><div class="row vbottom">${btn('file','添加文件','file')}${btn('folder','添加文件夹','folder','btn primary')}</div>`)
@@ -1878,6 +1903,7 @@ for(let node of [box,pop]){
 $('#vcard').onclick=()=>{if(draft)queue();else{filter=0;scroll=0;showSearch=false;q='';queue()}}
 window.addEventListener('hashchange',()=>{if(pop.open)pop.close();$('#vmsg').hidden=true})
 setInterval(()=>{
+ if(installing)return
  let j=running();if(!j)return
  j.p=Math.min(100,j.p+0.013)
  let changed=j.p===100

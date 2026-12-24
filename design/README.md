@@ -6,7 +6,9 @@
 
 ## 视频优化
 
-[交互原型](preview.html#v2) · [桌面实拍](gallery.html#optimization) · [验收步骤](acceptance.md#本地视频优化)
+[首次安装](preview.html?install=1#v2) · [交互原型](preview.html#v2) · [桌面实拍](gallery.html#optimization) · [验收步骤](acceptance.md#本地视频优化)
+
+未安装 Video2X 时，工具页和外部工具设置提供下载、导入 ZIP 和选择已有目录的入口。已有任务保留在引导下方。组件检查通过后恢复原有操作。
 
 「工具」默认显示视频优化队列。添加文件夹进入选择子页，保留顶栏和常规窗口的工具栏。试优化先选片段，再在同一窗口内播放两幅同步画面。HTML 用模拟数据，桌面回归用本地测试片段和替代处理器。
 

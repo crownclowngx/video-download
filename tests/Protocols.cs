@@ -1395,6 +1395,25 @@ try
     Check(!expandedAfterCancel, "等待前一页时取消的分支不会被旧批次继续展开");
 
     var pool = new Bandwidth();
+    pool.Configure(4, 0, 2);
+    using (var session = pool.Begin())
+    {
+        using var page = await pool.Acquire("a", default, TransferPurpose.Metadata);
+        Check(session.Phase == TransferPhase.Preparing, "元数据不计作文件下载");
+        using var first = await pool.Acquire("a", default);
+        using var second = await Task.Run(() => pool.Acquire("A", default));
+        using var stop = new CancellationTokenSource();
+        var queuedBlock = pool.Acquire("a", stop.Token);
+        Check(session.Phase == TransferPhase.Downloading && !queuedBlock.IsCompleted, "同一文件部分分块等待时仍在传输");
+        stop.Cancel();
+        try { await queuedBlock; throw new Exception("未取消排队分块"); }
+        catch (OperationCanceledException) { }
+        second.Dispose();
+        second.Dispose();
+        Check(session.Phase == TransferPhase.Downloading, "重复释放分块不影响同文件其他连接");
+        first.Dispose();
+        Check(session.Phase == TransferPhase.Preparing, "取消和释放后清除文件连接状态");
+    }
     using var hostA = await pool.Acquire("a", default);
     using var hostB = await pool.Acquire("a", default);
     using var cancelSlot = new CancellationTokenSource();
@@ -1425,9 +1444,9 @@ try
     cancelSlot.Cancel();
     try { await third; throw new Exception("排队取消失败"); }
     catch (OperationCanceledException) { }
-    pool.Configure(5, 0);
+    pool.Configure(5, 0, 2);
     using var added = await fifth.WaitAsync(TimeSpan.FromSeconds(1));
-    pool.Configure(1, 0);
+    pool.Configure(4, 0, 2);
     var waitingSlot = pool.Acquire("a", default);
     separate.Dispose();
     hostA.Dispose();
@@ -1555,8 +1574,9 @@ static async Task CheckMixedCleanup(string dir, Provider docs)
     mixedState.Data.Parallel = 1;
     var held = new DelayedCleanup(new TemporaryCleanup(mixedState, new TemporaryDirectory()));
     var network = new Bandwidth();
+    network.Configure(16, 0, 2);
     var archiveSite = new Provider("archive", network);
-    var mixedQueue = new DownloadQueue(new Sites([docs, archiveSite], []), mixedState, held);
+    var mixedQueue = new DownloadQueue(new Sites([docs, archiveSite], []), mixedState, held, network);
     Job Document(string site) => new()
     {
         Directory = dir, Site = "library", Source = "docs", Title = site,
@@ -1586,7 +1606,8 @@ static async Task CheckMixedCleanup(string dir, Provider docs)
         && !mixedQueue.Idle, "普通文件发布和清理登记同时落盘，关窗仍需等待");
     mixedQueue.Pump();
     await archiveSite.Requested.Task.WaitAsync(timeout);
-    Check(secondJob.State == Status.Running && !archiveSite.Acquired,
+    Check(secondJob.State == Status.Running && !archiveSite.Acquired
+        && secondJob.Files.Single().Phase == TransferPhase.WaitingForConnection,
         "慢清理期间另一站点获得任务槽并遵守共享主机预算");
     secondSlot.Dispose();
     await secondCleaned.Task.WaitAsync(timeout);

@@ -62,7 +62,7 @@ dotnet run --file tests/BimsaPublic.cs -c Release -- 'https://bimsa.net/activity
 
 **课件。** 只接受 `/doc/notes/{数字}.pdf` 和 `/doc/notes/{数字}.pptx`，去掉网页附带的随机 `?id=...`。单独以编号命名，保留原后缀。无须访问播放页或准备媒体工具。
 
-**传输。** [BimsaClient](../../src/VideoDownload/Providers/Bimsa/BimsaClient.cs) 使用固定官网 HTTPS 路径，不跟随跳转。预检用前 12 字节核对文件头、类型、响应区间和总长度。执行时单连接完整 GET，经共享预算写入暂存，长度须匹配本次响应。同一任务中的多个独立文件按“每个任务同时下载”的设置在共享预算内并发，各自使用独立暂存与发布记录。视频由 MediaTools 检查 MP4 容器、分辨率和一条视频加一条音频，官网未提供可信预期时长。PDF 检查文件头尾，PPTX 检查 ZIP 目录和必要文档项。校验成功后由队列发布。两类文件中断后均需确认从头下载，不拼接旧数据。
+**传输。** [BimsaClient](../../src/VideoDownload/Providers/Bimsa/BimsaClient.cs) 使用固定官网 HTTPS 路径，不跟随跳转。预检用前 12 字节核对文件头、类型、响应区间和总长度。执行时单连接完整 GET，经共享预算写入暂存，长度须匹配本次响应。同一任务中的多个独立文件按“每个任务并发文件数”的设置在共享预算内并发，分块设置不影响同主机上限，各自使用独立暂存与发布记录。视频由 MediaTools 检查 MP4 容器、分辨率和一条视频加一条音频，官网未提供可信预期时长。PDF 检查文件头尾，PPTX 检查 ZIP 目录和必要文档项。校验成功后由队列发布。两类文件中断后均需确认从头下载，不拼接旧数据。
 
 ## 1. 实测与复现
 

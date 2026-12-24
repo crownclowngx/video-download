@@ -3,6 +3,8 @@ using System.Net;
 
 namespace VideoDownload.Providers.YouTube;
 
+internal readonly record struct CookieChanges(int Accepted, int Added, int ValueChanged, int ExpiryOnly, int Removed);
+
 // 仅处理官网首页的白名单项。每次生成独立快照，在途解析不会看到半次轮换。
 internal static class YouTubeCookies
 {
@@ -17,11 +19,13 @@ internal static class YouTubeCookies
     internal static Cookie Make(string name, string value, DateTime until) =>
         new(name, value, "/", YouTubeBrowser.Home.Host) { Secure = true, HttpOnly = true, Expires = until };
 
-    internal static CookieContainer Update(CookieContainer original, HttpResponseMessage response, out int accepted)
+    internal static CookieContainer Update(CookieContainer original, HttpResponseMessage response, out CookieChanges changes)
     {
-        accepted = 0;
+        changes = default;
         if (!response.Headers.TryGetValues("Set-Cookie", out var headers)) return original;
         var items = original.GetCookies(YouTubeBrowser.Home).Cast<Cookie>().ToDictionary(c => c.Name);
+        var before = new Dictionary<string, Cookie>(items);
+        int accepted = 0;
         var changed = false;
         foreach (var header in headers)
         {
@@ -36,6 +40,15 @@ internal static class YouTubeCookies
                 changed = true;
             }
         }
+        // 同名响应可重复覆盖。统计整轮前后的净变化，不把只续期算成换值。
+        int added = 0, replaced = 0, renewed = 0;
+        foreach (var (name, cookie) in items)
+        {
+            if (!before.TryGetValue(name, out var old)) added++;
+            else if (old.Value != cookie.Value) replaced++;
+            else if (old.Expires != cookie.Expires) renewed++;
+        }
+        changes = new(accepted, added, replaced, renewed, before.Count + added - items.Count);
         return changed ? Create(items.Values) : original;
     }
 

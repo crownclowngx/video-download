@@ -77,7 +77,10 @@ public record Comparison(Scratch Temp, int Frames, TrialSample Sample) : IDispos
 public interface IClipProcessor
 {
     string DirectoryPath { get; }
-    Task SelectDirectory(string? directory, CancellationToken ct);
+    string DefaultDirectory { get; }
+    bool Installed { get; }
+    Task<Engine> SelectDirectory(string? directory, CancellationToken ct);
+    Task<Engine> Import(string archive, CancellationToken ct);
     Task<Engine> Inspect(string? directory, CancellationToken ct);
     Task<Scan> Scan(string[] paths, IProgress<string> progress, CancellationToken ct);
     Task<Binding> Prepare(Recipe recipe, CancellationToken ct);

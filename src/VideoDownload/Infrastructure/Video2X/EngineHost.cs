@@ -38,21 +38,32 @@ public readonly record struct EncodeResult(long? FramesToVerify);
 public interface IVideoEngine
 {
     string DirectoryPath { get; }
+    string DefaultDirectory { get; }
+    bool Installed { get; }
     Task<Engine> Inspect(string? directory, CancellationToken ct);
-    Task Select(string path, CancellationToken ct);
+    Task<Engine> Select(string path, CancellationToken ct);
+    Task<Engine> Import(string archive, CancellationToken ct);
     Task<Binding> Prepare(Recipe r, CancellationToken ct);
     Task<EncodeResult> Encode(Binding binding, Recipe recipe, string input, string output,
         IProgress<Reading> progress, CancellationToken ct);
 }
 
 /// <summary>仅在本地运行命令行版。设备编号来自当前机器的 Vulkan 枚举，优先使用独显。</summary>
-public sealed class EngineHost(LocalData data) : IVideoEngine
+public sealed class EngineHost(LocalData data, string? defaultDirectory = null) : IVideoEngine
 {
     private static readonly Regex Frame = new(@"frame=\s*(\d+)/(\d+).*?fps=\s*([\d.]+)", RegexOptions.CultureInvariant);
     private static readonly Regex Device = new(@"(?m)^(\d+)\.\s+([^\r\n]+)\r?\n\s*Type:\s*([^\r\n]+)");
     private string config => data.Location("video2x-directory.txt");
-    public string DirectoryPath => File.Exists(config) ? File.ReadAllText(config) : Default;
-    public static string Default => Path.Combine(AppContext.BaseDirectory, "tools", "video2x");
+    public string DirectoryPath => File.Exists(config) ? File.ReadAllText(config) : DefaultDirectory;
+    public string DefaultDirectory { get; } = defaultDirectory ?? Path.Combine(AppContext.BaseDirectory, "tools", "video2x");
+    public bool Installed
+    {
+        get
+        {
+            try { return File.Exists(Path.Combine(DirectoryPath, "video2x.exe")); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+    }
 
     public async Task<Engine> Inspect(string? directory, CancellationToken ct)
     {
@@ -101,10 +112,26 @@ public sealed class EngineHost(LocalData data) : IVideoEngine
         return new(path, "6.4.0", devices);
     }
 
-    public async Task Select(string path, CancellationToken ct)
+    public async Task<Engine> Select(string path, CancellationToken ct)
     {
-        await Inspect(path, ct);
-        LocalData.Atomic(config, Encoding.UTF8.GetBytes(path));
+        var engine = await Inspect(path, ct);
+        ct.ThrowIfCancellationRequested();
+        SaveDirectory(engine.Directory);
+        return engine;
+    }
+
+    public async Task<Engine> Import(string archive, CancellationToken ct)
+    {
+        var engine = await VideoPackage.Install(archive, DefaultDirectory, Inspect, ct);
+        SaveDirectory(engine.Directory);
+        return engine;
+    }
+
+    private void SaveDirectory(string path)
+    {
+        if (string.Equals(path, DefaultDirectory, StringComparison.OrdinalIgnoreCase))
+            File.Delete(config); // 便携目录随应用移动。
+        else LocalData.Atomic(config, Encoding.UTF8.GetBytes(path));
     }
 
     public static Adapter[] ParseDevices(string list)

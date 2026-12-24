@@ -141,9 +141,11 @@ try
 
     // 同一清单的四份课件同时占满下载总额和课件主机配额。
     workspace.Data.Parallel = 1;
-    workspace.Data.FilesPerJob = workspace.Data.RangesPerFile = 4;
+    workspace.Data.FilesPerJob = 4;
+    workspace.Data.RangesPerFile = 1;
     var network = new Bandwidth();
-    network.Configure(workspace.Data.Parallel, 0, workspace.Data.RangesPerFile);
+    workspace.Data.MaxDownloadConnections = workspace.Data.MaxConnectionsPerHost = 4;
+    network.Configure(workspace.Data);
     string[] numbers = ["05010001", "05010002", "05010003", "05010004"];
     var blocked = new BlockedDownloads(numbers);
     using var parallel = new PirsaSite(network, new MediaTools(data, workspace.Preferences), blocked);

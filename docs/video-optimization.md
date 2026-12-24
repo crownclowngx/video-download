@@ -2,10 +2,20 @@
 
 [交互原型](../design/preview.html#v2) · [桌面实拍](../design/gallery.html#optimization) · [验收](../design/acceptance.md#本地视频优化)
 
+## 首次安装
+
+拾流的 Windows x64 便携版默认不含 Video2X。下载视频和使用资源库无需安装该组件。macOS 上工具页和外部工具设置显示“Video2X 不可用”，不检查显卡或恢复优化队列。
+
+1. 在「工具 → 视频优化」或「设置 → 外部工具 → 视频优化」点击「下载组件」，浏览器打开[作者镜像](https://files.k4yt3x.com/projects/video2x/6.4.0/video2x-windows-amd64.zip)。如果连接较慢，可试用 [GitHub](https://github.com/k4yt3x/video2x/releases/download/6.4.0/video2x-windows-amd64.zip) 或 [SourceForge](https://sourceforge.net/projects/video2x.mirror/files/6.4.0/video2x-windows-amd64.zip/download)。选择 6.4.0 命令行版 `video2x-windows-amd64.zip`（约 197 MB），避开 Qt6 图形版和源码包。
+2. 将 ZIP 拖入安装区，或点「导入安装包」。拾流会校验 SHA-256，在临时目录解压并检查模型、运行环境和显卡，成功后安装到应用旁的 `tools\video2x`，约占 314 MB。已有文件不会被覆盖。安装失败会保留原工具配置。
+3. 也可点「打开默认目录」，把 ZIP 完整解压到该目录。确认 `video2x.exe`、DLL 和 `models` 位于同一层。返回页面会重新检测，也可点「重新检测」。如果默认目录不可写或已有其他版本，请解压到独立目录并点「选择已有目录」。只选择可信来源，检查时会运行所选目录中的程序。已指定其他路径时，点「使用默认目录」切回应用旁的版本。
+
+升级或迁移时保留整个 `tools\video2x` 目录。若使用独立目录，在同一用户下可沿用已保存的路径。重启时找不到组件，等待处理的视频会标为「需处理」，已完成的成品仍可查看。恢复原配置后手动重试，路径、模型或设备变化时按提示重新建任务。
+
 ## 在独显电脑上使用
 
-1. Windows x64 便携版直接部署到 `E:\videodownload`。双击 `VideoDownload.exe` 启动，复制到其他电脑时保留整个目录，包括 `tools\video2x` 和 `tools\ffmpeg`。macOS 上工具页和外部工具设置显示“Video2X 不可用”，不会检查显卡或恢复优化队列，下载队列照常工作。
-2. 打开「设置 → 外部工具 → 视频优化」检查设备。Video2X 6.4.0 命令行版需要可用的 Vulkan 驱动。如提示运行库缺失，请安装微软官方 [Visual C++ v14 x64 运行库](https://aka.ms/vc14/vc_redist.x64.exe)。Vulkan 由显卡厂商的完整驱动提供。检查会验证命令行版本、设备枚举、各预设的模型文件、FFmpeg 和 FFprobe，无需启动超分。默认选择枚举到的第一块独显，否则使用首个设备。「更多优化参数」可以指定设备。使用自定义工具前确认目录可信，检查失败时保留原配置。「恢复内置版」重新验证应用旁的版本。
+1. 运行 `VideoDownload.exe`，打开「设置 → 外部工具 → 视频优化」检查设备。检查会验证命令行版本、设备枚举、各预设的模型文件、FFmpeg 和 FFprobe，无需启动超分。默认选择枚举到的第一块独显，否则使用首个设备。「更多优化参数」可以指定设备。
+2. 如提示运行库缺失，请安装微软官方 [Visual C++ v14 x64 运行库](https://aka.ms/vc14/vc_redist.x64.exe)。Vulkan 由显卡厂商的完整驱动提供。
 3. 在「工具 → 视频优化」添加文件、一个文件夹或拖入视频。选目录会递归扫描并保留相对路径。箭头展开，勾选父级改变全部后代，搜索只收窄显示。仅低清按高度小于 720 筛选。疑似已优化的文件默认取消勾选，可手动重新选择。
 4. 先选择一节有公式的课程，点「试优化 10 秒」，拖动选择起点，核对静帧后再开始。短片取全段。预览使用同一模型和编码参数，静音，按 10 FPS 同步显示两侧画面。点击「放大细节」会暂停，从原分辨率片段按相同时间和区域裁取局部，以 PNG 展示。移动鼠标或时间轴可更新细节，播放返回全景。注意核对小字、上下标、手写符号及笔画抖动。试优化不入队。GPU 忙时等当前单文件结束，等待期间也可取消。
 5. 核对方案、倍率、目录及后缀。默认生成「原名-优化.mp4」。重名可自动编号或跳过。确认清单后由优化队列依次处理。点标题查看文件明细，停止任务后重试会从头处理未完成文件。已完成的成品和原视频保留。
@@ -38,9 +48,9 @@
 
 ## 发布与验证
 
-tools/Publish.ps1 固定命令行 ZIP 的版本与 SHA-256，保留其 DLL、模型、许可和来源说明。请先发布到一个新的空目录，验证后再更新部署目录，保留原有 design 和自定义目录。回滚时还原上一份完整便携目录。分发前核对上游 [Video2X 许可](https://github.com/k4yt3x/video2x/blob/6.4.0/LICENSE) 和所用模型、依赖的再分发要求。
+tools/Publish.ps1 仅附带本说明，发布时不获取 Video2X。[VideoPackage](../src/VideoDownload/Infrastructure/Video2X/VideoPackage.cs) 固定命令行 ZIP 的版本、地址与 SHA-256（`0337B6DCAE2BAD2FD13E43FBDB73EF728D2F6289F37CC3617E87AC3A1A5CF793`）。手动解压时可先用 PowerShell 的 `Get-FileHash .\video2x-windows-amd64.zip -Algorithm SHA256` 核对。回滚时在「外部工具」重新选择原目录。
 
-在仓库根执行以下命令。测试默认使用 CPU 替身代替 GPU 推理，扫描、截取、封装、校验和 Avalonia 控件均走实际路径。指定 SHILIU_VIDEO2X 会额外验证设备枚举和三个模型文件组，不跑实际超分。SHILIU_SCREENS 可指向现有临时截图目录。
+在仓库根执行以下命令。测试默认使用 CPU 替身代替 GPU 推理，扫描、截取、封装、校验和 Avalonia 控件均走实际路径。指定 SHILIU_VIDEO2X 会额外验证设备枚举和三个模型文件组，不跑实际超分。SHILIU_VIDEO2X_ZIP 可指向官方原包，在隔离的临时目录验证导入、非空目录保护和重启识别。SHILIU_SCREENS 可指向现有临时截图目录。
 
 ~~~powershell
 dotnet build -c Release -p:CheckBoundaries=true

@@ -27,38 +27,62 @@ public partial class MainWindow
         }
     }
 
-    private void ApplyBudget() => bandwidth.Configure(settings.Parallel, settings.Limit, settings.RangesPerFile);
+    private void ApplyBudget() => bandwidth.Configure(settings);
 
     /// <summary>按已注册的站点能力显示账号与登录操作。</summary>
     private void Preferences()
     {
-        Control Limit(string label, int current, int max, Action<int> set, string unit = "", bool schedule = false)
+        Control Limit(string label, string hint, int current, int max, Action<int> set, string unit, bool schedule = false)
         {
             var values = Enumerable.Range(1, max).Select(v => v + unit).ToArray();
-            return Col("*,Auto", T(label), ChooseIndex(values, Math.Clamp(current, 1, max) - 1, i =>
+            var choice = ChooseIndex(values, Math.Clamp(current, 1, max) - 1, i =>
             {
                 set(i + 1);
                 ApplyBudget();
                 if (workspaceRef.SavePreferences() && schedule)
                     Dispatcher.UIThread.Post(queue.Pump);
-            }));
+            });
+            Avalonia.Automation.AutomationProperties.SetName(choice, label);
+            return Col("*,Auto", V(2, T(label), Wrap(hint, "SecondaryText", 12)), choice);
         }
+
+        var siteLimits = V(12);
+        foreach (var provider in sites.All.Values.Where(s => s.DefaultDownloadLimit != null))
+            siteLimits.Children.Add(Limit(provider.Name + " 并发文件上限", "所有任务共享该站点的文件并发上限",
+                settings.DownloadLimit(provider), 4, n => settings.SiteDownloadLimits[provider.Id] = n, " 个文件", true));
+        siteLimits.IsVisible = siteLimits.Children.Count > 0;
+        siteLimits.Children.Insert(0, T("站点下载限制", 16, "Text", true));
+
+        var connections = V(12,
+            Limit("全局最大下载连接数", "所有任务和分块共享，调低后已有连接会自然结束",
+                settings.MaxDownloadConnections, AppPreferences.ConnectionCeiling, n => settings.MaxDownloadConnections = n, " 个连接"),
+            Limit("同一主机最大下载连接数", "同一主机共享，实际连接数还受全局上限约束",
+                settings.MaxConnectionsPerHost, AppPreferences.HostConnectionCeiling, n => settings.MaxConnectionsPerHost = n, " 个连接"));
+        connections.IsVisible = false;
+        var advanced = B("高级设置", () => connections.IsVisible = !connections.IsVisible, "chev", "muted");
+        advanced.HorizontalAlignment = HorizontalAlignment.Left;
+        advanced.Click += (_, _) => advanced.Content = H(8,
+            Icon(connections.IsVisible ? "down" : "chev", "SecondaryText"), T("高级设置", 14, "SecondaryText"));
+
         var data = V(
             12,
-            T("下载", 16, "Text", true),
-            Limit("同时下载的任务数", settings.Parallel, 5, n => settings.Parallel = n, schedule: true),
-            Limit("每个任务同时下载", settings.FilesPerJob, 4, n => settings.FilesPerJob = n, " 个文件", true),
-            Limit("每个文件并发分块", settings.RangesPerFile, 4, n => settings.RangesPerFile = n, " 块"),
-            Limit("列表同时核对", settings.InspectionParallel, 6, n => settings.InspectionParallel = n, " 项"),
-            Wrap("并发仅对支持的来源生效。遇到站点限流时，可调低分块数和核对数。", "SecondaryText", 12),
+            T("下载设置", 16, "Text", true),
+            Limit("同时下载任务数", "队列中允许同时运行的任务数量", settings.Parallel, 5, n => settings.Parallel = n, " 个任务", true),
+            Limit("每个任务并发文件数", "单个任务内同时下载的文件数量，仅对支持的来源生效",
+                settings.FilesPerJob, 4, n => settings.FilesPerJob = n, " 个文件", true),
+            Limit("单文件并发分块数", "单个文件同时传输的数据块数量，仅对支持分块的来源生效",
+                settings.RangesPerFile, 4, n => settings.RangesPerFile = n, " 个分块"),
+            Limit("资源并发核对数", "下载前同时检查的资源数量",
+                settings.InspectionParallel, 6, n => settings.InspectionParallel = n, " 个资源"),
             Check("跳过已下载的同规格视频（含其他目录）", settings.SkipDownloaded, value =>
             {
                 settings.SkipDownloaded = value;
                 workspaceRef.SavePreferences();
             }),
+            siteLimits,
             Col(
                 "*,Auto",
-                T("下载限速"),
+                T("下载限速", 16, "Text", true),
                 Choose(
                     ["不限速", "1 MB/s", "2 MB/s", "5 MB/s", "10 MB/s", "20 MB/s"],
                     settings.Limit == 0 ? "不限速" : settings.Limit + " MB/s",
@@ -71,6 +95,8 @@ public partial class MainWindow
                     }
                 )
             ),
+            advanced,
+            connections,
             B(
                 "更改默认保存位置",
                 () =>
@@ -87,10 +113,6 @@ public partial class MainWindow
             Line(Pad(T("全部站点与账号", 16, "Text", true), 0, 12), true)
         );
         data.Margin = new Thickness(0, 0, 12, 0);
-        int position = 5;
-        foreach (var provider in sites.All.Values.Where(s => s.DefaultDownloadLimit != null))
-            data.Children.Insert(position++, Limit(provider.Name + " 跨任务同时下载",
-                settings.DownloadLimit(provider), 4, n => settings.SiteDownloadLimits[provider.Id] = n, " 个", true));
         var providers = sites.All.Values.Where(s => s is not Infrastructure.ILibraryCatalog);
         foreach (var site in providers.Select(s => s.Id).Union(sites.Accounts.Keys))
         {

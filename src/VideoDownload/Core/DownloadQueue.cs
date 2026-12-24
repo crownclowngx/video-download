@@ -6,7 +6,8 @@ namespace VideoDownload.Core;
 /// 队列拥有调度与文件状态，站点拥有实际下载步骤。所有状态迁移在调用方的 UI 上下文串行完成。
 /// 按文件登记运行实例。仅在处理方允许时并发执行同一任务的多个文件。
 /// </summary>
-public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITemporaryStorage temporary)
+public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITemporaryStorage temporary,
+    ITransferMonitor? monitor = null)
 {
     private readonly Dictionary<Guid, CancellationTokenSource> running = [];
     private bool closing;
@@ -232,6 +233,8 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
             await Task.Run(
                 async () =>
                 {
+                    using var session = monitor?.Begin();
+                    entry.Session = session;
                     if (File.Exists(output.Path))
                     {
                         if (await WasPublished(output.Path, staging, journal, ct))
@@ -250,6 +253,7 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
                         ct
                     );
                     ct.ThrowIfCancellationRequested();
+                    entry.Publishing = true;
                     if (!File.Exists(staging) || new FileInfo(staging).Length == 0)
                         throw new IOException("未生成有效文件。");
                     // 先记录经过校验的成品，再原子移动。重启后可确认已经发布的文件属于此任务。
@@ -302,6 +306,8 @@ public sealed partial class DownloadQueue(Sites sites, Workspace workspace, ITem
         }
         finally
         {
+            entry.Session = null;
+            entry.Publishing = false;
             running.Remove(entry.Id);
             if (entry.State != Status.Paused) entry.BatchPaused = false;
             Finish(job);

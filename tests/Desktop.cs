@@ -21,6 +21,7 @@ AppBuilder
     .UseSkia()
     .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
     .SetupWithoutStarting();
+var cleanupScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
 var dir = Directory.CreateTempSubdirectory("shiliu-desktop-").FullName;
 var local = new LocalData(dir);
 var workspace = new Workspace(new WorkspaceFile(local), new OutputStorage());
@@ -34,9 +35,9 @@ var temporary = new TemporaryCleanup(workspace, new TemporaryDirectory());
 var mediaTools = new MediaTools(local, workspace.Preferences);
 var bili = new BiliSite(api, new BiliCatalog(api), new BiliTransfer(api, bandwidth, new OutputStorage()), mediaTools);
 var partner = new FixtureAuth("partner");
-var sampleSite = new FixtureSite(partner: partner);
+var sampleSite = new FixtureSite(partner: partner, budget: bandwidth);
 var sites = new Sites([sampleSite, new FixtureSite("second"), new FixtureSite("storage", partner), bili], [auth, partner]);
-var queue = new DownloadQueue(sites, workspace, temporary);
+var queue = new DownloadQueue(sites, workspace, temporary, bandwidth);
 var toolFixture = new ToolFixture();
 var shelf = new VideoDownload.Manifests.ManifestLibrary(new ManifestFiles(local));
 var window = new MainWindow(sites, queue, workspace, mediaTools, new InputResolver(sites), bandwidth, temporary,
@@ -64,6 +65,16 @@ void Click(string label)
     button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
     Spin();
 }
+void WaitForDisplay(Func<bool> ready)
+{
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    // RunJobs 只处理已入队工作，连接状态由 DispatcherTimer 轮询，需要运行事件循环。
+    while (!ready() && watch.Elapsed < TimeSpan.FromSeconds(5))
+    {
+        using var slice = new CancellationTokenSource(100);
+        Dispatcher.UIThread.MainLoop(slice.Token);
+    }
+}
 void Expect(string text)
 {
     Spin();
@@ -88,8 +99,20 @@ Expect("粘贴链接开始下载");
         Path.Combine(dir, $"batch-{i}.pdf"), new()))).ToList();
     var documents = new Job { Site = "test", Title = "批量说明书", Directory = dir, Source = "manuals", Files = entries };
     workspace.Data.Jobs.Add(documents);
+    bandwidth.Configure(16, 0, 1);
     queue.Pump();
-    Spin(300);
+    WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == "1 个下载中 · 1 个等待连接"));
+    Expect("1 个下载中 · 1 个等待连接");
+    if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-queue");
+    Click("任务详情");
+    Expect("等待连接");
+    if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-details");
+    bandwidth.Configure(16, 0, 8);
+    WaitForDisplay(() => Controls<TextBlock>().Count(t => t.Text == "下载中") >= 2);
+    if (Controls<TextBlock>().Count(t => t.Text == "下载中") < 2)
+        throw new Exception("连接补位后明细未更新 " + string.Join(", ", entries.Select(e => e.Phase))
+            + " " + string.Join(" ", Controls<TextBlock>().Select(t => t.Text)));
+    Click("关闭");
     Click("全部暂停");
     Expect("全部继续");
     if (entries.Any(e => e.State != Status.Paused)) throw new Exception("未完成批量暂停");
@@ -139,7 +162,6 @@ Expect("粘贴链接开始下载");
     Console.WriteLine("PASS 紧凑窗口恢复失败在任务行和明细内可见，再次恢复后清除提示");
 }
 
-var cleanupScreens = Environment.GetEnvironmentVariable("SHILIU_SCREENS");
 Click("设置");
 Click("外部工具");
 Expect("Python 3.13.5");
@@ -156,23 +178,41 @@ Click("安装更新");
 Click("确认安装更新");
 Expect("上一版本");
 Click("返回设置");
-Expect("每个任务同时下载");
-Expect("每个文件并发分块");
-Expect("列表同时核对");
-Expect("测试站点 跨任务同时下载");
+Expect("每个任务并发文件数");
+Expect("单文件并发分块数");
+Expect("资源并发核对数");
+Expect("测试站点 并发文件上限");
 if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-dark");
-SelectValue("4 个");
+Expect("同时下载任务数");
+if (Controls<TextBlock>().Any(t => t.Text == "全局最大下载连接数")) throw new Exception("高级设置应默认折叠");
+Click("高级设置");
+Expect("同一主机最大下载连接数");
+if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-advanced");
+SelectValue("20 个连接");
+var hostLimit = Controls<ComboBox>().Single(c => AutomationProperties.GetName(c) == "同一主机最大下载连接数");
+hostLimit.SelectedItem = "3 个连接";
+Spin();
+var restored = new Workspace(new WorkspaceFile(local), new OutputStorage()).Data;
+if (restored.MaxDownloadConnections != 20 || restored.MaxConnectionsPerHost != 3)
+    throw new Exception("独立连接限制没有持久化");
+hostLimit.SelectedItem = "8 个连接";
+SelectValue("16 个连接");
+Click("高级设置");
+var siteLimit = Controls<ComboBox>().Single(c => AutomationProperties.GetName(c) == "测试站点 并发文件上限");
+siteLimit.SelectedItem = "4 个文件";
+Spin();
 if (workspace.Data.SiteDownloadLimits.GetValueOrDefault("test") != 4) throw new Exception("站点上限未保存");
-SelectValue("2 个");
+siteLimit.SelectedItem = "2 个文件";
+Spin();
 SelectValue("3 个文件");
-SelectValue("4 块");
-SelectValue("6 项");
+SelectValue("4 个分块");
+SelectValue("6 个资源");
 if (workspace.Data.FilesPerJob != 3 || workspace.Data.RangesPerFile != 4 || workspace.Data.InspectionParallel != 6)
     throw new Exception("并发选项未保存");
 SelectValue("2 个文件");
-SelectValue("2 块");
-SelectValue("4 项");
-SelectValue("3");
+SelectValue("2 个分块");
+SelectValue("4 个资源");
+SelectValue("3 个任务");
 SelectValue("2 MB/s");
 if (workspace.Data.Parallel != 3 || workspace.Data.Limit != 2 || bandwidth.MiB != 2)
     throw new Exception("下载预算没有更新");
@@ -182,7 +222,7 @@ if (!string.IsNullOrWhiteSpace(cleanupScreens))
     Capture(cleanupScreens, "temporary-dark");
 Click("关闭");
 Click("设置");
-SelectValue("2");
+SelectValue("2 个任务");
 SelectValue("不限速");
 if (bandwidth.MiB != 0)
     throw new Exception("共享限速没有解除");
@@ -877,7 +917,8 @@ Spin(400);
 var manuals = queue.Jobs.Last();
 if (manuals.Files.Count(f => f.State == Status.Running) != 2 || sampleSite.ManualChecks != 3)
     throw new Exception("三份说明书必须分别预检，两份同时启动");
-Expect("同时下载 2 个文件");
+WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == "2 个下载中"));
+Expect("2 个下载中");
 queue.Pause(manuals);
 Spin(300);
 if (manuals.Files.Any(f => f.State != Status.Paused)) throw new Exception("未暂停全部说明书");
@@ -914,7 +955,7 @@ sealed class FixtureAuth(string site = "test") : IAuthProvider
     public void Logout() => Account = null;
 }
 
-sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : ISite
+sealed class FixtureSite(string site = "test", FixtureAuth? partner = null, ITransferBudget? budget = null) : ISite
 {
     public int? DefaultDownloadLimit => Id == "test" ? 2 : null;
     public bool SupportsParallelDownloads => Id == "test";
@@ -1152,7 +1193,7 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
             : Task.FromResult(new Availability());
     }
 
-    public Task Download(
+    public async Task Download(
         Output output,
         string work,
         bool restart,
@@ -1160,9 +1201,14 @@ sealed class FixtureSite(string site = "test", FixtureAuth? partner = null) : IS
         CancellationToken ct
     )
     {
-        if (!output.File.Key.StartsWith("manual-")) return File.WriteAllTextAsync(output.Path, "test", ct);
-        progress.Report(new("传输中", 10, 100, Recovery.Bytes, 10));
-        return Task.Delay(Timeout.Infinite, ct);
+        if (!output.File.Key.StartsWith("manual-"))
+        {
+            await File.WriteAllTextAsync(output.Path, "test", ct);
+            return;
+        }
+        using var lease = await budget!.Acquire("manual.example", ct);
+        progress.Report(new("传输中", 10 << 20, 100 << 20, Recovery.Bytes, 1 << 20));
+        await Task.Delay(Timeout.Infinite, ct);
     }
 }
 

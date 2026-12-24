@@ -9,13 +9,20 @@ public sealed class ClipProcessor(IVideoEngine host, MediaTools media, ClipScrat
 {
     private readonly SemaphoreSlim gpu = new(1, 1);
     public string DirectoryPath => host.DirectoryPath;
+    public string DefaultDirectory => host.DefaultDirectory;
+    public bool Installed => host.Installed;
     public async Task<Engine> Inspect(string? directory, CancellationToken ct)
     {
         var engine = await host.Inspect(directory, ct);
+        await CheckMedia(ct);
+        return engine;
+    }
+
+    private async Task CheckMedia(CancellationToken ct)
+    {
         if (!MediaTools.HasPair(media.CurrentDirectory))
             throw new EnvironmentFailure("缺少 FFmpeg 或 FFprobe，请检查外部工具目录。");
         await media.Ensure(new Progress<Transfer>(), ct);
-        return engine;
     }
 
     public async Task<Binding> Prepare(Recipe recipe, CancellationToken ct)
@@ -36,7 +43,17 @@ public sealed class ClipProcessor(IVideoEngine host, MediaTools media, ClipScrat
             throw new EnvironmentFailure("工具、显卡、驱动或模型已变化，请恢复原配置或重新创建任务。");
         return binding;
     }
-    public Task SelectDirectory(string? directory, CancellationToken ct) => host.Select(directory ?? EngineHost.Default, ct);
+    public async Task<Engine> SelectDirectory(string? directory, CancellationToken ct)
+    {
+        await CheckMedia(ct);
+        return await host.Select(directory ?? DefaultDirectory, ct);
+    }
+
+    public async Task<Engine> Import(string archive, CancellationToken ct)
+    {
+        await CheckMedia(ct);
+        return await host.Import(archive, ct);
+    }
 
     private static readonly HashSet<string> Types = new(StringComparer.OrdinalIgnoreCase)
         { ".mp4", ".mkv", ".mov", ".m4v", ".webm", ".flv", ".avi", ".ts", ".wmv", ".mpg", ".mpeg" };

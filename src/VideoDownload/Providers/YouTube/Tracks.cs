@@ -55,7 +55,7 @@ internal sealed record Pair(Track Video, Track Audio, long Seconds)
     public string Version => Video.Fingerprint + Audio.Fingerprint;
 }
 
-internal sealed class Tracks(string title, long seconds, Track[] videos, Track audio)
+internal sealed class Tracks(string title, long seconds, Track[] videos, Track[] audios)
 {
     public string Title => title;
     public MediaAvailability Choices => new(
@@ -72,20 +72,29 @@ internal sealed class Tracks(string title, long seconds, Track[] videos, Track a
         var videos = tracks.Where(t => t.Source.Audio == "none" && t.Quality > 0
                 && t.Source.Video.StartsWith("avc1.", StringComparison.Ordinal))
             .OrderByDescending(t => t.Quality).ThenByDescending(t => t.Size).ThenBy(t => t.Fingerprint).ToArray();
-        var audio = tracks.Where(t => t.Source.Video == "none" && t.Source.Audio == "mp4a.40.2")
-            .OrderByDescending(t => t.Size).ThenBy(t => t.Fingerprint).FirstOrDefault();
-        if (videos.Length == 0 || audio == null)
+        var audios = tracks.Where(t => t.Source.Video == "none" && t.Source.Audio == "mp4a.40.2")
+            .OrderByDescending(t => t.Size).ThenBy(t => t.Fingerprint).ToArray();
+        if (videos.Length == 0 || audios.Length == 0)
             throw new InvalidDataException("没有版本和长度可验证的独立 H.264 与 AAC 播放轨，请换用其他点播内容。");
-        return new(item.Title, Math.Max(1, (long)Math.Round(item.Duration.Value)), videos, audio);
+        return new(item.Title, Math.Max(1, (long)Math.Round(item.Duration.Value)), videos, audios);
     }
 
-    public Pair? Select(Options options)
+    public Pair? Select(Options options, string? preferredVersion = null)
     {
         if (options.Format != "" || options.Media is not { Mode: MediaMode.VideoAndAudio, Container: "mp4",
             Codec: "" or "h264", Audio: "" or "aac", AudioTrack: "", Range: "", FrameRate: 0,
             AudioBitrate: 0, EmbedChapters: false, QualityLimit: >= 0 } spec)
             return null;
-        var video = videos.FirstOrDefault(v => spec.QualityLimit == 0 || v.Quality <= spec.QualityLimit);
-        return video == null ? null : new(video, audio, seconds);
+        var eligible = videos.Where(v => spec.QualityLimit == 0 || v.Quality <= spec.QualityLimit);
+        // 新增更高画质或更大音轨不应挤掉仍可用的原组合。最终仍须复核两条断点。
+        if (preferredVersion != null)
+        {
+            var picture = eligible.FirstOrDefault(v => preferredVersion.StartsWith(v.Fingerprint, StringComparison.Ordinal));
+            var sound = audios.FirstOrDefault(a => preferredVersion.EndsWith(a.Fingerprint, StringComparison.Ordinal));
+            if (picture != null && sound != null && picture.Fingerprint + sound.Fingerprint == preferredVersion)
+                return new(picture, sound, seconds);
+        }
+        var video = eligible.FirstOrDefault();
+        return video == null ? null : new(video, audios[0], seconds);
     }
 }

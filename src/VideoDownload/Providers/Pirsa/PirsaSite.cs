@@ -102,7 +102,7 @@ public sealed class PirsaSite(ITransferBudget budget, MediaTools tools, HttpMess
 
         var session = item.Video ? await tools.Ensure(progress, token) : null;
         var bytes = await Fetch(item, output.Path, progress, token);
-        progress.Report(new("校验文件", bytes, bytes, Recovery.Restart));
+        progress.Report(new("校验文件", bytes, bytes, Recovery.Restart) { Processing = true });
         if (session != null)
             await session.Validate(output.Path, output.Path, new(), 0, new(new("mp4", "mp4")), token);
         else

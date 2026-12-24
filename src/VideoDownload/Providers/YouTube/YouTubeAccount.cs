@@ -12,7 +12,7 @@ public interface IYouTubeSession : IDisposable
 
 internal sealed class YouTubeDenied() : Exception("当前账号无权访问此内容，请确认授权范围或更换账号。");
 
-public sealed class YouTubeAccount : IAuthProvider, IDisposable
+public sealed partial class YouTubeAccount : IAuthProvider, IDisposable
 {
     private readonly Func<CancellationToken, Task<IYouTubeSession>> authorize;
     private readonly YouTubeLogin? store;
@@ -24,14 +24,15 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
     {
         store = login;
         current = login.Restore();
+        firstDownloadPending = current != null && login.RefreshDue(current) != null;
     }
 
     public string Site => YouTubeSite.SiteId;
     public string Name => "YouTube";
     public string Method => "专用浏览器登录";
-    public string? Account => current == null
+    public string? Account => current is not { } session
         ? store?.NeedsConfirmation == true ? "需要官网确认" : null
-        : notice ?? (verified ? "已验证账号" : "等待官网复验");
+        : notice ?? (verified ? store?.RefreshStatus(session, firstDownloadPending) ?? "已验证账号" : "等待官网复验");
     private readonly object gate = new();
     private readonly SemaphoreSlim verification = new(1, 1);
     private long verifiedAt;
@@ -40,15 +41,25 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
 
     public async Task Login(IProgress<LoginStep> steps, CancellationToken token)
     {
+        using var operation = store?.Diagnostics.Begin(LoginOperation.ManualLogin);
         long attempt;
-        lock (gate) attempt = ++generation;
+        Task? previous;
+        lock (gate)
+        {
+            attempt = ++generation;
+            manualLogin = true;
+            previous = CancelRefresh() ?? StopRecovery();
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(6));
         var ct = timeout.Token;
         IYouTubeSession? next = null;
         try
         {
-            steps.Report(new("请在专用 Edge 窗口确认 YouTube 账号后关闭窗口。拾流会保留专属浏览器数据，并加密保存本站会话。请勿开启同步或保存密码。在拾流中退出可清除两者。"));
+            if (previous != null) await previous.WaitAsync(ct);
+            lock (gate)
+                if (generation != attempt) throw new InvalidOperationException("登录请求已失效。");
+            steps.Report(new("请在专用 Edge 窗口确认 YouTube 账号后关闭窗口。拾流会保留专属浏览器数据，并加密保存本站会话。请勿开启同步或保存密码。在拾流中退出可清除两者。" + store?.RecoveryNotice));
             next = await authorize(ct);
             ct.ThrowIfCancellationRequested();
             steps.Report(new("正在复验官网身份…"));
@@ -65,23 +76,38 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
                 notice = null;
                 verifiedAt = Stopwatch.GetTimestamp();
                 verified = true;
+                manualLogin = false;
+                firstDownloadPending = false;
                 generation++;
+                ScheduleRefresh();
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             throw new InvalidOperationException("本次登录已超时，请重试。");
         }
-        finally { next?.Dispose(); }
+        finally
+        {
+            lock (gate) if (generation == attempt)
+            {
+                manualLogin = false;
+                ScheduleRefresh();
+            }
+            next?.Dispose();
+        }
     }
 
-    public Task<bool> Validate(CancellationToken token) =>
-        current is { } session ? Validate(session, false, token) : Task.FromResult(false);
+    public async Task<bool> Validate(CancellationToken token)
+    {
+        using var operation = store?.Diagnostics.Begin(LoginOperation.Validate);
+        return current is { } session && await Validate(session, false, token);
+    }
 
     // 同一账号串行复验。普通解析短时复用成功结果，明确的权限拒绝始终重新核对。
     private async Task<bool> Validate(IYouTubeSession session, bool allowRecent, CancellationToken token)
     {
         var started = Stopwatch.GetTimestamp();
+        bool expired = false;
         await verification.WaitAsync(token);
         try
         {
@@ -90,7 +116,11 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
                 if (current != session) return false;
                 if (verified && (verifiedAt >= started || allowRecent &&
                     Stopwatch.GetElapsedTime(verifiedAt) < TimeSpan.FromMinutes(10))
-                    && (store == null || store.CanReuse(session))) return true;
+                    && (store == null || store.CanReuse(session)))
+                {
+                    store?.Diagnostics.Record(LoginEvent.VerificationReused);
+                    return true;
+                }
             }
             var valid = await session.Verify(token);
             lock (gate)
@@ -102,14 +132,16 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
                     store?.Save(session);
                     notice = null;
                     verifiedAt = Stopwatch.GetTimestamp();
-                    return verified = true;
+                    verified = true;
+                    ScheduleRefresh();
+                    return true;
                 }
-                store?.Invalidate(session);
+                CancelRefresh();
                 verified = false;
                 current = null;
-                generation++;
+                expired = true;
+                store?.Invalidate(session);
             }
-            session.Dispose();
             return false;
         }
         catch (Exception error)
@@ -118,13 +150,20 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
                 if (current == session)
                 {
                     verified = false;
+                    if (error is ExtractionException { Error: ExtractionError.Challenge or ExtractionError.Unverified
+                        or ExtractionError.RateLimited } or HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests })
+                        BlockRefresh(session);
                     if (!token.IsCancellationRequested)
-                        notice = error is ExtractionException { Error: ExtractionError.Challenge }
+                        notice = error is ExtractionException { Error: ExtractionError.Challenge or ExtractionError.Unverified }
                             ? "需要官网确认" : "暂时无法复验";
                 }
             throw;
         }
-        finally { verification.Release(); }
+        finally
+        {
+            verification.Release();
+            if (expired) session.Dispose();
+        }
     }
 
     public void Logout() => Release(true);
@@ -132,72 +171,125 @@ public sealed class YouTubeAccount : IAuthProvider, IDisposable
 
     private void Release(bool logout)
     {
-        IYouTubeSession? old;
-        lock (gate)
-        {
-            generation++;
-            verified = false;
-            old = current;
-            current = null;
-        }
-        old?.Dispose();
-        if (logout) store?.Clear(LoginEvent.Logout);
-    }
-
-    internal async Task<T> Request<T>(Func<Task<T>> guest, Func<IYouTubeSession, Task<T>> signed,
-        CancellationToken ct)
-    {
-        var session = current;
-        if (session != null && !await Validate(session, true, ct))
-        {
-            if (current != null) throw new InvalidOperationException("账号已变化，请重新核对。");
-            session = null;
-        }
+        IYouTubeSession? old = null;
         try
         {
-            var result = session == null ? await guest() : await signed(session);
-            ct.ThrowIfCancellationRequested();
-            if (current != session)
-                throw new InvalidOperationException("账号已更换，请重新核对所选内容。");
-            if (session != null)
-                lock (gate)
-                    if (current == session && verified) notice = null;
-            return result;
-        }
-        catch (ExtractionException e) when (e.Error is ExtractionError.Challenge or ExtractionError.Unverified)
-        {
-            if (session != null)
+            lock (gate)
             {
-                lock (gate)
-                    if (current == session) notice = e.Error == ExtractionError.Challenge
-                        ? "需要官网确认" : "解析器未确认身份";
-                store?.Diagnostics.Record(e.Error == ExtractionError.Challenge ? LoginEvent.Challenge : LoginEvent.ToolUnverified);
+                generation++;
+                manualLogin = false;
+                StopRecovery();
+                CancelRefresh();
+                verified = false;
+                old = current;
+                current = null;
+                if (logout) store?.Clear(LoginEvent.Logout, recovering != null || refreshing != null);
             }
-            throw;
         }
-        catch (Exception e) when (e is LoginRequired or ExtractionException { Error: ExtractionError.Restricted })
+        finally { old?.Dispose(); }
+    }
+
+    internal async Task<T> Request<T>(LoginOperation kind, Func<Task<T>> guest, Func<IYouTubeSession, Task<T>> signed,
+        CancellationToken ct)
+    {
+        using var operation = store?.Diagnostics.Begin(kind);
+        long version;
+        IYouTubeSession? session;
+        lock (gate) (version, session) = (generation, current);
+        bool refreshed = false;
+        if (session == null || !await Validate(session, true, ct))
+        {
+            session = await RecoverForRequest(version, kind, ct);
+            refreshed = session != null;
+        }
+        else if (kind == LoginOperation.Download)
+            refreshed = await RefreshForDownload(session, version, null, ct);
+        for (int attempt = 0; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
-            if (current != session) throw new InvalidOperationException("账号已变化，请重新核对。");
-            if (session == null) throw new LoginRequired("请登录有权访问此内容的 YouTube 账号。", Site);
-            if (await Validate(session, false, ct))
+            long before;
+            lock (gate)
             {
-                store?.Diagnostics.Record(LoginEvent.Denied);
-                throw new YouTubeDenied();
+                CheckRequest(version, session);
+                before = refreshNumber;
             }
-            if (current != null) throw new InvalidOperationException("账号已变化，请重新核对。");
-            // 过期后只在原站点重新确认访客可用性，公开内容不因账号过期而阻塞。
             try
             {
-                var result = await guest();
+                var result = await Extract(session, attempt + 1);
                 ct.ThrowIfCancellationRequested();
-                if (current != null) throw new InvalidOperationException("账号已变化，请重新核对。");
+                lock (gate)
+                {
+                    CheckRequest(version, session);
+                    if (session != null && verified)
+                    {
+                        store?.RequestSucceeded(session);
+                        ScheduleRefresh();
+                        notice = null;
+                    }
+                }
                 return result;
             }
-            catch (ExtractionException error) when (error.Error == ExtractionError.Restricted)
+            catch (ExtractionException e) when (e.Error is ExtractionError.Challenge or ExtractionError.Unverified
+                or ExtractionError.RateLimited)
             {
-                throw new LoginRequired("请重新登录有权访问此内容的 YouTube 账号。", Site);
+                if (session != null)
+                {
+                    if (kind == LoginOperation.Download && e.Error == ExtractionError.Challenge &&
+                        attempt == 0 && !refreshed && await RefreshForDownload(session, version, before, ct))
+                    {
+                        refreshed = true;
+                        continue;
+                    }
+                    lock (gate)
+                        if (current == session)
+                        {
+                            BlockRefresh(session);
+                            if (e.Error != ExtractionError.RateLimited) notice = e.Error == ExtractionError.Challenge
+                                ? "需要官网确认" : "解析器未确认身份";
+                        }
+                }
+                throw;
+            }
+            catch (Exception e) when (e is LoginRequired or ExtractionException { Error: ExtractionError.Restricted })
+            {
+                ct.ThrowIfCancellationRequested();
+                lock (gate) CheckRequest(version, session);
+                if (session == null) throw new LoginRequired("请登录有权访问此内容的 YouTube 账号。", Site);
+                if (await Validate(session, false, ct))
+                {
+                    store?.Diagnostics.Record(LoginEvent.Denied);
+                    throw new YouTubeDenied();
+                }
+                if (attempt != 0 || refreshed) throw YouTubeLogin.ManualConfirmation();
+                // 只允许一次原站只读重放。未绑定恢复的普通过期仍可重新检查公开资源。
+                session = await RecoverForRequest(version, kind, ct);
             }
         }
+
+        // 仅观测解析调用。后续权限复验、账号变化或持久化失败不能归到解析器名下。
+        async Task<T> Extract(IYouTubeSession? active, int attempt)
+        {
+            var started = Stopwatch.GetTimestamp();
+            var identity = active == null ? RequestIdentity.Guest : RequestIdentity.Signed;
+            void Report(LoginEvent reason) => store?.Diagnostics.Record(reason, stage: LoginStage.Extract,
+                identity: identity, attempt: attempt, started: started);
+            try
+            {
+                var result = active == null ? await guest() : await signed(active);
+                Report(LoginEvent.Extracted);
+                return result;
+            }
+            catch (Exception error)
+            {
+                Report(YouTubeLoginDiagnostics.Failure(error, ct, LoginStage.Extract));
+                throw;
+            }
+        }
+    }
+
+    private void CheckRequest(long version, IYouTubeSession? session)
+    {
+        if (generation != version || current != session)
+            throw new InvalidOperationException("账号已变化，请重新核对。");
     }
 }

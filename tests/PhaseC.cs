@@ -23,6 +23,12 @@ try
     var source = new Objects();
     using var api = new BiliApi(source);
     var budget = new Bandwidth();
+    var limits = new AppPreferences { RangesPerFile = 1 };
+    await new BiliTransfer(api, budget, new OutputStorage(), limits).Fetch(
+        [new Uri("https://media.example.test/serial")], Path.Combine(directory.FullName, "serial.part"),
+        "serial", source.Payload.Length, false, (_, _, _, _) => { }, default);
+    Check(source.Peak == 1, "单文件分块设为 1 时 B 站串行请求");
+    source.Offsets.Clear();
     var path = Path.Combine(directory.FullName, "video.part");
     var url = new Uri("https://media.example.test/content?signature=private");
     using var stop = new CancellationTokenSource();
@@ -213,6 +219,8 @@ sealed class Objects : HttpMessageHandler
     public HttpStatusCode? RejectRange;
     public bool LimitOnce, FailBlockOnce;
     public string Version = "original";
+    private int active;
+    public int Peak;
     public int Views;
     public bool DelayView = true;
 
@@ -240,6 +248,13 @@ sealed class Objects : HttpMessageHandler
         var range = request.Headers.Range!.Ranges.Single();
         long start = range.From!.Value, end = range.To ?? Payload.Length - 1;
         Offsets.Add(start);
+        if (request.RequestUri.AbsolutePath == "/serial" && range.To != null)
+        {
+            var concurrent = Interlocked.Increment(ref active);
+            lock (this) Peak = Math.Max(Peak, concurrent);
+            await Task.Delay(20, token);
+            Interlocked.Decrement(ref active);
+        }
         if (Interrupt != null && start >= 24 << 20)
         {
             Interrupt.Cancel();

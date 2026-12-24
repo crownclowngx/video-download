@@ -356,6 +356,34 @@ try
             Check(!File.Exists(output.Path) && budget.Active == 0, "不发布且配额释放 " + fault);
         }
         ranges = 1;
+        var unstable = Directory.CreateDirectory(local.Location("unstable")).FullName;
+        fixture.Starts.Clear();
+        fixture.Fault = "short-once";
+        var traffic = budget.Bytes;
+        var calls = fixture.Items;
+        await site.Download(output with { Path = Path.Combine(unstable, "result.mp4") },
+            unstable, false, new Progress<Transfer>(), ct);
+        Check(fixture.Items == calls + 1 && fixture.Starts.Take(4).SequenceEqual([0L, 0L, 524288L, 524288L])
+            && budget.Bytes - traffic > fixture.Size && budget.Active == 0,
+            "中途短读自动重试缺块，不重取首块，重复流量仍计费");
+
+        var flaky = Directory.CreateDirectory(local.Location("flaky")).FullName;
+        fixture.Starts.Clear();
+        fixture.Fault = "large-fails";
+        calls = fixture.Items;
+        await site.Download(output with { Path = Path.Combine(flaky, "result.mp4") },
+            flaky, false, new Progress<Transfer>(), ct);
+        Check(fixture.Items == calls + 2 && fixture.Starts.Count(n => n == 0) == 2
+            && fixture.Starts.Count(n => n == 524288) == 4 && budget.Active == 0,
+            "大分段持续失败，重新解析后按单块续传并完成封装");
+
+        fixture.Fault = "media-rate";
+        calls = fixture.Items;
+        fixture.Starts.Clear();
+        await Reject<SitePauseRequired>(() => Run());
+        Check(fixture.Items == calls + 1 && fixture.Starts.Count == 1 && budget.Active == 0,
+            "媒体限流立即停止，不触发网络重试或重新解析");
+
         fixture.Fault = "pause";
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
         fixture.Pause = cancel;
@@ -397,10 +425,22 @@ try
         var saved = resumed.Jobs.Single();
         resumed.Pump();
         Check(saved.State == Status.Paused && !File.Exists(entry.Output.Path), "手动暂停，重载队列不自动下载");
+        fixture.Starts.Clear();
+        fixture.Fault = "offline";
+        calls = fixture.Items;
+        resumed.Resume(saved, Status.Paused);
+        resumed.Pump();
+        while (!resumed.Idle || saved.State == Status.Running) await Task.Delay(20, ct);
+        var failed = saved.Files.Single();
+        Check(failed.State == Status.Failed && !File.Exists(entry.Output.Path) && budget.Active == 0
+            && fixture.Items == calls + 2 && fixture.Starts.Count == 6 && fixture.Starts.All(n => n == 524288)
+            && failed.Progress?.Received == fixture.Size - fixture.PictureBytes + 524288,
+            "断网有限重试并刷新一次，失败保留已校验进度");
         fixture.Fault = "redirect";
+        fixture.MoreFormats = true;
         fixture.Starts.Clear();
         budget.Hosts.Clear();
-        resumed.Resume(saved, Status.Paused);
+        Check(resumed.RetryFile(saved.Id, failed.Id) == QueueResult.Applied, "只重试失败文件");
         resumed.Pump();
         while (saved.Finished == null || !resumed.Idle)
         {
@@ -411,7 +451,8 @@ try
             && budget.Hosts.Take(2).SequenceEqual(["test.googlevideo.com", "next.googlevideo.com"])
             && budget.Hosts.Count(h => h == "test.googlevideo.com") == 1
             && budget.Active == 0 && File.Exists(entry.Output.Path),
-            "重建工作区后续传，302 跨主机重新申请配额并保留偏移，后续分块复用已校验地址");
+            "重试遇到新增高画质仍按原轨续传，302 跨主机重新申请配额并复用已校验地址");
+        fixture.MoreFormats = false;
         ranges = 2;
         var parallel = Directory.CreateDirectory(local.Location("parallel")).FullName;
         var parallelOutput = output with { Path = Path.Combine(parallel, "result.mp4") };
@@ -605,6 +646,7 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
     public long Size => video.Length + audio.Length;
     public long PictureBytes => video.Length;
     public int Version = 1, Items;
+    public bool MoreFormats;
     public string Fault = "";
     public CancellationTokenSource? Pause;
     public TaskCompletionSource Waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -646,21 +688,22 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
         if (Fault is "restricted" or "noaccess" || Fault == "one-denied" && page.Query.EndsWith(Id(2)))
             throw new ExtractionException(ExtractionError.Restricted);
         if (scope.Extractor != "Youtube" || page.Query.Contains("private-value")) throw new Exception("请求越界");
-        PlaybackTrack T(bool picture, bool full = false, bool drm = false)
+        PlaybackTrack T(bool picture, bool full = false, bool drm = false, bool higher = false)
         {
             var size = picture ? (Disguised ?? video).Length : audio.Length;
             var domain = Fault == "foreign" ? "googlevideo.com.example" : "test.googlevideo.com";
             var version = Fault == "no-version" ? "" : Version.ToString();
             return new() {
-                Address = new($"https://{domain}/videoplayback?itag={(picture ? 1 : 2)}&clen={size}&lmt={version}&id=stable&sig=private-value"),
+                Address = new($"https://{domain}/videoplayback?itag={(higher ? 3 : picture ? 1 : 2)}&clen={size}&lmt={version}&id=stable&sig=private-value"),
                 Protocol = "https", Bytes = size, Video = picture ? "avc1.42" : "none",
                 Audio = picture && !full ? "none" : "mp4a.40.2", Protected = drm || Fault == "protected",
-                Width = picture ? 640 : null, Height = picture ? (drm || full ? 480 : 360) : null
+                Width = picture ? 640 : null, Height = picture ? (drm || full || higher ? 480 : 360) : null
             };
         }
         return Task.FromResult(new PlaybackItem(Fault == "wrong-id" ? Id(77) : page.Query[3..],
             "离线测试片", 18, Fault == "live" ? "is_live" : "not_live",
-            Fault == "missing-audio" ? [T(true), T(true,true)] : [T(true, true), T(true, drm: true), T(true), T(false)]));
+            Fault == "missing-audio" ? [T(true), T(true,true)] : MoreFormats ? [T(true, higher: true), T(true), T(false)]
+            : [T(true, true), T(true, drm: true), T(true), T(false)]));
     }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -702,9 +745,15 @@ sealed class Fixture : HttpMessageHandler, IMediaExtractor
         }
         if (Fault == "pause" && start > 0) { Pause!.Cancel(); ct.ThrowIfCancellationRequested(); }
         if (Fault == "expire") { Fault = ""; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)); }
+        if (Fault == "offline") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.RequestTimeout));
+        if (Fault == "media-rate") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+        if (Fault == "large-fails" && end - start + 1 > 524288)
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        var shortRead = Fault == "short" || Fault == "short-once" && start > 0;
+        if (shortRead && Fault == "short-once") Fault = "";
         var result = new HttpResponseMessage(Fault is "200" or "redirect-200" ? HttpStatusCode.OK : HttpStatusCode.PartialContent)
         {
-            Content = new ByteArrayContent(bytes, start, end - start + (Fault == "short" ? 0 : 1))
+            Content = new ByteArrayContent(bytes, start, end - start + (shortRead ? 0 : 1))
         };
         if (Fault == "tag-change")
             result.Headers.ETag = new EntityTagHeaderValue(start == 0 ? "\"first\"" : "\"second\"");

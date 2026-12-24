@@ -78,24 +78,7 @@ foreach ($name in $ff.Keys) {
 $gpl = Get-VerifiedFile 'COPYING.GPLv3' 'https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.2/COPYING.GPLv3' '8CEB4B9EE5ADEDDE47B31E975C1D90C73AD27B6B165A1DCD80C7C545EB65B903'
 Copy-Item -LiteralPath $gpl -Destination $media
 'FFmpeg 8.1.2 essentials build (Gyan), https://github.com/GyanD/codexffmpeg/releases/tag/8.1.2', 'https://github.com/FFmpeg/FFmpeg/tree/n8.1.2' | Set-Content "$media/SOURCE.txt"
-# Video2X 使用随包动态库，保持模型目录相对路径，避免与独立 FFmpeg 混用。
-$v2x = Join-Path $tools 'video2x'
-$sourceUrl = 'https://github.com/k4yt3x/video2x/releases/download/6.4.0/video2x-windows-amd64.zip'
-$archiveHash = '0337B6DCAE2BAD2FD13E43FBDB73EF728D2F6289F37CC3617E87AC3A1A5CF793'
-$bundleFile = Get-VerifiedFile 'video2x-full.zip' $sourceUrl $archiveHash
-Expand-Archive -LiteralPath $bundleFile -DestinationPath $v2x
-$license = Get-VerifiedFile 'video2x-LICENSE' 'https://raw.githubusercontent.com/k4yt3x/video2x/6.4.0/LICENSE' '0D96A4FF68AD6D4B6F1F30F713B18D5184912BA8DD389F86AA7710DB079ABCB0'
-Copy-Item -LiteralPath $license -Destination "$v2x/LICENSE"
-$required = @('video2x.exe','libvideo2x.dll','ncnn.dll','avcodec-61.dll','librealcugan-ncnn-vulkan.dll','librealesrgan-ncnn-vulkan.dll')
-$models = @('realesrgan/realesrgan-plus-x4')
-foreach ($scale in 2,3,4) {
-    $models += "realesrgan/realesr-animevideov3-x$scale", "realcugan/models-se/up${scale}x-no-denoise"
-}
-foreach ($stem in $models) { $required += "models/$stem.bin", "models/$stem.param" }
-foreach ($item in $required) {
-    if ((Get-Item -LiteralPath "$v2x/$item").Length -le 0) { throw "Video2X 文件为空 $item" }
-}
+# Video2X 由用户按需导入，发布时只附说明。
 Copy-Item -LiteralPath "$root/docs/video-optimization.md" -Destination "$Destination/视频优化说明.md"
-[ordered]@{ version='6.4.0'; platform='win-x64'; archive=$sourceUrl; sha256=$archiveHash; source='https://github.com/k4yt3x/video2x/tree/6.4.0' } |
-    ConvertTo-Json | Set-Content -Encoding utf8 "$v2x/manifest.json"
+Copy-Item -LiteralPath "$root/tools/YouTubeRefresh.cmd" -Destination "$Destination/启用 YouTube 定时刷新.cmd"
 Write-Output "发布完成 $Destination"

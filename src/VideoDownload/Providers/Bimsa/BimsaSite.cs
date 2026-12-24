@@ -148,7 +148,7 @@ public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite, IMa
         var extension = Path.GetExtension(output.Path).TrimStart('.');
         if (output.File.Key.StartsWith(BimsaActivity.Prefix, StringComparison.Ordinal))
         {
-            progress.Report(new("生成综合资料"));
+            progress.Report(new("生成综合资料") { Processing = true });
             var overview = await Overview(output.File, output.Options, extension, token);
             await File.WriteAllTextAsync(output.Path, overview, token);
             return;
@@ -159,7 +159,7 @@ public sealed class BimsaSite(BimsaClient client, MediaTools tools) : ISite, IMa
 
         var session = item.Video ? await tools.Ensure(progress, token) : null;
         var bytes = await client.Fetch(item, output.Path, progress, token);
-        progress.Report(new("校验文件", bytes, bytes, Recovery.Restart));
+        progress.Report(new("校验文件", bytes, bytes, Recovery.Restart) { Processing = true });
         if (session != null)
             await session.Validate(output.Path, output.Path, new(), 0, new(new("mp4", "mp4")), token);
         else if (item.Extension == "pdf")

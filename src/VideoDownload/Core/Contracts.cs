@@ -202,7 +202,24 @@ public record Transfer(
     long? Total = null,
     Recovery Recovery = Recovery.Checking,
     double Speed = 0
-);
+)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Processing { get; init; }
+}
+
+public enum TransferPhase { Downloading, WaitingForConnection, Processing, Preparing }
+
+/// <summary>按文件执行轮次观察传输。并行分块共享同一个会话，重试时重新创建。</summary>
+public interface ITransferMonitor
+{
+    ITransferSession Begin();
+}
+
+public interface ITransferSession : IDisposable
+{
+    TransferPhase Phase { get; }
+}
 
 public class LoginRequired(string reason, string? site = null) : Exception(reason)
 {

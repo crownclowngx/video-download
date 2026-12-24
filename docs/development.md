@@ -8,6 +8,8 @@
 
 [视频优化的边界与验证](video-optimization.md)独立于下载站点。Optimization 只依赖框架和所需能力，单独编译。应用入口注入队列、处理器、快照和运行工具，基础设施通过 IOutputStorage 和 IClipStorage 交换占用路径，界面只展示核对结果。旧的下载协议、断点和身份不承载本地优化任务。
 
+Video2X 是用户按需安装的本地组件。发布脚本仅附使用说明，界面通过浏览器打开下载地址。版本、原包摘要、解压和工具验证由 Infrastructure/Video2X 管理。优化队列依据 IClipProcessor.Installed 决定等待项能否开始处理，组件缺失时仍可认领已有成品，其他项保留输出占用并等待手动重试。
+
 ### 对象创建与依赖方向
 
 1. [Program.cs](../src/VideoDownload/Program.cs) 启动 Avalonia。[App.axaml.cs](../src/VideoDownload/App.axaml.cs) 是依赖组装入口，使用 Microsoft.Extensions.DependencyInjection 静态注册实现，创建主窗口，退出时释放容器。
@@ -46,7 +48,7 @@
 
 | 用途 | 全局上限 | 同主机上限 | 适用请求 |
 | --- | --- | --- | --- |
-| 下载（默认） | 4 与同时下载任务数取较大值，桌面最多 5 | 跟随每文件并发分块设置，最少 2、最多 4 | 完整文件、附件、媒体分块和分片 |
+| 下载（默认） | 默认 16，高级设置 1–32 | 默认 8，高级设置 1–16，同时受全局上限约束 | 完整文件、附件、媒体分块和分片 |
 | 解析（`TransferPurpose.Metadata`） | 2 | 1 | BIMSA 和 PIRSA 页面及文件头预检、网易课程接口、网易和 B 站播放列表、订阅目录与版本查询 |
 
 例如同时下载四份同主机课件时，仍能核对该主机的另一份课件，并在另一主机读取讲次页。两项解析都占用时，后续解析只等待解析名额。共享预算仅统计经 `ITransferBudget` 申请的响应。运行 [协议回归](../tests/Protocols.cs) 验证两类配额、取消和补位。
@@ -100,7 +102,7 @@
 
 **PIRSA 单文件。** [PirsaSite](../src/VideoDownload/Providers/Pirsa/PirsaSite.cs) 识别八位讲次页与独立 PDF 直链，保留前导零。视频和课件各自默认选中一个文件，分别使用 `v1:video:编号` 和 `v1:pdf:编号`。视频解析、预检和执行都核对规范页及官网播放器声明的唯一同编号公开 MP4。仅为 PIRSA 的这一固定播放源开放直接保存，缺失、歧义或地址变化立即失败，不猜地址、不转交。PDF 预检与下载独立访问课件主机。本地 PIRSA 课程目录 `课程分类/PIRSA.json` 使用本地清单 v1，合集页作为参考网页，讲次页和 PDF 各自作为资源入口。打开目录只读本地数据。清单整体限制为 8 MiB、25000 个节点和 16 层。
 
-PIRSA 和 BIMSA 各自允许同一任务内的多个文件并行下载。清单入口按实际文件处理方判断，混合处理方仍遵循队列限制。若要让同一任务的四份同主机课件同时传输，「每个任务同时下载」和「每个文件并发分块」都需设为 4。后者影响共享主机上限，固定文件本身仍只用一个完整响应。
+PIRSA 和 BIMSA 各自允许同一任务内的多个文件并行下载。清单入口按实际文件处理方判断，混合处理方仍遵循队列限制。默认连接配置下，将「每个任务并发文件数」设为 4 即可同时传输四份同主机课件。固定文件各自只用一个完整响应。「单文件并发分块数」仅影响支持分块的来源。YouTube 音视频共享每文件上限，B 站分块和 HLS 并发还受站点策略约束。调低连接上限不打断已经获得配额的请求，后续请求按新上限补位。
 
 PIRSA 和 BIMSA 复用 [FixedFileHttp](../src/VideoDownload/Infrastructure/Network/FixedFileHttp.cs) 和 [PDF 尾标记校验](../src/VideoDownload/Providers/FixedFileValidation.cs)。各自限定可请求的地址与文件头，传输层禁用重定向和 Cookie，按实际主机申请共享预算。预检仅读取文件头，下载使用完整响应，中断后确认重下。视频交由 MediaTools 校验本地容器及音视频轨道。运行 [离线用例](../tests/Pirsa.cs) 或 `dotnet run --file tests/PirsaPublic.cs -c Release -- --download` 复查两个公开样例，后者需可用的媒体工具，省略 `-- --download` 只预检。
 
@@ -165,7 +167,15 @@ YouTube 所有任务共享 1–4 个文件位置，默认 2 个，仍受任务�
 
 [YouTube 阶段 0](youtube/phase-0.md) 仍是独立实验。桌面已通过 [YouTubeSite](../src/VideoDownload/Providers/YouTube/YouTubeSite.cs) 注册单条与专用账号，站点选择播放轨、核对版本、经共享带宽预算下载并调用本地媒体工具。使用原有 ISite、MediaProfile、Selection、Preflight 和 DownloadQueue，无任务迁移。专属身份经[一次性授权](youtube/login.md)传给解析进程。播放列表复用动态资源树，保留视频位置与文件引用的区别。详见[进度表](media-extraction/progress.md)和[站点矩阵](media-extraction/site-matrix.md)。
 
+[YouTube 按需恢复试验](youtube/login.md#按需恢复试验)默认关闭，运行模式由启动入口注入。仅针对明确启用且经人工登录绑定的专用环境。启动复验不能拉起浏览器，业务请求可在两次明确未登录并隔离快照后合并一次恢复。验证不明、换号或人机验证需人工确认。队列、通用入口和其他站点不负责恢复。运行 `dotnet run --file tests/YouTubeRecovery.cs -c Release -- --offline` 和 `--browser` 核对模拟场景与临时 Edge 离线交接，不能据此推断真实账号能长期保留登录。
+
+YouTube [定时刷新试验](youtube/login.md#定时刷新试验)仅在 `scheduled` 模式下为手动绑定的账号启用。手动采集后每 110 分钟刷新，重启后等第一次下载取址再刷新并重新计时。若旧快照已被明确否定并隔离，下载才可按绑定尝试恢复。授权下载解析遇到人机验证时最多刷新并重试一次，同一次取址最多打开一次专用 Edge。官网要求人工操作、身份不符或再次遇到验证即停止。普通复验不重新计时，退出与切换账号取消计时和交接。用 YouTubeRecovery 模拟跨重启、隔夜失效、定时交接和失败停止。队列、公共账号协议和其他站点不参与。
+
+YouTube [登录与解析诊断](youtube/login.md#登录与解析诊断)留在站点内。按本次操作串联复验、轮换净变化、快照保存、恢复决策与访客或授权解析，禁止记录账号、凭据、地址及原始响应。用 `./tools/YouTubeDiagnostics.ps1 -IssuesOnly` 只读核对时间间隔。修改后运行 `dotnet run --file tests/YouTubeLogin.cs -c Release -- --offline` 和按需恢复离线回归。
+
 YouTube 的音视频轨共用 1–4 个分块槽，默认 2 个。每轨首块 512 KiB，后续最多合并 4 个连续缺块，按实际偏移写入并串行登记各轨断点。逐块核验摘要，空洞不计为已完成。每个响应仍受全局限速、连接总数和同主机限制，强 ETag、长度或版本不一致时不得合成。
+
+YouTube 分段遇到提前断流、网络超时、HTTP 408 或 5xx 时，释放响应后按原范围最多再试两次。仍失败时，每次文件执行最多为网络故障重新解析一次，之后按 512 KiB 单块补缺。网络故障与地址过期合计最多刷新两次。限流和验证按原规则暂停。重试、重启和刷新时，若原音视频组合仍在当前允许的候选中，优先使用它。复核两条轨道的版本和分块摘要后立即报告已验证字节，未完成的响应不计入断点。原组合已变化或断点损坏时仍需用户确认重下。
 
 YouTube 每个分块最多手动跟随 3 次媒体跳转。每跳只接受同一资源、格式、长度和版本的 HTTPS `*.googlevideo.com/videoplayback`，不得在目标地址中指定范围。释放原响应和配额后，向目标主机重新申请配额并发送相同的 Range，只接收准确的 206 响应。音轨和视频轨各自在内存中复用校验通过的地址，刷新或重启后重新解析。断点格式不变。
 

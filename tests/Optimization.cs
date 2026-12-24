@@ -86,9 +86,24 @@ try
     var root=Path.Combine(dir,"高等数学");
     for(int i=2;i<=7;i++)File.Copy(file,Path.Combine(sample,$"第{i}讲.mp4"));
     var copy=File.ReadAllBytes(file);
+    engine.Installed=false;
     window.Show();
     Spin();
     Click("工具");
+    Check(Has("安装 Video2X 组件") && Has("导入安装包") && Has("选择已有目录") &&
+        !Has("添加文件夹") && engine.Inspections==0,"未装组件只展示引导，不启动设备检查");
+    Capture("optimization-install");
+    window.Width=900;window.Height=640;
+    Click("切换主题");
+    Capture("optimization-install-compact");
+    Click("重新检测");
+    Until(()=>Has("未安装测试组件"));
+    Check(!Has("添加文件夹"),"检查失败仍可安装");
+    engine.Installed=true;
+    Click("重新检测");
+    Until(()=>Has("添加视频开始优化"));
+    window.Width=1280;window.Height=850;
+    Click("切换主题");
     Check(Has("添加视频开始优化"),"工具首页");
     Capture("optimization-empty");
     Load(root);
@@ -124,6 +139,13 @@ try
     var batch=service.Batches.Single();
     Console.WriteLine(batch.Files.First().Failure);
     Check(batch.State()==ClipState.Finished && File.ReadAllBytes(file).SequenceEqual(copy),"保留原件和音频，校验成品");
+    engine.Installed=false;
+    Click("资源库");
+    Click("工具");
+    Check(Has("导入安装包") && Has("高等数学") && !Has("添加文件夹"),"组件移走后仍保留可见的任务列表");
+    engine.Installed=true;
+    Click("重新检测");
+    Until(()=>Has("添加文件夹"));
     var clip=batch.Files[0].Input;
     var plan=Planning.Prepare(root,[clip],new Recipe(),storage,[],false,out int conflicts);
     Check(conflicts==1 && plan.Single().Target.EndsWith("(2).mp4"),"冲突编号");
@@ -167,6 +189,19 @@ try
         Planning.Prepare(root,[clip],new Recipe(),storage,service.Occupied(),true,out _).Count==0,
         "界面之外的提交也保护暂停下载，路径忽略大小写");
     var runs=engine.Runs;
+    engine.Installed=false;
+    var pendingFile=new WorkItem(clip,Path.Combine(dir,"待安装.mp4"));
+    var published=new WorkItem(clip,batch.Files[0].Target){Digest=batch.Files[0].Digest};
+    store.Save([new("缺少组件",new Recipe(),"test",[pendingFile,published])]);
+    var missing=new OptimizationQueue(processor,store,storage);
+    missing.Pump();Until(()=>missing.Idle);
+    var saved=store.Read().Single();
+    Check(engine.Runs==runs && saved.Files[0].State==ClipState.Interrupted && saved.Files[1].State==ClipState.Finished &&
+        missing.Reservations.Contains(pendingFile.Target),"缺少组件时保留等待项和占用，按摘要认领已发布文件");
+    engine.Installed=true;
+    missing.Retry(missing.Batches.Single());Until(()=>missing.Idle);
+    Check(engine.Runs==runs+1 && store.Read().Single().State()==ClipState.Finished,"安装后手动重试仅处理未完成项");
+    runs=engine.Runs;
     store.Save([new("恢复",new Recipe(),"test",[new(clip,target),new(bad,Path.Combine(dir,"禁止.mp4"))])]);
     var overlap=new OptimizationQueue(processor,store,storage);
     overlap.Pump();Until(()=>overlap.Idle);
@@ -313,6 +348,20 @@ try
             values[values.IndexOf("--pix-fmt")+1]=="nv12" && values[values.IndexOf("-c")+1]==encoder &&
             !values.Any(v=>v.StartsWith("crf=")),"硬件命令行设备、像素格式与质量参数 "+encoder);
     }
+    var installPath=Path.Combine(dir,"应用","tools","video2x");
+    var installer=new EngineHost(local,installPath);
+    var invalid=Path.Combine(dir,"错误.zip");
+    File.WriteAllBytes(invalid,[0,1,2]);
+    async Task<bool> InvalidPackage()
+    {
+        try { await installer.Import(invalid,default); return false; }
+        catch(InvalidDataException ex){ return ex.Message.Contains("校验失败"); }
+    }
+    var rejected=InvalidPackage();Until(()=>rejected.IsCompleted);
+    Check(rejected.Result && !Directory.Exists(installPath) && !installer.Installed,"错误安装包在解压前拒绝");
+    using(var damaged=File.OpenWrite(invalid))damaged.SetLength(196989277);
+    rejected=InvalidPackage();Until(()=>rejected.IsCompleted);
+    Check(rejected.Result && !Directory.Exists(installPath),"同等大小的伪造包无法通过 SHA-256 校验");
     if(Environment.GetEnvironmentVariable("SHILIU_VIDEO2X") is {} path)
     {
         var host=new EngineHost(local);
@@ -328,6 +377,28 @@ try
             Check(key.GetAwaiter().GetResult().Key.Length>100,"检查工具与模型 "+mode);
         }
     }
+    if(Environment.GetEnvironmentVariable("SHILIU_VIDEO2X_ZIP") is {} zip)
+    {
+        Directory.CreateDirectory(installPath);
+        var marker=Path.Combine(installPath,"保留.txt");
+        File.WriteAllText(marker,"keep");
+        var prior=installer.DirectoryPath;
+        var conflict=installer.Import(zip,default);
+        Until(()=>conflict.IsCompleted);
+        Check(conflict.Exception?.GetBaseException() is IOException && File.ReadAllText(marker)=="keep"
+            && installer.DirectoryPath==prior,"默认目录有文件时不覆盖，保留原工具配置");
+        File.Delete(marker);
+        var import=installer.Import(zip,default);
+        Until(()=>import.IsCompleted);
+        Check(import.GetAwaiter().GetResult().Directory==installPath && new EngineHost(local,installPath).Installed
+            && !File.Exists(local.Location("video2x-directory.txt")) &&
+            !Directory.EnumerateDirectories(Path.GetDirectoryName(installPath)!,"*.install-*").Any(),
+            "真实 ZIP 校验、解压、设备检查和重启识别，默认目录随应用移动");
+        var wrongFolder=installer.Select(dir,default);
+        Until(()=>wrongFolder.IsCompleted);
+        Check(wrongFolder.Exception?.GetBaseException() is EnvironmentFailure && installer.DirectoryPath==installPath,
+            "选错工具目录保留原安装");
+    }
 }
 finally
 {
@@ -339,8 +410,17 @@ sealed class CpuFixture(string directory):IVideoEngine
 {
     public bool Block,Entered;
     public string DirectoryPath=>directory;
-    public Task<Engine> Inspect(string? path,CancellationToken ct)=>Task.FromResult(new Engine(directory,"test",[new Adapter(0,"测试设备",false,"test")]));
-    public Task Select(string path,CancellationToken ct)=>Task.CompletedTask;
+    public string DefaultDirectory=>directory;
+    public bool Installed {get;set;}=true;
+    public int Inspections;
+    public Task<Engine> Inspect(string? path,CancellationToken ct)
+    {
+        Inspections++;
+        if(!Installed) throw new EnvironmentFailure("未安装测试组件");
+        return Task.FromResult(new Engine(directory,"test",[new Adapter(0,"测试设备",false,"test")]));
+    }
+    public Task<Engine> Select(string path,CancellationToken ct)=>Inspect(path,ct);
+    public Task<Engine> Import(string path,CancellationToken ct)=>throw new NotSupportedException();
     public string Key="test";
     public int Runs;
     public async Task<Binding> Prepare(Recipe r,CancellationToken ct)

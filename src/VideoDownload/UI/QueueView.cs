@@ -20,7 +20,7 @@ public partial class MainWindow
     private string searchText = "";
     private readonly Dictionary<Job, Action> progressViews = [];
     private readonly List<TextBlock> counters = [];
-    private static readonly string[] filters = ["全部", "下载中", "已暂停", "等待中", "需处理"];
+    private static readonly string[] filters = ["全部", "进行中", "已暂停", "等待中", "需处理"];
 
     /// <summary>
     /// 队列首页。回车解析，Shift 加回车换行。用户输入保存在窗口状态中，主题切换后仍能继续编辑。
@@ -277,6 +277,14 @@ public partial class MainWindow
             .Concat(j.Files.Select(f => Path.GetFileName(f.Output.Path)))
             .Any(s => s.Contains(searchText, StringComparison.OrdinalIgnoreCase));
 
+    private static string PhaseName(TransferPhase phase) => phase switch
+    {
+        TransferPhase.Downloading => "下载中",
+        TransferPhase.WaitingForConnection => "等待连接",
+        TransferPhase.Processing => "正在处理",
+        _ => "正在准备",
+    };
+
     /// <summary>
     /// 累计活动文件上报的瞬时速度，静止时减弱波形。离开队列页不更新不可见控件。
     /// </summary>
@@ -284,8 +292,8 @@ public partial class MainWindow
     {
         if (selection != null || page != 0 || rate == null || wave == null)
             return;
-        var active = queue.Jobs.SelectMany(j => j.Files).Where(e => e.State == Status.Running).ToList();
-        rate.Text = (active.Sum(e => e!.Progress?.Speed ?? 0) / 1048576).ToString("0.0");
+        var active = queue.Jobs.SelectMany(j => j.Files).Where(e => e.State == Status.Running && e.Phase == TransferPhase.Downloading).ToList();
+        rate.Text = (active.Sum(e => e.Progress?.Speed ?? 0) / 1048576).ToString("0.0");
         wave.Opacity = active.Count == 0 ? .12 : .9;
         foreach (var action in progressViews.Values)
             action();
@@ -306,7 +314,8 @@ public partial class MainWindow
         var action = B("", () => _ = Act(job), "", "outline");
         action.MinWidth = 80;
         var caption = T("", 14, color, true);
-        var note = T("", 12, "SecondaryText");
+        var note = Wrap("", "SecondaryText", 12);
+        note.TextAlignment = TextAlignment.Right;
         var count = T("", 12, "SecondaryText");
         var progress = ProgressStrip(color == "SecondaryText" ? "Paused" : color);
         var line = Col("*,Auto", progress, Pad(count, 10));
@@ -335,7 +344,7 @@ public partial class MainWindow
         var right = H(5, action, more);
         right.HorizontalAlignment = HorizontalAlignment.Right;
         var row = Col(
-            narrow ? "97,*,132,139" : "120,*,155,145",
+            narrow ? "97,*,166,139" : "120,*,174,145",
             Cover(job.Cover, narrow ? 94 : 114),
             Pad(details, 18),
             stats,
@@ -346,7 +355,9 @@ public partial class MainWindow
         {
             var active = job.Files.Where(e => e.State == Status.Running).ToArray();
             var now = active.FirstOrDefault()?.Progress;
-            var speed = active.Sum(e => e.Progress?.Speed ?? 0);
+            var phases = active.GroupBy(e => e.Phase).OrderBy(g => g.Key).ToArray();
+            var speed = phases.FirstOrDefault(g => g.Key == TransferPhase.Downloading)?.Sum(e => e.Progress?.Speed ?? 0) ?? 0;
+            var phase = phases.FirstOrDefault()?.Key ?? TransferPhase.Preparing;
             var p = now ?? job.Files.FirstOrDefault(f => !f.Done)?.Progress;
             var mode = active.Any(e => e.Progress?.Recovery == Recovery.Restart) ? Recovery.Restart : p?.Recovery;
             var (name, button, icon) = state switch
@@ -363,7 +374,7 @@ public partial class MainWindow
                     "retry"
                 ),
                 _ => (
-                    speed > 0 ? Bytes(speed) + "/s" : now?.Stage ?? "正在准备",
+                    speed > 0 ? Bytes(speed) + "/s" : PhaseName(phase),
                     mode == Recovery.Restart ? "停止" : "暂停",
                     "pause"
                 ),
@@ -380,7 +391,8 @@ public partial class MainWindow
             }
             action.IsEnabled =
                 state != Status.Running
-                || active.All(e => e.Progress?.Recovery is Recovery.Bytes or Recovery.Segment or Recovery.Restart);
+                || active.All(e => e.Phase == TransferPhase.WaitingForConnection
+                    || e.Progress?.Recovery is Recovery.Bytes or Recovery.Segment or Recovery.Restart);
             caption.Text = name;
             var done = job.Files.Count(f => f.Done);
             // 剩余多个文件的大小未知时使用完成数。只有剩下一个且长度已知时，才按总字节数显示百分比。
@@ -391,7 +403,10 @@ public partial class MainWindow
                 : (double)done / job.Files.Count;
             progress.Value = Math.Clamp(ratio, 0, 1);
             count.Text = known ? $"{ratio:P0}" : $"{done}/{job.Files.Count}";
-            note.Text = active.Length > 1 ? $"同时下载 {active.Length} 个文件" : Remaining(now) ?? (
+            note.Text = active.Length > 1
+                ? string.Join("\n", phases.Select(g => $"{g.Count()} 个{PhaseName(g.Key)}").Chunk(2)
+                    .Select(pair => string.Join(" · ", pair)))
+                : (phase == TransferPhase.Downloading ? Remaining(now) : null) ?? (
                 state == Status.Waiting ? "等待空闲位置"
                 : hold?.Failure == FailureKind.SiteConfirmation ? "请在设置中确认账号"
                 : hold?.Failure == FailureKind.SiteLimit ? "稍后手动继续"

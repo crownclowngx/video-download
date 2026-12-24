@@ -72,6 +72,24 @@ public sealed class Entry(Output output)
     [JsonIgnore]
     public Transfer? Progress { get; set; }
 
+    internal volatile ITransferSession? Session;
+    internal volatile bool Publishing;
+
+    [JsonIgnore]
+    public TransferPhase Phase
+    {
+        get
+        {
+            if (Publishing) return TransferPhase.Processing;
+            var phase = Session?.Phase;
+            if (phase is TransferPhase.Downloading or TransferPhase.WaitingForConnection)
+                return phase.Value;
+            if (Progress is { Processing: true } or { Recovery: Recovery.Step })
+                return TransferPhase.Processing;
+            return phase == null && Progress?.Speed > 0 ? TransferPhase.Downloading : TransferPhase.Preparing;
+        }
+    }
+
     // 数值和恢复能力需要跨进程保留，站点提供的阶段文案不进入快照。
     [JsonInclude, JsonPropertyName("Progress")]
     internal Transfer? SavedProgress

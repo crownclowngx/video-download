@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using VideoDownload.Core;
 using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Extraction;
@@ -182,6 +183,7 @@ sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
     private readonly Queue<Func<Task<HttpResponseMessage>>> replies = new();
     private readonly List<string> sent = [];
     private int grants;
+    private bool expectGuest;
 
     private static HttpResponseMessage Reply(string html, params string[] cookies)
     {
@@ -202,6 +204,11 @@ sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
     public Task<byte[]> Exchange(byte[] request, CancellationToken ct)
     {
         using var doc = JsonDocument.Parse(request);
+        if (expectGuest)
+        {
+            if (doc.RootElement.TryGetProperty("session", out _)) throw new Exception("访客请求携带身份");
+            return Task.FromResult("""{"version":1,"op":"item","error":"challenge"}"""u8.ToArray());
+        }
         var items = doc.RootElement.GetProperty("session").EnumerateArray()
             .ToDictionary(x => x.GetProperty("name").GetString()!, x => x.GetProperty("value").GetString());
         if (items.Count != 2 || items["SID"] != "fixture-new" || items["HSID"] != "fixture-memory")
@@ -281,13 +288,51 @@ sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
         server.Add(Yes, $"SID=fixture-again; Domain=youtube.com; Path=/; Expires={DateTimeOffset.UtcNow.AddDays(1):R}; Secure");
         Check(await restored.Validate(ct) && !File.ReadAllBytes(path).SequenceEqual(rotated),
             "运行中恢复网络后按官网 Expires 再次轮换");
+        server.Add(Yes, "SID=fixture-temp; Max-Age=7200", "SID=fixture-again; Max-Age=3600");
+        Check(await restored.Validate(ct), "同名更新按最终结果核对");
+        server.replies.Enqueue(() => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)));
+        await Reject<HttpRequestException>(() => restored.Validate(ct));
+        var logPath = data.Location("youtube-login.jsonl");
+        using (File.Open(logPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            server.Add(Yes);
+            Check(await restored.Validate(ct), "日志独占时不影响官网复验");
+        }
         server.Add(No);
         server.Add(No);
         var beforeNegative = File.ReadAllBytes(path);
-        Check(!await restored.Validate(ct) && restored.Account == "需要官网确认" && !File.Exists(path)
+        using var active = new YouTubeAccount(store);
+        server.expectGuest = true;
+        using (var transfer = YouTubeTransfer.Create(new Bandwidth()))
+        {
+            var workspace = new Workspace(new WorkspaceFile(data), new OutputStorage());
+            var site = new YouTubeSite(new MediaExtractor(server), transfer,
+                new MediaTools(data, workspace.Preferences), workspace.Storage, active);
+            await Reject<SitePauseRequired>(() => site.Resolve("https://www.youtube.com/watch?v=A_1-3456789", ct));
+        }
+        Check(active.Account == "需要官网确认" && !File.Exists(path)
             && File.ReadAllBytes(path + ".suspended").SequenceEqual(beforeNegative)
             && server.sent.TakeLast(2).All(x => x == "SID=fixture-again"),
             "连续否定后隔离原密文，停止发送授权");
+        var events = File.ReadLines(logPath).Select(line => JsonNode.Parse(line)!).ToArray();
+        var rotations = events.Where(x => (string?)x["reason"] == "Rotated").ToArray();
+        Check((int?)rotations[0]["updates"] == 3 && (int?)rotations[0]["added"] == 1
+            && (int?)rotations[0]["removed"] == 1 && (int?)rotations[0]["valueChanged"] == 1
+            && (int?)rotations[^1]["updates"] == 2 && (int?)rotations[^1]["valueChanged"] == 0
+            && (int?)rotations[^1]["expiryOnly"] == 1, "轮换按净变化区分新增、删除、换值和仅改期限");
+        var challenges = events.Where(x => (string?)x["reason"] == "Challenge").ToArray();
+        Check(challenges.Count(x => (string?)x["stage"] == "Extract" && (string?)x["access"] == "Signed") == 2
+            && challenges.Any(x => (string?)x["stage"] == "Home" && (int?)x["http"] == 200)
+            && events.Any(x => (string?)x["reason"] == "RateLimited" && (int?)x["http"] == 429),
+            "区分官网验证、授权解析验证和 HTTP 限流");
+        var chain = events.TakeLast(5).ToArray();
+        Check(chain.Select(x => (string?)x["reason"]).SequenceEqual(
+                ["Negative", "NegativeConfirmed", "ConfirmationRequired", "RecoveryDisabled", "Challenge"])
+            && chain.All(x => (string?)x["operation"] == "Resolve" && (string?)x["mode"] == "Disabled"
+                && (int?)x["sequence"] == (int)chain[0]["sequence"]!)
+            && (int?)chain[0]["attempt"] == 1 && (int?)chain[1]["attempt"] == 2
+            && (string?)chain[^1]["access"] == "Guest" && (string?)chain[^1]["stage"] == "Extract"
+            && (long?)chain[^1]["elapsedMs"] >= 0, "同次请求串联双重否定、隔离、未启用恢复和访客人机验证");
         var profile = data.Location(Path.Combine("youtube-login", Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(profile);
         File.WriteAllText(profile + ".retained", "");
@@ -313,9 +358,13 @@ sealed class RotationChecks : HttpMessageHandler, IExtractionChannel
         using var damaged = new YouTubeAccount(store);
         var log = File.ReadAllText(data.Location("youtube-login.jsonl"));
         Check(damaged.Account == null && File.Exists(path) && !log.Contains("fixture") && !log.Contains("SID")
-            && !log.Contains("LOGGED_IN") && !log.Contains("youtube.com")
+            && !log.Contains("LOGGED_IN") && !log.Contains("youtube.com") && !log.Contains("A_1-3456789")
             && new[] { "RestoreFailed", "LocalExpired", "Rotated", "Negative", "Verified", "ConfirmationRequired",
                 "NetworkError", "Challenge", "Uncertain", "Logout" }.All(x => log.Contains(x)),
             "诊断区分读取失败、过期和复验结果，不含凭据、地址、页面或异常原文");
+        File.AppendAllText(logPath, new string(' ', 256 * 1024));
+        using var rolled = new YouTubeAccount(store);
+        Check(File.Exists(logPath + ".previous") && File.ReadAllText(logPath).Contains("StoreOpened")
+            && File.ReadAllText(logPath + ".previous").Contains("NegativeConfirmed"), "日志达到上限后仅滚动保留上期");
     }
 }

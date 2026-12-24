@@ -154,7 +154,7 @@ public partial class MainWindow
             WatchQueue(expand, () =>
             {
                 var active = item.Files.Any(f => f.State == Status.Running);
-                status.Text = (active ? "下载中   " : "") + FileCounts(item.Files);
+                status.Text = (active ? "进行中   " : "") + FileCounts(item.Files);
                 status.Foreground = C(active ? "Accent" : "SecondaryText");
             });
             return Line(expand);
@@ -270,21 +270,27 @@ public partial class MainWindow
         var metrics = Col("*,Auto", size, speed);
         var view = V(3, Col("*,Auto", bar, Pad(percent, 8)), metrics);
         Transfer? last = null;
+        TransferPhase? previousPhase = null;
         void Refresh(object? sender, EventArgs args)
         {
-            if (file.Progress is not { } p || p == last)
+            var phase = file.Phase;
+            if (file.Progress is not { } p || (p == last && phase == previousPhase))
                 return;
             last = p;
+            previousPhase = phase;
             if (running)
-                status.Text = p.Stage;
+            {
+                status.Text = PhaseName(phase);
+                ToolTip.SetTip(status, phase == TransferPhase.WaitingForConnection ? null : p.Stage);
+            }
             var known = p.Total is > 0;
-            bar.IsIndeterminate = running && !known;
-            bar.IsVisible = running || known;
+            bar.IsIndeterminate = running && !known && phase != TransferPhase.WaitingForConnection;
+            bar.IsVisible = known || bar.IsIndeterminate;
             bar.Value = known ? Math.Clamp((double)p.Received / p.Total!.Value, 0, 1) : 0;
             percent.Text = known ? $"{bar.Value:P1}" : "";
             size.Text = known ? $"{Bytes(p.Received)} / {Bytes(p.Total!.Value)}"
                 : p.Received > 0 ? $"已接收 {Bytes(p.Received)}" : "";
-            speed.Text = running && p.Speed > 0
+            speed.Text = running && phase == TransferPhase.Downloading && p.Speed > 0
                 ? Bytes(p.Speed) + "/s" + (Remaining(p) is { } eta ? "     " + eta : "")
                 : "";
             metrics.IsVisible = size.Text != "" || speed.Text != "";

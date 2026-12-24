@@ -121,7 +121,7 @@ public sealed partial class BiliTransfer
             int consecutiveFailures = 0;
             var options = new ParallelOptions
             {
-                MaxDegreeOfParallelism = api.Policy.Ranges?.Connections ?? 1,
+                MaxDegreeOfParallelism = Parallelism(api.Policy.Ranges?.Connections ?? 1),
                 CancellationToken = ct
             };
             await Parallel.ForEachAsync(Missing(), options, async (start, token) =>

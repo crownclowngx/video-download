@@ -20,9 +20,31 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
     private const int Block = 512 * 1024;
     private sealed record Checkpoint(string Version, string? Tag, List<string?> Hashes);
     private sealed class Expired : Exception;
+    private sealed class Interrupted(bool shortRead) : Exception
+    {
+        public bool ShortRead => shortRead;
+    }
     private static RestartRequired Changed() => new("轨道版本或暂存数据已变化，请确认重新下载音视频。");
 
-    internal async Task<string[]> Fetch(string work, Pair initial, Func<Task<Pair>> refresh, bool restart,
+    private static async Task<Checkpoint> ReadCheckpoint(string path, CancellationToken ct)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<Checkpoint>(await File.ReadAllBytesAsync(path, ct)) ?? throw Changed();
+        }
+        catch (JsonException) { throw Changed(); }
+    }
+
+    // 两轨的断点都以同一组合版本开头。这里只用于在最新候选中定位，不能代替 Open 的完整校验。
+    internal static async Task<string?> SavedVersion(string work, CancellationToken ct)
+    {
+        var path = Path.Combine(work, "picture.mp4.json");
+        if (!File.Exists(path)) return null;
+        var point = await ReadCheckpoint(path, ct);
+        return point.Version?.Split(':')[0];
+    }
+
+    internal async Task<string[]> Fetch(string work, Pair initial, Func<long, Task<Pair>> refresh, bool restart,
         IProgress<Transfer> progress, CancellationToken ct)
     {
         var paths = new[] { Path.Combine(work, "picture.mp4"), Path.Combine(work, "sound.m4a") };
@@ -36,16 +58,19 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
         var pair = initial;
         var clock = Stopwatch.StartNew();
         var meter = new object();
+        bool networkRefreshed = false;
         long transferred = 0, lastReport = -100;
         for (var attempt = 0; ; attempt++)
         {
+            long verified = 0;
             try
             {
                 using var video = await Open(pair.Video, paths[0], ct);
                 using var audio = await Open(pair.Audio, paths[1], ct);
-                long received = video.Verified + audio.Verified;
+                long received = verified = video.Verified + audio.Verified;
+                progress.Report(new("下载分轨", verified, initial.Bytes, Recovery.Bytes));
                 var options = new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct };
-                await Parallel.ForEachAsync(Parts(video, audio), options, async (part, token) =>
+                await Parallel.ForEachAsync(Parts(video, audio, networkRefreshed ? 1 : 4), options, async (part, token) =>
                 {
                     var (target, index, length) = part;
                     using var owner = System.Buffers.MemoryPool<byte>.Shared.Rent(length);
@@ -68,14 +93,28 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                         }
                     }, token);
                     await target.Commit(index, buffer, tag, token);
+                    Interlocked.Add(ref verified, length);
                 });
                 return paths;
             }
-            catch (Expired)
+            catch (Exception error) when (error is Expired or Interrupted)
             {
-                if (attempt >= 2)
-                    throw new InvalidDataException("播放地址已过期或访问受限，请稍后重新解析。");
-                pair = await refresh();
+                ct.ThrowIfCancellationRequested();
+                // 所有并发响应均已释放。排除在途字节，只保留原子登记成功的进度。
+                progress.Report(new("已保留下载断点", verified, initial.Bytes, Recovery.Bytes));
+                if (error is Interrupted interrupted)
+                {
+                    if (networkRefreshed || attempt >= 2)
+                    {
+                        if (interrupted.ShortRead)
+                            throw new InvalidDataException("播放分段多次中断，已保留断点，请稍后重试。");
+                        throw new HttpRequestException();
+                    }
+                    networkRefreshed = true;
+                }
+                else if (attempt >= 2)
+                    throw new InvalidDataException("播放地址已过期或访问受限，已保留断点，请稍后重试。");
+                pair = await refresh(verified);
                 if (initial.Version != pair.Version)
                     throw Changed();
             }
@@ -87,12 +126,7 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
             var point = new Checkpoint(identity, null, []);
             if (File.Exists(path + ".json"))
             {
-                try
-                {
-                    point = JsonSerializer.Deserialize<Checkpoint>(await File.ReadAllBytesAsync(path + ".json", token))
-                        ?? throw Changed();
-                }
-                catch (JsonException) { throw Changed(); }
+                point = await ReadCheckpoint(path + ".json", token);
                 if (point.Version != identity || point.Hashes == null || !File.Exists(path))
                     throw Changed();
             }
@@ -113,10 +147,10 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
 
     // 音视频轮流领取同一组并发槽。断点仍按 512 KiB 校验，连续缺块合并为最多 2 MiB 的请求。
     private sealed record Part(TrackFile Target, int Index, int Length);
-    private static IEnumerable<Part> Parts(TrackFile video, TrackFile audio)
+    private static IEnumerable<Part> Parts(TrackFile video, TrackFile audio, int blocksPerRequest)
     {
-        using var v = video.Missing().GetEnumerator();
-        using var a = audio.Missing().GetEnumerator();
+        using var v = video.Missing(blocksPerRequest).GetEnumerator();
+        using var a = audio.Missing(blocksPerRequest).GetEnumerator();
         while (v.MoveNext())
         {
             yield return v.Current;
@@ -163,14 +197,14 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
             RandomAccess.SetLength(handle, end);
         }
 
-        public IEnumerable<Part> Missing()
+        public IEnumerable<Part> Missing(int blocksPerRequest)
         {
             bool MissingAt(int i) => i >= original.Length || original[i] == null;
             for (int i = 0; (long)i * Block < track.Size;)
             {
                 if (!MissingAt(i)) { i++; continue; }
                 int first = i++;
-                while (first > 0 && i - first < 4 && (long)i * Block < track.Size && MissingAt(i)) i++;
+                while (first > 0 && i - first < blocksPerRequest && (long)i * Block < track.Size && MissingAt(i)) i++;
                 yield return new(this, first, (int)Math.Min((i - first) * Block, track.Size - (long)first * Block));
             }
         }
@@ -234,7 +268,7 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                     throw new Expired();
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
                     throw new SitePauseRequired("站点限制了请求频率，请稍后手动继续。");
-                if ((int)response.StatusCode >= 500)
+                if (response.StatusCode == HttpStatusCode.RequestTimeout || (int)response.StatusCode >= 500)
                     throw new HttpRequestException();
                 var headers = response.Content.Headers;
                 var range = headers.ContentRange;
@@ -253,7 +287,7 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                     timeout.CancelAfter(TimeSpan.FromSeconds(30));
                     int n = await body.ReadAsync(block.Slice(offset, Math.Min(65536, block.Length - offset)), timeout.Token);
                     if (n == 0)
-                        throw new InvalidDataException("播放分段不完整，请重试。");
+                        throw new EndOfStreamException();
                     await budget.Wait(n, ct);
                     offset += n;
                     report(offset, n);
@@ -272,7 +306,7 @@ public sealed class YouTubeTransfer(ITransferBudget budget, HttpMessageHandler h
                 && ex is HttpRequestException or IOException or OperationCanceledException)
             {
                 if (retry >= 2)
-                    throw new InvalidOperationException("读取播放分段失败，请检查网络后重试。");
+                    throw new Interrupted(ex is EndOfStreamException);
                 await Task.Delay(500 << retry++, ct);
             }
         }

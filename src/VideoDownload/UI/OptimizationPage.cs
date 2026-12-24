@@ -14,7 +14,7 @@ namespace VideoDownload;
 public partial class MainWindow
 {
     private readonly OptimizationQueue? optimizations;
-    private bool AllIdle => queue.Idle && optimizations?.Idle != false && busy == null;
+    private bool AllIdle => queue.Idle && optimizations?.Idle != false && busy == null && !checkingDevice;
     private Engine? engine;
     private bool checkingDevice;
     private string? deviceError;
@@ -56,70 +56,6 @@ public partial class MainWindow
         Draw();
     }
 
-    private async Task CheckEngine()
-    {
-        if (checkingDevice || optimizations == null) return;
-        checkingDevice = true;
-        await Task.Yield();
-        try
-        {
-            engine = await optimizations.Processor.Inspect(null, lifetime.Token);
-            deviceError = null;
-        }
-        catch (Exception ex) { engine = null; deviceError = LocalData.Reason(ex); }
-        finally { checkingDevice = false; }
-        OptimizationChanged();
-    }
-
-    private static Control OptimizationUnavailable() =>
-        V(6, T("Video2X 不可用", 16, "Text", true), T("当前平台暂不支持视频优化。", 13, "SecondaryText"));
-
-    private Control OptimizationSettings()
-    {
-        if (optimizations == null) return OptimizationUnavailable();
-        var processor = optimizations.Processor;
-        var path = Wrap("", size: 13);
-        try { path.Text = processor.DirectoryPath; }
-        catch (Exception ex) { path.Text = LocalData.Reason(ex); }
-        var status = Wrap("", size: 13);
-        var buttons = H(6);
-        async Task Configure(string? dir, bool save)
-        {
-            if (save && (!optimizations.Idle || optimizations.Batches.Any(x => x.State() == ClipState.Waiting)))
-            {
-                status.Text = "请等待优化结束后再更换目录。";
-                return;
-            }
-            buttons.IsEnabled = false;
-            try
-            {
-                if (save) await processor.SelectDirectory(dir, lifetime.Token);
-                engine = await processor.Inspect(null, lifetime.Token);
-                path.Text = engine.Directory;
-                deviceError = null;
-                status.Text = $"Video2X {engine.Version} · " + string.Join(" / ", engine.Devices.Select(d => d.Label));
-                OptimizationChanged();
-            }
-            catch (Exception ex) { status.Text = LocalData.Reason(ex); }
-            finally { buttons.IsEnabled = true; }
-        }
-        buttons.Children.AddRange([
-            B("选择目录", async () =>
-            {
-                try
-                {
-                    var picked = await StorageProvider.OpenFolderPickerAsync(new() { Title = "选择包含 video2x.exe 的可信工具目录" });
-                    if (picked.FirstOrDefault()?.TryGetLocalPath() is { } dir) await Configure(dir, true);
-                }
-                catch (Exception ex) { status.Text = LocalData.Reason(ex); }
-            }, "folder", "outline"),
-            B("检查设备", () => _ = Configure(null, false), "gauge", "outline"),
-            B("恢复内置版", () => _ = Configure(null, true), "", "muted"),
-            B("打开目录", () => { if (Directory.Exists(path.Text)) Open(path.Text); }, "", "muted")
-        ]);
-        return V(6, Line(T("视频优化 · Video2X", 14, "Text", true), true), path, buttons, status);
-    }
-
     private Control OptimizationPage()
     {
         clipTicks.Clear();
@@ -130,15 +66,20 @@ public partial class MainWindow
             notice.VerticalAlignment = VerticalAlignment.Center;
             return notice;
         }
-        if (engine == null && deviceError == null) _ = CheckEngine();
-        var content = clipDraft == null ? OptimizationList(optimizations) : ClipPicker(clipDraft);
+        var installed = optimizations.Processor.Installed;
+        if (!installed) engine = null;
+        if (installed && engine == null && deviceError == null) _ = CheckEngine();
+        var setup = !installed || deviceError != null;
+        var content = clipDraft != null ? ClipPicker(clipDraft)
+            : setup && optimizations.Batches.Count == 0 && optimizations.Error == null
+                ? InstallationPage() : OptimizationList(optimizations, setup);
         RefreshOptimization();
         hideToolRail = Bounds.Width <= 1100;
         if (narrow || hideToolRail) return content;
         var card = B("视频优化", () => { if (clipDraft != null) CloseClipDraft(); }, "", "soft");
         card.Content = Col("34,*", Icon("spark", "Accent", 24),
             V(4, T("视频优化", 16, "Accent", true), T("Video2X", 13),
-                T(optimizations.Idle ? "空闲" : "1 个优化中", 13, "SecondaryText")));
+                T(!installed ? "未安装" : setup ? "需检查" : optimizations.Idle ? "空闲" : "1 个优化中", 13, "SecondaryText")));
         card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         card.HorizontalAlignment = HorizontalAlignment.Stretch;
         card.Padding = new Thickness(12, 14);
@@ -184,13 +125,14 @@ public partial class MainWindow
         return border;
     }
 
-    private Control OptimizationList(OptimizationQueue service)
+    private Control OptimizationList(OptimizationQueue service, bool setup)
     {
         var chosen = service.Batches.FirstOrDefault(b => b.State() == ClipState.Running)?.Settings.Device ?? -1;
         var device = engine == null ? deviceError ?? "正在检测显卡…" :
             (engine.Devices.FirstOrDefault(d => d.Id == chosen) ?? engine.Pick(new Recipe())).Label;
         var hardware = B(device, () => _ = CheckEngine(), "gauge", deviceError == null ? "muted" : "error", "重新检测显卡");
         hardware.MaxWidth = 420;
+        hardware.IsVisible = !setup;
         ToolTip.SetTip(hardware, device);
         var title = Col("*,Auto", T(Bounds.Width <= 1100 ? "视频优化  /  Video2X" : "视频优化", compact ? 21 : 24, "Text", true), hardware);
         title.Margin = new Thickness(0, compact ? 9 : 19, 0, 0);
@@ -298,6 +240,12 @@ public partial class MainWindow
         Control notice = service.Error != null
             ? Col("*,Auto", Wrap(service.Error, "Error"), B("重试存储", service.ResumeStorage, "retry", "outline"))
             : message.Length > 0 ? Wrap(message, "Error") : new Border();
+        if (setup)
+        {
+            var guide = Scroll(VideoSetup(false));
+            guide.MaxHeight = compact ? 218 : 284;
+            return Rows("Auto,Auto,Auto,Auto,*", title, guide, notice, Line(Col("*,Auto", tabs, search)), list);
+        }
         return Rows("Auto,Auto,Auto,Auto,Auto,*", title, meter, drop, notice, Line(Col("*,Auto", tabs, search)), list);
     }
 
@@ -351,6 +299,7 @@ public partial class MainWindow
             _ => B("详情", () => _ = BatchDetails(batch), "file", "outline")
         };
         var actions = H(2, action, B("", () => _ = BatchDetails(batch), "more", "muted", "优化任务详情"));
+        if (state == ClipState.Failed) action.IsEnabled = engine != null && !checkingDevice;
         var row = Col("Auto,*,126,Auto", ClipCover(batch.Files[0].Input, narrow ? 86 : 104), Pad(info, 16), Pad(status, 10), actions);
         row.MinHeight = compact ? 82 : 94;
         return Line(row);

@@ -14,8 +14,12 @@ public readonly record struct MediaByteRange(long Start, long Length)
 /// B 站的 HTTP 文件传输实现。完整片段以本地摘要复核，半成品必须再向服务器确认版本。
 /// 断点只保存媒体身份、长度、强 ETag 和完成摘要，不持久化带时效的 CDN 地址。
 /// </summary>
-public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth, IOutputStorage storage)
+public sealed partial class BiliTransfer(BiliApi api, ITransferBudget bandwidth, IOutputStorage storage,
+    AppPreferences? settings = null)
 {
+    internal int Parallelism(int policyLimit) =>
+        Math.Min(policyLimit, Math.Clamp(settings?.RangesPerFile ?? 4, 1, 4));
+
     /// <summary>
     /// Digest 仅在流写入完毕且文件已刷盘后生成。长度相等但没有完成摘要时，不能直接作为合并输入。
     /// </summary>

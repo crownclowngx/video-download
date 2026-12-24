@@ -91,17 +91,20 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
     private sealed record Pause(string Message, bool RequiresConfirmation);
     private volatile Pause? lastPause;
 
-    private Task<Tracks> Read(string id, CancellationToken ct) => Read(id, lastPause, ct);
-
     // 排队和退避中的请求属于启动时的同一轮。收到站点限制后整轮停止，手动继续才启动新一轮。
-    private async Task<Tracks> Read(string id, Pause? previous, CancellationToken ct)
+    private async Task<Tracks> Read(string id, Pause? previous, LoginOperation operation, CancellationToken ct)
     {
         await playback.WaitAsync(ct);
         try
         {
             if (lastPause is { } paused && !ReferenceEquals(previous, paused))
                 throw new SitePauseRequired(paused.Message, paused.RequiresConfirmation);
-            return await ReadOnce(id, ct);
+            return await ReadOnce(id, operation, ct);
+        }
+        catch (SitePauseRequired e)
+        {
+            if (ReferenceEquals(previous, lastPause)) lastPause = new(e.Message, e.RequiresConfirmation);
+            throw;
         }
         catch (Exception e) when (e is ExtractionException { Error: ExtractionError.Challenge
             or ExtractionError.Unverified or ExtractionError.RateLimited }
@@ -120,11 +123,11 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
         finally { playback.Release(); }
     }
 
-    private async Task<Tracks> ReadOnce(string id, CancellationToken ct)
+    private async Task<Tracks> ReadOnce(string id, LoginOperation operation, CancellationToken ct)
     {
         var page = new Uri(Watch(id));
         Task<PlaybackItem> Guest() => extractor.Item(ItemScope, page, ct);
-        var item = account == null ? await Guest() : await account.Request(Guest, s => s.Item(page, ct), ct);
+        var item = account == null ? await Guest() : await account.Request(operation, Guest, s => s.Item(page, ct), ct);
         ct.ThrowIfCancellationRequested();
         return Tracks.From(id, item);
     }
@@ -134,7 +137,7 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
         if (playlists && ListEntry.Parse(input) is { } list)
             return await Playlist(list, token);
         var id = Parse(input) ?? throw new InvalidDataException("请提供有效的 YouTube 单条视频链接。");
-        var tracks = await Read(id, token);
+        var tracks = await Read(id, lastPause, LoginOperation.Resolve, token);
         var file = Video(id);
         if (account?.Account == null && tracks.Select(Profile.Defaults) is { } best)
             samples.Add(file, new(tracks.Choices, best.Bytes, Stopwatch.GetTimestamp()));
@@ -150,7 +153,7 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
             return new(Bytes: sample.Bytes, Extension: "mp4", Estimated: true, TemporaryBytes: sample.Bytes,
                 Media: sample.Choices);
         Tracks tracks;
-        try { tracks = await Read(IdOf(file.Reference), token); }
+        try { tracks = await Read(IdOf(file.Reference), lastPause, LoginOperation.Inspect, token); }
         catch (YouTubeDenied e) { return new(Access.Denied, e.Message); }
         catch (UnauthorizedAccessException) { return new(Access.Denied, "当前账号无权访问此内容。"); }
         catch (InvalidDataException e) { return new(Access.Denied, e.Message); }
@@ -170,15 +173,15 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
             throw new InvalidDataException("请重新确认 MP4 成品路径。");
 
         var previous = lastPause;
-        async Task<Pair> ResolvePair()
+        async Task<Pair> ResolvePair(string? version, long verified = 0, long? total = null)
         {
             for (int attempt = 0; ; attempt++)
             {
                 progress.Report(new(attempt == 0 ? "正在解析播放地址" : $"正在重试解析（{attempt}/2）",
-                    Recovery: Recovery.Bytes));
+                    verified, total, Recovery.Bytes));
                 try
                 {
-                    return (await Read(id, previous, token)).Select(output.Options)
+                    return (await Read(id, previous, LoginOperation.Download, token)).Select(output.Options, version)
                         ?? throw new InvalidDataException(Specification);
                 }
                 catch (Exception e) when (attempt < 2 && !token.IsCancellationRequested &&
@@ -190,11 +193,16 @@ public sealed partial class YouTubeSite(IMediaExtractor extractor, YouTubeTransf
                 }
             }
         }
-        var pair = await ResolvePair();
+        var saved = allowRestart ? null : await YouTubeTransfer.SavedVersion(work, token);
+        var pair = await ResolvePair(saved);
         storage.CheckDirectory(work, pair.Bytes > long.MaxValue / 2 ? long.MaxValue : pair.Bytes * 2);
         var tools = await media.Ensure(progress, token);
         string[] inputs;
-        try { inputs = await transfer.Fetch(work, pair, ResolvePair, allowRestart, progress, token); }
+        try
+        {
+            inputs = await transfer.Fetch(work, pair, bytes => ResolvePair(pair.Version, bytes, pair.Bytes),
+                allowRestart, progress, token);
+        }
         catch (SitePauseRequired e)
         {
             lastPause = new(e.Message, e.RequiresConfirmation);

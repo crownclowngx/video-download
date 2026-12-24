@@ -318,35 +318,66 @@ try
     var parallelRoot = Directory.CreateDirectory(Path.Combine(folder.FullName, "parallel")).FullName;
     var parallelData = new LocalData(Directory.CreateDirectory(Path.Combine(folder.FullName, "parallel-state")).FullName);
     var parallelWorkspace = new Workspace(new WorkspaceFile(parallelData), new OutputStorage());
-    parallelWorkspace.Data.Parallel = 1;
-    parallelWorkspace.Data.FilesPerJob = 2;
     var parallelBudget = new Bandwidth();
-    parallelBudget.Configure(2, 0, 2);
     var parallelHandler = new ParallelResponses();
     using var parallelClient = new BimsaClient(parallelBudget, parallelHandler);
     var parallelSite = new BimsaSite(parallelClient, new MediaTools(data, workspace.Preferences));
     var parallelSites = new Sites([parallelSite], []);
-    var parallelEntries = new[]
+    var cleanup = new TemporaryCleanup(parallelWorkspace, new TemporaryDirectory());
+    var parallelQueue = new DownloadQueue(parallelSites, parallelWorkspace, cleanup, parallelBudget);
+    var settings = parallelWorkspace.Data;
+    int id = 52716;
+    foreach (var (jobs, files, ranges, expected) in new[]
     {
-        new Entry(new(new("bimsa", "v1:note:52716.pdf"), Path.Combine(parallelRoot, "a.pdf"), new())),
-        new Entry(new(new("bimsa", "v1:note:52717.pdf"), Path.Combine(parallelRoot, "b.pdf"), new()))
-    };
-    var parallelJob = new Job { Title = "并发", Source = "https://bimsa.net/doc/notes/52716.pdf",
-        Site = "bimsa", Directory = parallelRoot, Files = [.. parallelEntries] };
-    parallelWorkspace.Data.Jobs.Add(parallelJob);
-    var parallelQueue = new DownloadQueue(parallelSites, parallelWorkspace,
-        new TemporaryCleanup(parallelWorkspace, new TemporaryDirectory()));
-    parallelQueue.Pump();
-    await parallelHandler.Both.Task.WaitAsync(TimeSpan.FromSeconds(5));
-    Check(parallelJob.Files.Count(f => f.State == Status.Running) == 2 && parallelHandler.Peak == 2,
-        "同一 BIMSA 任务按配置并发下载两个文件");
-    parallelHandler.Release.TrySetResult();
-    var parallelWait = Stopwatch.StartNew();
-    while ((!parallelQueue.Idle || parallelJob.Finished == null) && parallelWait.Elapsed < TimeSpan.FromSeconds(10))
-        await Task.Delay(20);
-    Check(parallelJob.Finished != null
-        && parallelJob.Files.All(f => f.State == Status.Completed && File.Exists(f.Output.Path)),
-        "并发文件分别校验、发布并完成清理");
+        (1, 4, 1, 4), (1, 4, 2, 4), (1, 4, 4, 4),
+        (2, 4, 1, 8), (2, 4, 2, 8), (2, 2, 4, 4), (3, 4, 2, 8)
+    })
+    {
+        settings.Parallel = jobs;
+        settings.FilesPerJob = files;
+        settings.RangesPerFile = ranges;
+        parallelBudget.Configure(settings);
+        var batch = Enumerable.Range(0, jobs).Select(j => new Job
+        {
+            Title = $"并发 {j}", Source = "https://bimsa.net/doc/notes/52716.pdf",
+            Site = "bimsa", Directory = parallelRoot,
+            Files = [.. Enumerable.Range(0, files).Select(_ => new Entry(new(
+                new("bimsa", $"v1:note:{++id}.pdf"), Path.Combine(parallelRoot, $"{id}.pdf"), new())))]
+        }).ToArray();
+        settings.Jobs.AddRange(batch);
+        var batchFiles = batch.SelectMany(j => j.Files).ToArray();
+        parallelQueue.Pump();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        bool Ready(int remaining) => parallelHandler.Active == Math.Min(expected, remaining)
+            && batchFiles.Count(f => f.State == Status.Running && f.Phase == TransferPhase.Downloading) == Math.Min(expected, remaining)
+            && batchFiles.Count(f => f.State == Status.Running && f.Phase == TransferPhase.WaitingForConnection) == Math.Max(0, remaining - expected);
+        while (!Ready(batchFiles.Length))
+        {
+            if (timeout.IsCancellationRequested)
+                throw new Exception($"并发超时 {jobs}/{files}/{ranges} {parallelQueue.StorageError} " +
+                    string.Join(", ", batchFiles.Select(f => $"{f.State}/{f.Phase}/{f.Error}")));
+            await Task.Delay(10);
+        }
+        Check(batchFiles.All(f => f.State == Status.Running),
+            $"BIMSA {jobs} 任务 × {files} 文件，分块 {ranges}，传输 {expected}，等待连接 {batchFiles.Length - expected}");
+        // 控制台无 UI 同步上下文，逐个放行并核对等待中的请求自动补位。
+        for (int remaining = batchFiles.Length - 1; remaining >= 0; remaining--)
+        {
+            var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnRetired()
+            {
+                if (!cleanup.Busy && batchFiles.Count(f => f.Done) == batchFiles.Length - remaining)
+                    retired.TrySetResult();
+            }
+            parallelQueue.Changed += OnRetired;
+            parallelHandler.Release.Release();
+            await retired.Task.WaitAsync(timeout.Token);
+            parallelQueue.Changed -= OnRetired;
+            while (!Ready(remaining)) await Task.Delay(10, timeout.Token);
+        }
+        Check(parallelQueue.Idle && batch.All(j => j.Finished != null)
+            && batchFiles.All(f => f.State == Status.Completed && File.Exists(f.Output.Path)), "各文件独立校验、发布和清理");
+    }
 }
 finally { folder.Delete(true); }
 
@@ -378,19 +409,16 @@ sealed class Budget : ITransferBudget, IDisposable
 sealed class ParallelResponses : HttpMessageHandler
 {
     private int active;
-    public int Peak;
-    public TaskCompletionSource Both { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public int Active => Volatile.Read(ref active);
+    public SemaphoreSlim Release { get; } = new(0);
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         if (!request.RequestUri!.AbsoluteUri.StartsWith("https://bimsa.net/doc/notes/"))
             throw new Exception("出现未预期的地址");
-        int now = Interlocked.Increment(ref active);
-        lock (this) Peak = Math.Max(Peak, now);
-        if (now >= 2) Both.TrySetResult();
+        Interlocked.Increment(ref active);
         try
         {
-            await Release.Task.WaitAsync(ct);
+            await Release.WaitAsync(ct);
             var bytes = "%PDF-1.7\nsample\n%%EOF\n"u8.ToArray();
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
             response.Content.Headers.ContentType = new("application/pdf");

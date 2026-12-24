@@ -25,7 +25,34 @@ internal sealed class IsolatedEdge(LocalData data, string folder, Uri start, Uri
         ? [] : Directory.EnumerateFiles(root, "*.retained")
             .Where(p => Guid.TryParseExact(Path.GetFileNameWithoutExtension(p), "N", out _) && !Linked(p));
 
-    internal bool HasProfile => Profiles().Any();
+    // 恢复只能使用已有的、唯一的应用专用目录。调用方不得提供浏览器路径。
+    internal Guid? RetainedProfile
+    {
+        get
+        {
+            if (Profiles().Take(2).ToArray() is not [var marker]) return null;
+            var profile = Path.ChangeExtension(marker, null);
+            return Directory.Exists(profile) && !Linked(profile)
+                ? Guid.ParseExact(Path.GetFileNameWithoutExtension(marker), "N") : null;
+        }
+    }
+
+    internal async Task<CookieContainer> Reopen(Guid id, Func<IBrowserContext, CancellationToken, Task>? visit,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (RetainedProfile != id) throw new InvalidOperationException("专用浏览器环境已变化。");
+        using var guard = new FileStream(Path.Combine(root, "profile.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
+        var profile = Path.Combine(root, id.ToString("N"));
+        using var lease = new FileStream(profile + ".retained", FileMode.Open, FileAccess.Read, FileShare.None);
+        if (RetainedProfile != id) throw new InvalidOperationException("专用浏览器环境已变化。");
+        try { return await ReadProfile(Edge(), profile, visit, ct); }
+        catch (Exception e) when (e is PlaywrightException or CookieException or System.ComponentModel.Win32Exception)
+        {
+            throw new IOException("专用浏览器暂时无法交接。");
+        }
+    }
 
     public void Forget()
     {
@@ -118,24 +145,7 @@ internal sealed class IsolatedEdge(LocalData data, string folder, Uri start, Uri
             }
             ct.ThrowIfCancellationRequested();
             // 官网窗口完全关闭后仅在离线环境交接，只请求本站根路径适用的数据。
-            using var driver = await Playwright.CreateAsync();
-            await using var context = await driver.Chromium.LaunchPersistentContextAsync(profile, new()
-            {
-                ExecutablePath = edge, Headless = true, Offline = true, Timeout = 20000,
-                ChromiumSandbox = true, ServiceWorkers = ServiceWorkerPolicy.Block
-            });
-            ct.ThrowIfCancellationRequested();
-            var allowed = await context.CookiesAsync([home.AbsoluteUri]);
-            var jar = new CookieContainer(128, 128, 8192);
-            foreach (var c in allowed)
-            {
-                if (c.Path != "/" || !accepts(c.Domain, c.Name))
-                    continue;
-                var cookie = new System.Net.Cookie(c.Name, c.Value, "/", home.Host) { Secure = true, HttpOnly = c.HttpOnly };
-                if (c.Expires > 0) cookie.Expires = DateTimeOffset.FromUnixTimeSeconds((long)c.Expires).UtcDateTime;
-                if (!cookie.Expired) jar.Add(cookie);
-            }
-            ct.ThrowIfCancellationRequested();
+            var jar = await ReadProfile(edge, profile, null, ct);
             if (retain && jar.Count > 0) keep = true;
             return jar;
         }
@@ -151,5 +161,31 @@ internal sealed class IsolatedEdge(LocalData data, string folder, Uri start, Uri
                 for (int i = 0; i < 5 && !Remove(marker); i++)
                     await Task.Delay(150);
         }
+    }
+
+    private async Task<CookieContainer> ReadProfile(string edge, string profile,
+        Func<IBrowserContext, CancellationToken, Task>? visit, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var driver = await Playwright.CreateAsync();
+        await using var context = await driver.Chromium.LaunchPersistentContextAsync(profile, new()
+        {
+            ExecutablePath = edge, Headless = true, Offline = true, Timeout = 20000,
+            ChromiumSandbox = true, ServiceWorkers = ServiceWorkerPolicy.Block, AcceptDownloads = false
+        });
+        ct.ThrowIfCancellationRequested();
+        if (visit != null) await visit(context, ct);
+        ct.ThrowIfCancellationRequested();
+        var allowed = await context.CookiesAsync([home.AbsoluteUri]);
+        var jar = new CookieContainer(128, 128, 8192);
+        foreach (var c in allowed)
+        {
+            if (c.Path != "/" || !accepts(c.Domain, c.Name)) continue;
+            var cookie = new System.Net.Cookie(c.Name, c.Value, "/", home.Host) { Secure = true, HttpOnly = c.HttpOnly };
+            if (c.Expires > 0) cookie.Expires = DateTimeOffset.FromUnixTimeSeconds((long)c.Expires).UtcDateTime;
+            if (!cookie.Expired) jar.Add(cookie);
+        }
+        ct.ThrowIfCancellationRequested();
+        return jar;
     }
 }

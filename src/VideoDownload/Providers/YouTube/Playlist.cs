@@ -50,7 +50,7 @@ public sealed partial class YouTubeSite
         {
             Task<MediaPage> Guest() => extractor.Page(ListScope, page, start, count, token);
             return account == null ? Guest()
-                : account.Request(Guest, s => s.Page(page, start, count, token), token);
+                : account.Request(LoginOperation.Playlist, Guest, s => s.Page(page, start, count, token), token);
         }
 
         // 首页提供目录名。仅首次展开复用本次响应，身份变化后从头请求。

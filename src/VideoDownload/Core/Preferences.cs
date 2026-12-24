@@ -17,6 +17,10 @@ public class AppPreferences : IMediaToolSettings
         ? Math.Clamp(SiteDownloadLimits.GetValueOrDefault(site.Id, fallback), 1, 4)
         : int.MaxValue;
     public int RangesPerFile { get; set; } = 2;
+    public const int DefaultConnections = 16, DefaultHostConnections = 8;
+    public const int ConnectionCeiling = 32, HostConnectionCeiling = 16;
+    public int MaxDownloadConnections { get; set; } = DefaultConnections;
+    public int MaxConnectionsPerHost { get; set; } = DefaultHostConnections;
     public int InspectionParallel { get; set; } = 4;
     public bool SkipDownloaded { get; set; } = true;
     public int Limit { get; set; }

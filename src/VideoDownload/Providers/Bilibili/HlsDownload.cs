@@ -185,7 +185,7 @@ public sealed partial class BiliSite
             var sync = new object();
             var settings = new ParallelOptions
             {
-                MaxDegreeOfParallelism = api.Policy.HlsParallelism,
+                MaxDegreeOfParallelism = transfer.Parallelism(api.Policy.HlsParallelism),
                 CancellationToken = ct
             };
             await Parallel.ForEachAsync(Parts(), settings, async (part, token) =>
