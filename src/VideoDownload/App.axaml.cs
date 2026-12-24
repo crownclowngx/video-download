@@ -12,6 +12,7 @@ using VideoDownload.Infrastructure.Network;
 using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Providers.Bilibili;
 using VideoDownload.Providers.Bimsa;
+using VideoDownload.Providers.DingTalk;
 using VideoDownload.Providers.NetEase;
 using VideoDownload.Providers.Open163;
 using VideoDownload.Providers.Pirsa;
@@ -38,6 +39,8 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var services = new ServiceCollection();
+            var dingTalk = (Environment.GetEnvironmentVariable("SHILIU_DINGTALK") ?? "")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             services
                 .AddSingleton(LocalData.Default())
                 .AddSingleton<IManifestFiles, ManifestFiles>()
@@ -66,6 +69,8 @@ public partial class App : Application
                 .AddSingleton<IExtractionManagement>(p => p.GetRequiredService<ExtractionManager>())
                 .AddSingleton<IMediaExtractor, MediaExtractor>()
                 .AddBilibili()
+                .AddDingTalk(Enum.GetValues<DingKind>().Where(kind =>
+                    dingTalk.Contains(kind.ToString(), StringComparer.OrdinalIgnoreCase)).ToArray())
                 .AddSingleton<BimsaClient>()
                 .AddSingleton<ISite, BimsaSite>()
                 .AddSingleton<ISite, PirsaSite>()

@@ -238,6 +238,10 @@ Vimeo 跨任务默认同时下载两份文件，仍受任务并发设置约束�
 
 [专属入口、登录与验证](media-extraction/xiaohongshu.md)沿用现有账号、内容选择器和下载队列。仅小红书允许经核对的官网播放器主播放 MP4。分享参数与媒体地址留在内存，历史和任务按笔记 ID 定位。重新分享同一笔记可更新当前应用内的访问上下文。运行 `dotnet run --file tests/Xiaohongshu.cs -c Release` 复查身份隔离、来源变化与续传。
 
+### 钉钉视频试验入口
+
+[钉钉适配器](../src/VideoDownload/Providers/DingTalk/)按直播回放、钉盘文件、会议录制和闪记视频隔离扫码会话。启动时按入口显式启用，默认关闭。遇到授权不明、组织缺失、版本变化或未验证的媒体时停止该项。仅接入 HTTPS 明文分段点播，媒体请求不携带账号信息。复用现有 HLS 解析器、传输预算、媒体工具及队列，断点留在站点工作目录。运行 `tests/DingTalk.cs` 和 `tests/DingTalkDesktop.cs` 复查离线行为。官方页面与真实成品的验证范围见[验收记录](dingtalk/verification.md)。
+
 ## 用实际场景核对边界
 
 B 站 V1.0 的实施顺序见 [阶段 A 实施计划](bilibili/phase-a-implementation-plan.md)。构建、离线用例和真实账号待验项见 [阶段 A 验收记录](bilibili/phase-a-verification.md)。新增内容入口的路线与实测见 [阶段 B 实施计划](bilibili/phase-b-implementation-plan.md) 和 [阶段 B 验收记录](bilibili/phase-b-verification.md)。首版解析与传输设计、阶段 0 交付记录见 [Bilibili 下载适配器开发计划（历史）](bilibili/bilibili-download-adapter.md)。
