@@ -29,7 +29,7 @@
 | M3 D3 | 验收通过 | Providers/YouTube/Playlist.cs、App.axaml.cs | YouTube 51、YouTubePlaylist --public 与 --signed | 公开列表分页及定位，批量成品用本地夹具。账号私有列表未验 |
 | M4 C2 | 离线通过 | Providers/Vimeo/Manifest.cs、VimeoTransfer.cs | Vimeo | 主从、音频组、字节范围、fMP4、TS 本地化。待授权点播 |
 | M4 C3 | 离线通过 | 同上 | Vimeo | 静态单周期 DASH，时间线和固定时长序号模板均生成了本地成品 |
-| M5 E | 待实测 | Providers/Vimeo/VimeoSite.cs、Infrastructure/Extraction/MediaExtractor.cs、worker.py | Vimeo | 授权样本、提取范围与账号策略未完成，未注册 |
+| M5 E | 已注册，真实成品待验 | Providers/Vimeo/VimeoSite.cs、VimeoPlayer.cs、VimeoAccount.cs | Vimeo | 官网播放器明文 HLS 已实测到音视频分段，独立提取器保留为实验 |
 | M6 F1 | 开发中 | Infrastructure/Network/PublicMediaHandler.cs、worker.py、tests/youtube/metadata_fixture.py | GenericMedia、Vimeo、metadata_fixture.py | 已有单进程请求上限，缺少整棵进程树强制隔离与总预算 |
 | M6 F2 | 受阻 | 未注册任何通用来源 | — | F1 未通过，待访客来源隔离和两正例一反例 |
 | M6 F3 | 离线通过 | tests/GenericMedia.cs | GenericMedia、InputRouting | 讲义模拟新旧同编号隔离及发布后历史重开，待真实兜底接入后复测 |
@@ -70,6 +70,12 @@
 | [MIT OpenCourseWare 上传列表](https://www.youtube.com/playlist?list=UUEBb1b_L6zDS3xTUrIALZOw) · `dotnet run --file tests/YouTubePlaylist.cs -c Release -- --sample` | 已登录，跨页探测到第 101 项，重开第 55 项仅选中目标。H.264 与 AAC 分轨预检通过，C# 核对 206 和范围后读取视频轨 16384 字节并取消 | 列表内容会变化。未继续读取音轨或封装。授权仅用于本次 YouTube 请求 |
 | [Big Buck Bunny](https://vimeo.com/1084537)、[Sintel re-rendered](https://vimeo.com/19934655)、[Elephants Dream](https://vimeo.com/1132937) · `dotnet run --file tests/VimeoPublic.cs -c Release -- --sample` | 3 个访客请求在解析阶段停止。锁定提取器的 Web 客户端提示需要登录，未获得可提交轨道 | 仅测试中让元数据请求使用已配置的本机代理。未借用 YouTube 身份，未开放桌面入口。此结果不能推断影片本身私有 |
 | [Mux HLS](https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8)、[Akamai DASH](https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd) | 独立网络对照，读取公开清单，对首个 TS 片段和 DASH 首个音视频片段分别请求 0–1023 字节，均返回 206，核对 TS 同步字节及 styp 头 | 仅固定公开测试流的直接连接，未经过网页提取器或应用队列，不计为新增站点 |
+
+## 2026-12-24 Vimeo 课程实测
+
+在 Windows 上从 SLMath 2021–2026 清单读取到 2,844 条可离线绑定的播放器链接。哥伦比亚大学渗流与格点模型暑期课程的 16 讲各自核对了播放器、音视频清单和时长，16 讲均通过预检。第一讲 [Columbia June 8 - Lecture A](https://player.vimeo.com/video/1200244983) 同时验证了直链和清单的文件引用。官网 viewer 确认持久会话有效。仅凭普通 HTTP 请求仍遇到连接验证，使用隔离浏览器加载原播放器后取得清单。
+
+第一讲在独立队列中实际读取视频和音频分片，合成前停止并清理。真实发布数为 0。该公开样本不能证明仅登录可见的内容或长期会话可用。运行 `dotnet run --file tests/Vimeo.cs -c Release` 验证离线清单、权限、分段重试、恢复及队列发布。下方 12 月 18 日记录为接入前的对照。
 
 ## 2026-12-18 Vimeo 官网登录
 

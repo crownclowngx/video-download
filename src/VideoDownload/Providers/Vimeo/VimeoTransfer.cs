@@ -6,9 +6,16 @@ using VideoDownload.Infrastructure.Network;
 
 namespace VideoDownload.Providers.Vimeo;
 
-public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler handler) : IDisposable
+public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler handler, Func<int>? ranges = null,
+    int retries = 0) : IDisposable
 {
-    public static VimeoTransfer Create(ITransferBudget budget) => new(budget, new PublicMediaHandler());
+    public static VimeoTransfer Create(ITransferBudget budget, Func<int>? ranges = null) =>
+        new(budget, Handler(new("https://vod-adaptive-ak.vimeocdn.com/")), ranges, retries: 2);
+
+    internal static HttpMessageHandler Handler(Uri origin) => LocalProxy.For(origin) is { } proxy
+        ? new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false,
+            Proxy = new WebProxy(proxy), ConnectTimeout = TimeSpan.FromSeconds(12), MaxResponseDrainSize = 0 }
+        : new PublicMediaHandler();
     // 单独的传输实例限定到调用站点，重定向、下级清单和分片共用同一限制。
     private readonly Func<Uri, bool> accepts = Allowed;
     internal VimeoTransfer(ITransferBudget budget, HttpMessageHandler handler, Func<Uri, bool> accepts)
@@ -22,12 +29,12 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
     private static RestartRequired Changed() => new("点播分片版本或时间线已变化，请确认重下。");
 
     private async Task<(Uri Final, string? Tag)> Read(Part part, Stream output, long limit,
-        string? prior, CancellationToken ct)
+        string? prior, CancellationToken ct, TransferPurpose purpose = TransferPurpose.Download)
     {
         for (int hops = 0; ; hops++)
         {
             // One() 返回后已释放响应和主机配额。每次跳转都重新核对地址，重新创建无身份请求。
-            var result = await One(part, output, limit, prior, ct);
+            var result = await One(part, output, limit, prior, ct, purpose);
             if (result.Redirect == null) return (part.Address, result.Tag);
             if (hops >= 3 || !Uri.TryCreate(part.Address, result.Redirect, out var next) || !accepts(next))
                 throw new InvalidDataException("点播跳转越界或次数过多。");
@@ -36,10 +43,10 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
     }
 
     private async Task<(Uri? Redirect, string? Tag)> One(Part part, Stream output, long limit,
-        string? prior, CancellationToken ct)
+        string? prior, CancellationToken ct, TransferPurpose purpose)
     {
         if (!accepts(part.Address)) throw new InvalidDataException("点播链接越出允许范围。");
-        using var slot = await budget.Acquire(part.Address.IdnHost, ct);
+        using var slot = await budget.Acquire(part.Address.IdnHost, ct, purpose);
         using var request = new HttpRequestMessage(HttpMethod.Get, part.Address);
         if (part.Length != null) request.Headers.Range = new(part.Start, part.Start + part.Length - 1);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -49,6 +56,8 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
             or HttpStatusCode.PermanentRedirect or HttpStatusCode.MovedPermanently)
             return (response.Headers.Location ?? throw new InvalidDataException("点播跳转缺少目标。"), null);
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Gone) throw new Expired();
+        if (retries > 0 && (response.StatusCode == HttpStatusCode.RequestTimeout || (int)response.StatusCode >= 500))
+            throw new HttpRequestException("Vimeo 暂时无法提供片段。", null, response.StatusCode);
         var headers = response.Content.Headers;
         if (part.Length is { } length
             ? response.StatusCode != HttpStatusCode.PartialContent || headers.ContentRange is not { Unit: "bytes" } range
@@ -95,7 +104,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
         async Task<(Uri Address, string Content)> Text(Uri address)
         {
             using var sink = new MemoryStream();
-            var response = await Read(new(address, 0), sink, 2 << 20, null, ct);
+            var response = await Read(new(address, 0), sink, 2 << 20, null, ct, TransferPurpose.Metadata);
             return (response.Final, new UTF8Encoding(false, true).GetString(sink.ToArray()));
         }
         try
@@ -104,7 +113,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
             var (width, height) = track == null ? Manifest.AvcSize(text, limit) : (track.Width!.Value, track.Height!.Value);
             var result = track?.Protocol == "http_dash_segments" ? Manifest.Dash(uri, text, width, height)
                 : await Manifest.Hls(uri, text, Text, width, height);
-            // SLMath 嵌入播放器按整秒截断时长。仅在同一秒内采用清单精度，音画差仍单独检查。
+            // Vimeo 播放器按整秒截断时长。仅在同一秒内采用清单精度，音画差仍单独检查。
             if (track == null && (double)decimal.Floor(result.Picture.Seconds) == duration)
                 duration = (double)result.Picture.Seconds;
             result.Check(duration);
@@ -162,19 +171,26 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
                         .AppendLine($"#EXT-X-TARGETDURATION:{Math.Ceiling(input.Parts.Max(p => p.Duration))}")
                         .AppendLine($"#EXT-X-MEDIA-SEQUENCE:{input.Sequence}");
                     if (input.Init is { } init)
-                        manifest.AppendLine($"#EXT-X-MAP:URI=\"{await Save(init, "init.mp4")}\"");
+                        manifest.AppendLine($"#EXT-X-MAP:URI=\"{await Save(init, "init.mp4", ct)}\"");
+                    var names = new string[input.Parts.Count];
+                    // 合成清单按原始时间线写入，与各分片的完成顺序无关。失败时等同批写入全部退出再刷新。
+                    var parallel = new ParallelOptions { CancellationToken = ct,
+                        MaxDegreeOfParallelism = Math.Clamp(ranges?.Invoke() ?? 1, 1, 4) };
+                    await Parallel.ForAsync(0, names.Length, parallel, async (i, token) =>
+                    {
+                        names[i] = await Save(input.Parts[i], $"{i}." + (input.Init == null ? "ts" : "m4s"), token);
+                    });
                     for (int i = 0; i < input.Parts.Count; i++)
                     {
                         var part = input.Parts[i];
-                        var name = await Save(part, $"{i}." + (input.Init == null ? "ts" : "m4s"));
                         manifest.Append("#EXTINF:").Append(part.Duration.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                            .AppendLine(",").AppendLine(name);
+                            .AppendLine(",").AppendLine(names[i]);
                     }
                     var local = Path.Combine(work, prefix + "local.m3u8");
                     await File.WriteAllTextAsync(local, manifest.AppendLine("#EXT-X-ENDLIST").ToString(), ct);
                     paths.Add(local);
 
-                    async Task<string> Save(Part part, string suffix)
+                    async Task<string> Save(Part part, string suffix, CancellationToken ct)
                     {
                         var name = prefix + suffix;
                         var path = Path.Combine(work, name);
@@ -195,19 +211,30 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
                             var pending = path + ".part";
                             string? tag;
                             string digest;
-                            await using (var file = File.Create(pending))
+                            for (int retry = 0; ; retry++)
                             {
-                                (_, tag) = await Read(part, file, 64 << 20, null, ct);
+                                await using var file = File.Create(pending);
+                                try { (_, tag) = await Read(part, file, 64 << 20, null, ct); }
+                                catch (Exception e) when (retry < retries && !ct.IsCancellationRequested &&
+                                    e is HttpRequestException or HttpIOException or OperationCanceledException)
+                                {
+                                    await Task.Delay(TimeSpan.FromSeconds(retry + 1), ct);
+                                    continue;
+                                }
                                 await CheckSegment(file, input.Init != null, part == input.Init, ct);
                                 digest = Convert.ToHexString(await SHA256.HashDataAsync(file, ct));
+                                break;
                             }
                             if (!restart && File.Exists(path)) throw Changed();
                             File.Delete(meta);
                             File.Move(pending, path, true);
                             LocalData.Atomic(meta, JsonSerializer.SerializeToUtf8Bytes(new Saved(version, tag, digest)));
                         }
-                        bytes += new FileInfo(path).Length;
-                        progress.Report(new($"已核对 {++complete} 个点播片段", bytes, Recovery: Recovery.Segment));
+                        lock (manifest)
+                        {
+                            bytes += new FileInfo(path).Length;
+                            progress.Report(new($"已核对 {++complete} 个点播片段", bytes, Recovery: Recovery.Segment));
+                        }
                         return name;
                     }
                 }

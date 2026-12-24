@@ -218,6 +218,10 @@ YouTube 每页读取最多 99 条摘要，在续页另查上一页的末项。�
 
 ### SLMath 课程清单与 Vimeo 录像
 
+[VimeoSite](../src/VideoDownload/Providers/Vimeo/VimeoSite.cs) 认领普通视频页和播放器的单条 HTTPS 链接。清单中的 `player.vimeo.com/video/编号` 通过 IManifestFileSource 离线列出，原清单层级和讲次标题保持不变。直接输入、历史和清单使用同一份 `v1:video:编号` 文件引用。含访问参数的地址不降为裸编号。
+
+桌面通过 [VimeoPlayer](../src/VideoDownload/Providers/Vimeo/VimeoPlayer.cs) 读取指定播放器的网页响应。账号登录继续使用独立 Edge。解析时按需复验本站会话，临时 InPrivate WebView2 只等待官网加载，不操作验证页面，不播放媒体。预检和执行分别核对播放器编号、时长和默认 CDN 的 AVC 清单。播放清单、音视频分段和跳转均由不带身份的 C# 客户端按共享预算读取。分段并发受单文件设置限制，按清单顺序本地封装。缺少强版本证据的旧分段需确认重下。实验性提取器和 DASH 仍只用于专项测试。
+
 [SlmathSite](../src/VideoDownload/Providers/Slmath/SlmathSite.cs) 通过 `IManifestFileSource` 离线识别清单中的单条录像。地址使用官网讲次页，并附拾流定义的 `#vimeo-数字编号` 片段。同一讲次有多段录像时按编号区分。活动主页继续用作参考网页。普通 Vimeo 链接不由此入口接管。
 
 预检与执行时从活动视频或日程接口核对讲次、录像编号和可播放状态，再读取 SLMath 公布的 Vimeo 播放器。访问参数和分段地址只在内存中使用。只接受有时长、无加密的 HLS 点播，按画质上限选 H.264 与 AAC，复用 VimeoTransfer、共享预算及 MediaTools。该路径使用访客权限，服务器拒绝、来源变化或缺少受支持的轨道时停止。播放器给出整秒时长，允许同一秒内的清单精度差异。音画差、断点及发布检查仍独立执行。

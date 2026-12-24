@@ -24,7 +24,7 @@ SLMath 清单中，点击主题旁的「下载列表 → 综合」可预览或�
 
 ## 站点支持
 
-桌面端目前开放 **6 个站点的下载入口**。其中 5 个由拾流独立适配，YouTube 使用 yt-dlp 深度适配。**通用网页解析尚未开放**，yt-dlp 支持的网站不会自动成为拾流的下载来源。
+桌面端按站点适配下载入口。**通用网页解析尚未开放**，yt-dlp 支持的网站不会自动成为拾流的下载来源。
 
 | 站点 | 接入方式 | 当前可以做什么 | 使用限制 |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ SLMath 清单中，点击主题旁的「下载列表 → 综合」可预览或�
 | [BIMSA](docs/bimsa/download-investigation.md) | 独立自研 | 粘贴[活动页](https://bimsa.net/activity/Modspaofvecbuncurcas/)选择综合 Markdown、视频和课件，也可粘贴[单讲](https://bimsa.net/bimsavideo.html?id=52716.mp4)或[课件](https://bimsa.net/doc/notes/52716.pdf)链接 | 访客访问公开 MP4、PDF、PPTX。仅排期的条目不可选，传输中断需确认重下 |
 | [PIRSA](src/VideoDownload/Providers/Pirsa/) | 独立自研 | 粘贴[单讲页](https://pirsa.org/26100122)下载 MP4，粘贴[课件直链](https://pdf.pirsa.org/files/26100122.pdf)下载 PDF。两条链接可分行输入 | 仅支持公开单讲与 PDF，中断后需确认重下 |
 | [YouTube](docs/media-extraction/progress.md) | yt-dlp 深度适配 | 识别观看页、短链、Shorts 和 PL、UU 播放列表，按画质上限选择视频并保存为 MP4 | 需要可校验的 H.264 视频轨和 AAC 音轨。单条已有成品实测，整表批量下载仍待完整在线验证 |
-| [Vimeo](src/VideoDownload/Providers/Vimeo/) | yt-dlp 专属适配验证中 | 设置中已提供独立网页登录，HLS、DASH 下载已做离线测试 | **尚未开放下载**，待真实授权样本验证 |
+| [Vimeo](src/VideoDownload/Providers/Vimeo/) | 官网播放器 | 直接粘贴普通视频页、[播放器链接](https://player.vimeo.com/video/1200244983)，或在 SLMath 清单中勾选多讲。按画质上限选取明文 HLS，输出 MP4 | Windows 需 Edge WebView2。仅支持不带访问参数的单条编号。受限嵌入、密码、团队授权和整片来源不支持。真实课程已验证到音视频分段 |
 | 其他网页 | yt-dlp 通用解析 | **暂无已开放站点** | 计划仅处理没有专属适配器认领的公开网页，默认使用访客身份 |
 
 ### 三种接入方式有什么区别

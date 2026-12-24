@@ -138,6 +138,27 @@ public sealed class VimeoAccount : IAuthProvider, IDisposable
         }
     }
 
+    // 仅本次播放器读取可接收本站会话。换号或退出时丢弃在途结果。
+    internal async Task<string> Player(Func<string?, Task<string>> read, CancellationToken ct)
+    {
+        Session? saved;
+        lock (gate) saved = current;
+        if (saved != null && !await Validate(ct))
+            throw new LoginRequired("Vimeo 登录已过期，请重新登录。", Site);
+        Check();
+        var result = await read(saved?.Value);
+        Check();
+        return result;
+
+        void Check()
+        {
+            ct.ThrowIfCancellationRequested();
+            lock (gate)
+                if (!ReferenceEquals(current, saved))
+                    throw new InvalidOperationException("Vimeo 身份已变化，请重新核对。");
+        }
+    }
+
     private void Clear()
     {
         File.Delete(file);

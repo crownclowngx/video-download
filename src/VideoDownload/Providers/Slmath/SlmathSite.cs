@@ -13,15 +13,10 @@ public sealed class SlmathSite(ITransferBudget budget, MediaTools tools, HttpMes
     HttpMessageHandler? media = null) : ISite, IManifestFileSource, IDisposable
 {
     private const string Home = "https://www.slmath.org/";
-    private readonly HttpClient http = new(pages ?? Handler(Home));
+    private readonly HttpClient http = new(pages ?? VimeoTransfer.Handler(new(Home)));
     private readonly HttpClient player = pages == null
-        ? new(Handler("https://player.vimeo.com/")) : new(pages, disposeHandler: false);
-    private readonly VimeoTransfer transfer = new(budget, media ?? Handler("https://vod-adaptive-ak.vimeocdn.com/"));
-    private static HttpMessageHandler Handler(string origin) => LocalProxy.For(new(origin)) is { } proxy
-        ? new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false,
-            Proxy = new WebProxy(proxy), ConnectTimeout = TimeSpan.FromSeconds(12), MaxResponseDrainSize = 0 }
-        : new PublicMediaHandler();
-
+        ? new(VimeoTransfer.Handler(new("https://player.vimeo.com/"))) : new(pages, disposeHandler: false);
+    private readonly VimeoTransfer transfer = new(budget, media ?? VimeoTransfer.Handler(new("https://vod-adaptive-ak.vimeocdn.com/")));
     public string Id => "slmath";
     public string Name => "SLMath";
     public void Dispose()
@@ -138,28 +133,6 @@ public sealed class SlmathSite(ITransferBudget budget, MediaTools tools, HttpMes
         return new(Id, title, input, null, root, root.Id, [root.Id], [new("当前录像", root.Id)], []);
     }
 
-    private static (Uri Master, double Duration) Hls(string html, string id)
-    {
-        var match = Regex.Match(html, @"\bwindow\.playerConfig\s*=\s*(?=\{)");
-        if (match.Success)
-        {
-            var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(html[(match.Index + match.Length)..]));
-            using var config = JsonDocument.ParseValue(ref reader);
-            var video = config.RootElement.GetProperty("video");
-            var duration = video.GetProperty("duration").GetDouble();
-            if (video.GetProperty("id").ToString() == id && duration is > 0 and < int.MaxValue
-                && (!video.TryGetProperty("live_event", out var live) || live.ValueKind == JsonValueKind.Null)
-                && config.RootElement.GetProperty("request").GetProperty("files").TryGetProperty("hls", out var hls))
-            {
-                var cdn = hls.GetProperty("cdns").GetProperty(hls.GetProperty("default_cdn").GetString()!);
-                if (cdn.TryGetProperty("avc_url", out var url) && Uri.TryCreate(url.GetString(), UriKind.Absolute, out var master)
-                    && VimeoTransfer.Allowed(master) && master.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
-                    return (master, duration);
-            }
-        }
-        throw new InvalidDataException("无法验证对应的 Vimeo HLS 录像。");
-    }
-
     private async Task<Manifest> Plan(ResourceRef file, Options options, CancellationToken ct)
     {
         if (file.Site != Id || Parse(Home + file.Key) is not { } item || options.Format != ""
@@ -170,7 +143,7 @@ public sealed class SlmathSite(ITransferBudget budget, MediaTools tools, HttpMes
         try
         {
             var (_, url) = await Find(item, ct);
-            var (master, seconds) = Hls(await Page(player, url, 2 << 20, ct), item.Video);
+            var (_, master, seconds) = VimeoSite.Hls(await Page(player, url, 2 << 20, ct), item.Video);
             return await transfer.ReadHls(master, seconds, spec.QualityLimit, ct);
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or FormatException or HttpRequestException)

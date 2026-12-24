@@ -95,7 +95,16 @@ public partial class App : Application
                     }))
                 .AddSingleton(p => new YouTubeAccount(p.GetRequiredService<YouTubeLogin>()))
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<YouTubeAccount>())
-                .AddSingleton<IAuthProvider, VimeoAccount>()
+                .AddSingleton<VimeoAccount>()
+                .AddSingleton<IAuthProvider>(p => p.GetRequiredService<VimeoAccount>())
+                .AddSingleton<IVimeoPlayer, VimeoPlayer>()
+                .AddSingleton(p =>
+                {
+                    var settings = p.GetRequiredService<AppPreferences>();
+                    return VimeoTransfer.Create(p.GetRequiredService<ITransferBudget>(), () => settings.RangesPerFile);
+                })
+                .AddSingleton<ISite>(p => new VimeoSite(p.GetRequiredService<IVimeoPlayer>(),
+                    p.GetRequiredService<VimeoTransfer>(), p.GetRequiredService<MediaTools>()))
                 .AddSingleton<XiaohongshuLinks>()
                 .AddSingleton<XiaohongshuAccount>()
                 .AddSingleton<IAuthProvider>(p => p.GetRequiredService<XiaohongshuAccount>())
@@ -103,7 +112,8 @@ public partial class App : Application
                 .AddSingleton<ISite>(p => new YouTubeSite(p.GetRequiredService<IMediaExtractor>(),
                     p.GetRequiredService<YouTubeTransfer>(), p.GetRequiredService<MediaTools>(),
                     p.GetRequiredService<IOutputStorage>(), p.GetRequiredService<YouTubeAccount>(), playlists: true))
-                .AddSingleton(new InputRouting(WebInputs.Candidates, Specialized: [YouTubeSite.SiteId, XiaohongshuSite.SiteId]))
+                .AddSingleton(new InputRouting(WebInputs.Candidates,
+                    Specialized: [YouTubeSite.SiteId, VimeoSite.SiteId, XiaohongshuSite.SiteId]))
                 .AddSingleton<Sites>()
                 .AddSingleton<InputResolver>()
                 .AddSingleton<IManifestOverview, SlmathOverview>()

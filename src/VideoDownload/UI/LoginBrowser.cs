@@ -2,6 +2,7 @@ using System.Net;
 using Avalonia;
 using Avalonia.Controls;
 using Microsoft.Web.WebView2.Core;
+using VideoDownload.Infrastructure.Storage;
 
 namespace VideoDownload;
 
@@ -43,10 +44,10 @@ internal sealed class LoginBrowser(WebLoginPage page, Action<string> showHost) :
 
     private async Task Initialize(nint handle)
     {
-        LoginProfile? profile = null;
+        BrowserProfile? profile = null;
         try
         {
-            profile = new LoginProfile();
+            profile = new BrowserProfile();
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile.Folder);
             if (closed)
                 return;

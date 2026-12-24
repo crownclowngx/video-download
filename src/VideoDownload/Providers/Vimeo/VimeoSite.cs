@@ -1,15 +1,46 @@
+using System.Text;
 using System.Text.RegularExpressions;
+using VideoDownload.Infrastructure;
 using VideoDownload.Infrastructure.Extraction;
 using VideoDownload.Infrastructure.Media;
 
 namespace VideoDownload.Providers.Vimeo;
 
-// 在授权样本验证前不注册。非公开入口只在内存识别，不把访问材料转为公开 ID。
-public sealed class VimeoSite(IMediaExtractor extractor, VimeoTransfer transport, MediaTools tools) : ISite
+public interface IVimeoPlayer
 {
+    Task<string> Read(string id, CancellationToken token);
+}
+
+// 入口只接受可重建的单条编号。播放器与实验性提取器由组装方二选一，失败不切换。
+public sealed class VimeoSite : ISite, IManifestFileSource
+{
+    private readonly VimeoTransfer transport;
+    private readonly MediaTools tools;
+    private readonly Func<string, CancellationToken, Task<Video>> read;
+    private sealed record Video(string Title, double Seconds, Uri? Master, PlaybackTrack[] Tracks);
+
+    public VimeoSite(IVimeoPlayer player, VimeoTransfer transport, MediaTools tools)
+    {
+        this.transport = transport;
+        this.tools = tools;
+        read = async (id, ct) =>
+        {
+            var (title, master, seconds) = Hls(await player.Read(id, ct), id);
+            return new(title, seconds, master, []);
+        };
+    }
+
+    public VimeoSite(IMediaExtractor extractor, VimeoTransfer transport, MediaTools tools)
+    {
+        this.transport = transport;
+        this.tools = tools;
+        read = (id, ct) => Extract(extractor, id, ct);
+    }
+
     public const string SiteId = "vimeo";
     public string Id => SiteId;
     public string Name => "Vimeo";
+    public bool SupportsParallelInspection => true;
     private static readonly OutputProfile Profile = new("vod-avc-aac", Media: new([
         new(MediaMode.VideoAndAudio, Containers: [new("mp4","MP4","mp4")])
     ]));
@@ -27,6 +58,10 @@ public sealed class VimeoSite(IMediaExtractor extractor, VimeoTransfer transport
             _ => null
         };
         if (pattern == null) return null;
+        // 不把含访问片段的路径经 Uri 归一化（如 /123/hash/..）后当作公开入口。
+        int start = raw.IndexOf('/', Uri.UriSchemeHttps.Length + 3);
+        if (start < 0 || !raw.AsSpan(start).SequenceEqual(uri.AbsolutePath + uri.Query + uri.Fragment))
+            return null;
         var match = Regex.Match(uri.AbsolutePath, pattern, RegexOptions.ECMAScript);
         return match.Success ? (match.Groups[1].Value, match.Groups[2].Success
             || uri.Query.Length != 0 || uri.Fragment.Length != 0) : null;
@@ -40,7 +75,46 @@ public sealed class VimeoSite(IMediaExtractor extractor, VimeoTransfer transport
         && Regex.IsMatch(file.Key, @"\Av1:video:[1-9][0-9]{0,18}\z") ? file.Key[9..]
             : throw new InvalidDataException("原视频标识无效。");
 
-    private async Task<PlaybackItem> Read(string id, CancellationToken ct)
+    private static Resource File(string id) =>
+        new(SiteId, "v1:video:" + id, "视频", "mp4", id, "个视频", "video") { Profile = Profile };
+
+    public Resource? DescribeFile(string input) => Parse(input) is { Private: false } entry ? File(entry.Id) : null;
+
+    internal static (string Title, Uri Master, double Seconds) Hls(string html, string id)
+    {
+        try
+        {
+            var match = Regex.Match(html, @"\bwindow\.playerConfig\s*=\s*(?=\{)");
+            if (!match.Success) throw InvalidPlayer();
+            var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(html[(match.Index + match.Length)..]));
+            using var config = JsonDocument.ParseValue(ref reader);
+            var video = config.RootElement.GetProperty("video");
+            var duration = video.GetProperty("duration").GetDouble();
+            if (video.GetProperty("id").ToString() != id || duration is not (> 0 and < int.MaxValue)
+                || video.TryGetProperty("live_event", out var live) && live.ValueKind != JsonValueKind.Null
+                || video.TryGetProperty("drm", out var drm) && drm.ValueKind is not (JsonValueKind.False or JsonValueKind.Null))
+                throw InvalidPlayer();
+            var files = config.RootElement.GetProperty("request").GetProperty("files");
+            var hls = files.GetProperty("hls");
+            var cdn = hls.GetProperty("cdns").GetProperty(hls.GetProperty("default_cdn").GetString()!);
+            if (!Uri.TryCreate(cdn.GetProperty("avc_url").GetString(), UriKind.Absolute, out var master)
+                || !VimeoTransfer.Allowed(master) || !master.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
+                throw InvalidPlayer();
+            var title = video.TryGetProperty("title", out var name) ? name.GetString()?.Trim() : null;
+            if (string.IsNullOrWhiteSpace(title) || title.Contains("://") || title.Contains("?h=")) title = "Vimeo " + id;
+            return (title, master, duration);
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or FormatException or InvalidOperationException
+            or ArgumentException)
+        {
+            throw InvalidPlayer();
+        }
+    }
+
+    private static InvalidDataException InvalidPlayer() =>
+        new("无法验证对应的 Vimeo 明文 HLS 点播，请核对视频及播放权限。");
+
+    private static async Task<Video> Extract(IMediaExtractor extractor, string id, CancellationToken ct)
     {
         PlaybackItem item;
         try
@@ -54,7 +128,9 @@ public sealed class VimeoSite(IMediaExtractor extractor, VimeoTransfer transport
         }
         if (item.Id != id || item.State is not ("not_live" or "was_live") || item.Duration is not (> 0 and < int.MaxValue))
             throw new InvalidDataException("无法验证该点播内容。");
-        return item;
+        var tracks = Eligible(item).ToArray();
+        if (tracks.Length == 0) throw Invalid();
+        return new(item.Title, item.Duration.Value, null, tracks);
     }
 
     private static IEnumerable<PlaybackTrack> Eligible(PlaybackItem item) => item.Tracks.Where(t =>
@@ -66,27 +142,26 @@ public sealed class VimeoSite(IMediaExtractor extractor, VimeoTransfer transport
 
     private static InvalidDataException Invalid() => new("没有可验证的明文 HLS 或静态 DASH 点播，不能使用完整文件。");
 
-    private async Task<Manifest> Choose(PlaybackItem item, Options options, CancellationToken ct)
+    private async Task<Manifest> Choose(string id, Options options, CancellationToken ct)
     {
         if (options.Format != "" || options.Media is not { Mode: MediaMode.VideoAndAudio, Container: "mp4",
             Codec: "" or "h264", Audio: "" or "aac", QualityLimit: >= 0, AudioTrack: "", FrameRate: 0,
             Range: "", AudioBitrate: 0, EmbedChapters: false } spec)
             throw new InvalidDataException("所选规格不适用于此视频。");
-        var track = Eligible(item).FirstOrDefault(t => spec.QualityLimit == 0 || Math.Min(t.Width!.Value,
+        var item = await read(id, ct);
+        if (item.Master != null) return await transport.ReadHls(item.Master, item.Seconds, spec.QualityLimit, ct);
+        var track = item.Tracks.FirstOrDefault(t => spec.QualityLimit == 0 || Math.Min(t.Width!.Value,
             t.Height!.Value) <= spec.QualityLimit);
         if (track == null) throw Invalid();
-        return await transport.Read(track, item.Duration!.Value, ct);
+        return await transport.Read(track, item.Seconds, ct);
     }
 
     public async Task<Catalog> Resolve(string input, CancellationToken token)
     {
         var entry = Parse(input) ?? throw new InvalidDataException("无法识别此 Vimeo 链接。");
         if (entry.Private) throw new InvalidOperationException("含访问材料的链接尚不能安全重开，请使用获准保存的公开入口。");
-        var item = await Read(entry.Id, token);
-        if (!Eligible(item).Any()) throw Invalid();
-        var root = new Node(entry.Id, item.Title) {
-            File = new(Id, "v1:video:" + entry.Id, "视频", "mp4", entry.Id, "个视频", "video") { Profile = Profile }
-        };
+        var item = await read(entry.Id, token);
+        var root = new Node(entry.Id, item.Title) { File = File(entry.Id) };
         return new(Id, item.Title, Page(entry.Id), null, root, root.Id, [root.Id], [new("当前视频", root.Id)], []);
     }
 
@@ -94,10 +169,9 @@ public sealed class VimeoSite(IMediaExtractor extractor, VimeoTransfer transport
     {
         for (int attempt = 0; ; attempt++)
         {
-            var item = await Read(Key(file.Reference), token);
             try
             {
-                var manifest = await Choose(item, options, token);
+                var manifest = await Choose(Key(file.Reference), options, token);
                 int quality = Math.Min(manifest.Width, manifest.Height);
                 return new(Extension: "mp4", Media: new(Qualities: [new(quality, $"{quality}p")]));
             }
@@ -110,7 +184,7 @@ public sealed class VimeoSite(IMediaExtractor extractor, VimeoTransfer transport
     {
         var id = Key(output.File);
         var media = await tools.Ensure(progress, token);
-        async Task<Manifest> ResolveManifest() => await Choose(await Read(id, token), output.Options, token);
+        Task<Manifest> ResolveManifest() => Choose(id, output.Options, token);
         var (manifest, files) = await transport.Fetch(id, ResolveManifest, work, allowRestart, progress, token);
         progress.Report(new("封装点播", Recovery: Recovery.Step));
         await media.Mux(files, false, output.Path, output.Options.Media!, manifest.Seconds, token,

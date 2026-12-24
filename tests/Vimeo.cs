@@ -5,6 +5,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using VideoDownload.Core;
+using VideoDownload.Infrastructure;
+using VideoDownload.Manifests;
 using VideoDownload.Infrastructure.Storage;
 using VideoDownload.Infrastructure.Media;
 using VideoDownload.Infrastructure.Network;
@@ -100,6 +102,71 @@ try
         #EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=320x180,CODECS="avc1.4d,mp4a.40.2",AUDIO="main"
         picture.m3u8
         """);
+    // 桌面使用官方播放器。走实际本地清单、离线列出、预检、重启恢复与队列发布。
+    {
+        var browser = new Player();
+        using var remote = new VimeoTransfer(new Bandwidth(), fixture, () => 3, retries: 2);
+        var vimeo = new VimeoSite(browser, remote, media);
+        var sites = new Sites([vimeo, fallback], [], new(WebInputs.Candidates, fallback.Id, vimeo.Id));
+        var inputs = new InputResolver(sites);
+        var library = new ManifestLibrary(new ManifestFiles(data));
+        var local = new ManifestDownloads(library, sites, inputs);
+        sites.All.Add(local.Id, local);
+        var path = data.Location("course.json");
+        var group = new ManifestNode { Id = "videos", Type = "group", Title = "视频",
+            Children = Enumerable.Range(1, 16).Select(i => new ManifestNode {
+                Type = "source", Title = $"第 {i} 讲", Id = $"lesson-{i}",
+                Url = "https://player.vimeo.com/video/" + (122 + i)
+            }).ToList() };
+        File.WriteAllBytes(path, ManifestFormat.Export(new Manifest {
+            SchemaVersion = 1, Id = "course", Title = "课程", Items = [group] }));
+        var shelf = library.Open(path);
+        var request = ManifestDownloads.Request(shelf, group, false);
+        var selection = new Selection(((ResolvedInput)await inputs.Resolve(request, ct)).Catalog);
+        await selection.ResolveSelected(ct);
+        var nodes = selection.Nodes.Where(n => n.File != null).ToArray();
+        Check(nodes.Length == 16 && nodes.All(n => n.File!.Site == vimeo.Id && !n.HasMore) &&
+            nodes.Select(n => n.File!.Key).Distinct().Count() == 16 && browser.Calls == 0,
+            "16 条播放器链接离线绑定 Vimeo，不依赖目录名称、登录或加载器");
+        const string playerLink = "https://player.vimeo.com/video/123";
+        Check(vimeo.DescribeFile(playerLink + "?h=private-value") == null &&
+            vimeo.DescribeFile(link + "/private-value") == null &&
+            vimeo.DescribeFile(link + "/private-value/..") == null &&
+            vimeo.DescribeFile("https://player.vimeo.com.example/video/123") == null,
+            "拒绝将非公开和外站链接转为裸编号");
+        var direct = ((ResolvedInput)await inputs.Resolve(inputs.Prepare("观看 " + playerLink).Single(), ct)).Catalog;
+        Check(direct.Title == "示例讲次" && direct.Source == link && direct.Root.File!.Reference == nodes[0].File!.Reference,
+            "直链、分享、清单与规范重开引用相同");
+        foreach (var fault in new[] { "id", "live", "drm", "origin", "progressive", "json" })
+        {
+            browser.Fault = fault;
+            Check(await inputs.Resolve(inputs.Prepare(playerLink).Single(), ct) is InputFailure f &&
+                !f.Reason.Contains("private-value") && fallback.Calls == 0, "播放器拒绝错误来源且不改道 " + fault);
+        }
+        selection.Select([nodes[0].Id]);
+        browser.Fault = "login";
+        var blocked = await Preflight.Check(selection, dir.FullName, sites, workspace, ct);
+        Check(blocked.Ready.Count == 0 && blocked.LoginSites.SetEquals([vimeo.Id]), "仅目标录像要求 Vimeo 身份");
+        browser.Fault = "";
+        var plan = await Preflight.Check(selection, dir.FullName, sites, workspace, ct);
+        Check(plan.Ready.Count == 1 && plan.Problems.Count == 0, "登录后复查原清单");
+        workspace.Data.Jobs.Add(new() { Title = "课程", Site = local.Id, Source = selection.Catalog.Source,
+            Directory = dir.FullName, Files = [new(plan.Ready.Single().Output)] });
+        new WorkspaceFile(data).Save(workspace.Data);
+        var restored = new Workspace(new WorkspaceFile(data), new OutputStorage());
+        var job = restored.Data.Jobs.Single();
+        var entry = job.Files.Single();
+        var queue = new DownloadQueue(sites, restored, new TemporaryCleanup(restored, new TemporaryDirectory()));
+        fixture.Fault = "temporary";
+        var before = browser.Calls;
+        queue.Pump();
+        while (!queue.Idle) await Task.Delay(20, ct);
+        Check(entry.State == Status.Completed && File.Exists(entry.Output.Path) &&
+            job.Site == local.Id && entry.Output.File == direct.Root.File!.Reference &&
+            fixture.Fault == "" && browser.Calls == before + 1 &&
+            !File.ReadAllText(data.Location("workspace.json")).Contains("private-value"),
+            "重启后按 Vimeo 重新取址，分片并发和短暂失败重试后校验发布，不保存临时地址");
+    }
     foreach (var name in new[] { "single.m3u8", "master.m3u8", "vod.mpd", "number.mpd" })
     {
         fixture.Name = name;
@@ -192,6 +259,32 @@ static async Task Reject<T>(Func<Task> run) where T : Exception
     throw new Exception("预期 " + typeof(T).Name);
 }
 
+sealed class Player : IVimeoPlayer
+{
+    public int Calls;
+    public string Fault = "";
+    public Task<string> Read(string id, CancellationToken token)
+    {
+        Calls++;
+        if (id != "123") throw new Exception("请求了未选择的讲次");
+        if (Fault == "login") throw new LoginRequired("需要登录", VimeoSite.SiteId);
+        const string page = """
+            window.playerConfig = {"video":{"id":123,"title":"示例讲次","duration":4,"live_event":null,"drm":false},
+            "request":{"files":{"hls":{"default_cdn":"a","cdns":{"a":{"avc_url":"https://fixture.vimeocdn.com/master.m3u8?sig=private-value"}}}}}};
+            """;
+        return Task.FromResult(Fault switch
+        {
+            "id" => page.Replace("123", "124"),
+            "drm" => page.Replace("false", "true"),
+            "live" => page.Replace("null", "{}"),
+            "origin" => page.Replace("fixture.vimeocdn.com", "foreign.example"),
+            "progressive" => page.Replace("hls", "progressive"),
+            "json" => page.Replace("123", "private-value"),
+            _ => page
+        });
+    }
+}
+
 sealed class Trap : ISite
 {
     public string Id => "trap";
@@ -241,6 +334,11 @@ sealed class Server : HttpMessageHandler, IMediaExtractor
         if (Fault == "stale") { Fault = ""; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Gone)); }
         if (!name.EndsWith(".mpd") && !name.EndsWith(".m3u8"))
         {
+            if (Fault == "temporary" && name.EndsWith(".m4s"))
+            {
+                Fault = "";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            }
             if (Fault == "html") bytes = new byte[bytes.Length];
             if (Interrupt != null && ++reads % 2 == 0) { Interrupt.Cancel(); ct.ThrowIfCancellationRequested(); }
             if (Fault == "expire") { Fault = ""; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)); }

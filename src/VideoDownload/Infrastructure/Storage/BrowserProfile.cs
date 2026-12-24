@@ -1,13 +1,13 @@
-namespace VideoDownload;
+namespace VideoDownload.Infrastructure.Storage;
 
-/// <summary>每次登录拥有独立的 InPrivate 宿主目录。若主程序先退出，下次打开时回收遗留目录。</summary>
-internal sealed class LoginProfile : IDisposable
+/// <summary>每次访问拥有独立的 InPrivate 宿主目录。若主程序先退出，下次打开时回收遗留目录。</summary>
+internal sealed class BrowserProfile : IDisposable
 {
     private readonly FileStream lease;
     private readonly string owner;
     public string Folder { get; }
 
-    public LoginProfile()
+    public BrowserProfile()
     {
         var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "Shiliu", "WebLogin"));
         foreach (var marker in root.EnumerateFiles("*.lock"))
