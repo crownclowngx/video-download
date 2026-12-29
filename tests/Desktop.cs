@@ -93,11 +93,83 @@ if (Controls<Button>().Any(b => AutomationProperties.GetName(b) is "添加文件
     throw new Exception("优化不可用时仍可添加视频");
 Click("下载队列");
 Expect("粘贴链接开始下载");
+// 同一批模拟连接同时驱动速度曲线和数值。单文件分片只显示原文，不计算虚假字节进度。
+{
+    Expect("最近 30 秒");
+    Expect("暂无传输");
+    var submit = Controls<Button>().Single(b => AutomationProperties.GetName(b) == "解析链接");
+    var arrow = submit.GetVisualDescendants().OfType<Viewbox>().Single();
+    var point = submit.TranslatePoint(new Point(submit.Bounds.Width - 12, submit.Bounds.Height / 2), window)!.Value;
+    window.MouseMove(point);
+    WaitForDisplay(() => arrow.RenderTransform is Avalonia.Media.TranslateTransform { X: > 0 });
+    if (arrow.RenderTransform is not Avalonia.Media.TranslateTransform { X: > 0 and <= 3.01 })
+        throw new Exception("解析箭头没有在固定按钮内跟随");
+    window.MouseMove(new Point(5, 5));
+    WaitForDisplay(() => arrow.RenderTransform is Avalonia.Media.TranslateTransform { X: 0 });
+    if (arrow.RenderTransform is not Avalonia.Media.TranslateTransform { X: 0, Y: 0 })
+        throw new Exception("箭头移出后未复位");
+    var tasks = new[] { "微分几何 · 第三讲　曲面的曲率", "流体力学 · 第七讲　边界层" }
+        .Select((title, index) => new Job
+        {
+            Id = new Guid(index + 3, 0, 0, new byte[8]), Title = title, Source = "manual", Site = "test", Directory = dir,
+            Files = [new(new(new("test", $"manual-video-{index}"), Path.Combine(dir, title + ".mp4"), new()))]
+        }).ToArray();
+    workspace.Data.Jobs.AddRange(tasks);
+    queue.Pump();
+    WaitForDisplay(() => tasks.All(j => j.Active?.Progress?.Speed > 0));
+    var first = tasks[0].Files[0];
+    var second = tasks[1].Files[0];
+    first.Progress = new("分片 180/500 · 36.0%", 216 << 20, null, Recovery.Segment, 5.2 * 1048576);
+    second.Progress = new("下载中", 312 << 20, 800 << 20, Recovery.Bytes, 3.32 * 1048576);
+    WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == 8.52.ToString("0.00")));
+    Expect("分片 180/500 · 36.0%");
+    Expect(8.52.ToString("0.00"));
+    Expect("现在");
+    if (!string.IsNullOrWhiteSpace(cleanupScreens))
+    {
+        // 仅导出基准图时采集完整时间窗，正式控件和测试共用窗口的 400 ms 定时器。
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed.TotalSeconds < 31)
+        {
+            var t = clock.Elapsed.TotalSeconds;
+            first.Progress = first.Progress with { Speed = (5.2 + 1.4 * Math.Sin(t * .81) + .5 * Math.Sin(t * 2.45)) * 1048576 };
+            using var slice = new CancellationTokenSource(100);
+            Dispatcher.UIThread.MainLoop(slice.Token);
+        }
+        Capture(cleanupScreens, "parallel-motion");
+        window.Width = 900;
+        window.Height = 640;
+        Click("切换主题");
+        Capture(cleanupScreens, "parallel-motion-compact");
+        Click("切换主题");
+        window.Width = 1280;
+        window.Height = 850;
+    }
+    first.Progress = first.Progress with { Speed = 256 << 10 };
+    second.Progress = second.Progress with { Speed = 0 };
+    WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == "KB/s"));
+    Expect("256.0");
+    Click(tasks[0].Title);
+    Expect("定位当前");
+    Expect(tasks[0].Title + ".mp4");
+    Click("关闭");
+    Click("全部暂停");
+    WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == "已停止传输"));
+    Expect("已停止传输");
+    Expect(0d.ToString("0.00"));
+    foreach (var task in tasks)
+    {
+        var remove = queue.Remove(task);
+        WaitForDisplay(() => remove.IsCompleted);
+        remove.GetAwaiter().GetResult();
+    }
+}
 // 真实按钮与异步取消。只用当前会话的可续传文档，避免其他任务掩盖批量状态。
 {
     var entries = Enumerable.Range(1, 2).Select(i => new Entry(new(new("test", $"manual-{i}"),
         Path.Combine(dir, $"batch-{i}.pdf"), new()))).ToList();
-    var documents = new Job { Site = "test", Title = "批量说明书", Directory = dir, Source = "manuals", Files = entries };
+    var documents = new Job { Id = Guid.Parse("00000005-3000-4010-8000-000000000001"),
+        Site = "test", Title = "批量说明书", Directory = dir, Source = "manuals", Files = entries };
     workspace.Data.Jobs.Add(documents);
     bandwidth.Configure(16, 0, 1);
     queue.Pump();
@@ -106,7 +178,11 @@ Expect("粘贴链接开始下载");
     WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == $"{.05:P1}"));
     Expect($"{.05:P1}");
     if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-queue");
+    Click("进行中");
     Click("任务详情");
+    Expect("batch-1.pdf");
+    Expect("batch-2.pdf");
+    Click("定位当前");
     Expect("等待连接");
     if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-details");
     bandwidth.Configure(16, 0, 8);
@@ -126,6 +202,7 @@ Expect("粘贴链接开始下载");
         throw new Exception("只有已知字节总数的文件才应显示确定进度和剩余时间");
     if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-segments");
     Click("关闭");
+    Click("全部");
     WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == "3.0 MB/s"));
     Expect("3.0 MB/s");
     Expect($"{.05:P1}");
@@ -216,6 +293,18 @@ Expect("同时下载任务数");
 if (Controls<TextBlock>().Any(t => t.Text == "全局最大下载连接数")) throw new Exception("高级设置应默认折叠");
 Click("高级设置");
 Expect("同一主机最大下载连接数");
+var motion = Controls<CheckBox>().Single(b => b.Content as string == "减少界面动效（本次运行）");
+foreach (var reduce in new[] { true, false })
+{
+    motion.IsChecked = reduce;
+    motion.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+    Spin();
+    var parse = Controls<Button>().Single(b => AutomationProperties.GetName(b) == "解析链接");
+    var icon = parse.GetVisualDescendants().OfType<Viewbox>().Single();
+    if ((icon.RenderTransform is Avalonia.Media.TranslateTransform) == reduce)
+        throw new Exception("切换减少动效后，解析按钮跟随状态未更新");
+}
+Console.WriteLine("PASS 减少动效可关闭和恢复箭头跟随");
 if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-advanced");
 SelectValue("20 个连接");
 var hostLimit = Controls<ComboBox>().Single(c => AutomationProperties.GetName(c) == "同一主机最大下载连接数");

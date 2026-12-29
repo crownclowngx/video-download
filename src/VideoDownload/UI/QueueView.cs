@@ -12,7 +12,10 @@ public partial class MainWindow
 {
     private int filter;
     private TextBlock? rate;
-    private Control? wave;
+    private TextBlock? rateUnit;
+    private readonly SpeedHistory speedHistory = new();
+    private DownloadGraph? graph;
+    private TextBlock? graphEnd;
     private StackPanel? items;
     private ScrollViewer? viewport;
     private Vector listOffset;
@@ -27,16 +30,26 @@ public partial class MainWindow
     /// </summary>
     private Control QueueView()
     {
-        rate = T("0.0", compact ? 42 : 50, "Text", true);
+        rate = T("0.00", compact ? 42 : 50, "Text", true);
         rate.FontFamily = new FontFamily("Segoe UI");
-        wave = Wave();
+        rateUnit = T("MB/s", 16, "SecondaryText", true);
+        graph = new DownloadGraph(speedHistory) { IsHitTestVisible = false };
+        graphEnd = T("", 11, "SecondaryText");
+        var trend = Rows("*,Auto", graph,
+            Col("*,Auto", T("最近 30 秒", 11, "SecondaryText"), graphEnd));
+        trend.Margin = new Thickness(0, 12, 8, 12);
         var speed = V(
             0,
             H(7, Icon("down", "Accent", 14), T("实时下载速度", 13, "SecondaryText")),
-            H(10, rate, T("MB/s", 18, "SecondaryText", true))
+            new Viewbox
+            {
+                StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = H(10, rate, rateUnit)
+            }
         );
         speed.VerticalAlignment = VerticalAlignment.Center;
-        var header = Col(narrow ? "190,*" : "260,*", speed, wave);
+        var header = Col(narrow ? "210,*" : "260,*", speed, trend);
         header.Height = compact ? 100 : 128;
         address = new TextBox
         {
@@ -68,7 +81,8 @@ public partial class MainWindow
             Avalonia.Interactivity.RoutingStrategies.Tunnel
         );
         var submit = B("解析链接", () => _ = Parse(address.Text ?? ""), "", "primary");
-        submit.Content = H(12, T("解析链接", 14, "OnAccent", true), Icon("arrow", "OnAccent"));
+        var arrow = Icon("arrow", "OnAccent");
+        submit.Content = H(12, T("解析链接", 14, "OnAccent", true), arrow);
         var entry = new Border
         {
             Background = C("Surface"),
@@ -85,6 +99,7 @@ public partial class MainWindow
                 submit
             ),
         };
+        Motion.LinkBox(entry, address, submit, arrow, reduceMotion);
         var list = NewList();
         var error = Notice();
         var root = Rows("Auto,Auto,Auto,Auto,*", header, entry, error, Line(Filters()), list);
@@ -286,15 +301,22 @@ public partial class MainWindow
     };
 
     /// <summary>
-    /// 累计活动文件上报的瞬时速度，静止时减弱波形。离开队列页不更新不可见控件。
+    /// 标题和曲线共用同一批下载连接的速率，不重复累计分块。
     /// </summary>
     private void RefreshProgress()
     {
-        if (selection != null || page != 0 || rate == null || wave == null)
+        if (selection != null || page != 0 || rate == null || graph == null ||
+            WindowState == WindowState.Minimized)
             return;
         var active = queue.Jobs.SelectMany(j => j.Files).Where(e => e.State == Status.Running && e.Phase == TransferPhase.Downloading).ToList();
-        rate.Text = (active.Sum(e => e.Progress?.Speed ?? 0) / 1048576).ToString("0.0");
-        wave.Opacity = active.Count == 0 ? .12 : .9;
+        var bytes = active.Sum(e => e.Progress?.Speed ?? 0);
+        var small = bytes is > 0 and < 1048576;
+        var value = bytes / (small ? 1024 : 1048576);
+        rate.Text = value.ToString(value < 100 ? "0.00" : "0.0");
+        rateUnit!.Text = small ? "KB/s" : "MB/s";
+        if (speedHistory.Record(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency, bytes, active.Count > 0))
+            graph.InvalidateVisual();
+        graphEnd!.Text = speedHistory.Active ? "现在" : speedHistory.Samples.Count > 0 ? "已停止传输" : "暂无传输";
         foreach (var action in progressViews.Values)
             action();
     }
@@ -319,7 +341,10 @@ public partial class MainWindow
         var count = T("", 12, "SecondaryText");
         var progress = ProgressStrip(color == "SecondaryText" ? "Paused" : color);
         var line = Col("*,Auto", progress, Pad(count, 10));
-        var label = B(job.Title, () => Details(job));
+        var stage = T("", 12, color, true);
+        var cover = Cover(job.Cover, narrow ? 94 : 114, new QueueArtwork(job.Id));
+        void OpenDetails() => Details(job, cover);
+        var label = B(job.Title, OpenDetails);
         label.Padding = new Thickness(0);
         label.HorizontalContentAlignment = HorizontalAlignment.Left;
         label.Content = T(job.Title, 16, "Text", true);
@@ -329,28 +354,32 @@ public partial class MainWindow
             .Files.Select(f => f.Output.File.Site)
             .Distinct()
             .Select(id => sites.All.GetValueOrDefault(id)?.Name ?? id);
+        var source = string.Join("、", sources);
         var info = T(
-            $"{string.Join("、", sources)}    ·    {job.Files.Count(f => f.Done)} / {job.Files.Count} 个文件",
+            $"{source}    ·    {job.Files.Count(f => f.Done)} / {job.Files.Count} 个文件",
             13,
             "SecondaryText"
         );
-        var details = V(4, label, info, line);
+        var details = V(4, label, info, new Grid { Children = { line, stage } });
         details.VerticalAlignment = VerticalAlignment.Center;
         var stats = V(6, caption, note);
         stats.VerticalAlignment = VerticalAlignment.Center;
         stats.HorizontalAlignment = HorizontalAlignment.Right;
         caption.HorizontalAlignment = note.HorizontalAlignment = HorizontalAlignment.Right;
-        var more = B("", () => Details(job), "more", "muted", "任务详情");
+        var more = B("", OpenDetails, "more", "muted", "任务详情");
         var right = H(5, action, more);
         right.HorizontalAlignment = HorizontalAlignment.Right;
         var row = Col(
             narrow ? "97,*,166,139" : "120,*,174,145",
-            Cover(job.Cover, narrow ? 94 : 114),
+            cover,
             Pad(details, 18),
             stats,
             right
         );
         row.MinHeight = compact ? 88 : 96;
+        row.Background = Brushes.Transparent;
+        row.PointerEntered += (_, _) => row.Background = C("Hover");
+        row.PointerExited += (_, _) => row.Background = Brushes.Transparent;
         progressViews[job] = () =>
         {
             var active = job.Files.Where(e => e.State == Status.Running).ToArray();
@@ -405,8 +434,15 @@ public partial class MainWindow
                 known = true;
                 completed += Math.Clamp((double)transfer.Received / transfer.Total.Value, 0, 1);
             }
-            progress.Value = completed / job.Files.Count;
-            count.Text = known ? $"{progress.Value:P1}" : $"{done}/{job.Files.Count}";
+            var fraction = completed / job.Files.Count;
+            progress.Value = fraction;
+            count.Text = known ? $"{fraction:P1}" : $"{done}/{job.Files.Count}";
+            stage.IsVisible = job.Files.Count == 1 && p is { Recovery: Recovery.Segment, Total: null, Stage.Length: > 0 }
+                && state is Status.Running or Status.Paused;
+            line.IsVisible = !stage.IsVisible;
+            if (stage.IsVisible) stage.Text = p!.Stage;
+            if (job.Files.Count == 1)
+                info.Text = p?.Received > 0 ? $"{source}    ·    已接收 {Bytes(p.Received)}" : source;
             note.Text = active.Length > 1
                 ? string.Join("\n", phases.Select(g => $"{g.Count()} 个{PhaseName(g.Key)}").Chunk(2)
                     .Select(pair => string.Join(" · ", pair)))
@@ -414,11 +450,13 @@ public partial class MainWindow
                 state == Status.Waiting ? "等待空闲位置"
                 : hold?.Failure == FailureKind.SiteConfirmation ? "请在设置中确认账号"
                 : hold?.Failure == FailureKind.SiteLimit ? "稍后手动继续"
-                : p?.Received > 0 ? "已保存 " + Bytes(p.Received)
+                : job.Files.Count == 1 && state == Status.Running && speed > 0 ? "下载中"
+                : p?.Received > 0 && job.Files.Count > 1 ? "已接收 " + Bytes(p.Received)
                 : "查看任务详情"
             );
         };
         progressViews[job]();
+        if (!reduceMotion && state == Status.Running) Motion.Smooth(progress);
         return Line(row);
     }
 

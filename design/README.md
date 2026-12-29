@@ -4,6 +4,10 @@
 
 **[打开全部效果图](gallery.html)　[体验交互原型](preview.html)　[回到项目首页](../README.md)**
 
+## 下载队列动效
+
+[深色 1280 × 850](screens/parallel-motion.png) · [浅色 900 × 640](screens/parallel-motion-compact.png) · [文件明细](gallery.html#parallel)。桌面回归用两路模拟传输检查 30 秒总速率曲线和分片进度，验收见 Q15–Q17。设置 → 高级设置可在本次运行内减少动效。
+
 ## 视频优化
 
 [首次安装](preview.html?install=1#v2) · [交互原型](preview.html#v2) · [桌面实拍](gallery.html#optimization) · [验收步骤](acceptance.md#本地视频优化)

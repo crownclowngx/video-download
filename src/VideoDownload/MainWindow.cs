@@ -40,6 +40,7 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? busy;
     private int page;
+    private bool reduceMotion;
     private bool hideToolRail;
     private bool compact,
         narrow,
@@ -244,6 +245,7 @@ public partial class MainWindow : Window
     {
         if (busy != null || !LeaveManifest())
             return;
+        var previous = page;
         page = target;
         showRecommended = false;
         selection = null;
@@ -251,7 +253,7 @@ public partial class MainWindow : Window
         searchText = "";
         searchOpen = false;
         listOffset = default;
-        Draw();
+        Draw(previous != target && !reduceMotion ? previous : null);
     }
 
     private void Back()
@@ -265,13 +267,15 @@ public partial class MainWindow : Window
     /// <summary>
     /// 重建当前页的视觉内容。只有 selection 存在才进入选择页，page 仍记录返回位置。
     /// </summary>
-    private void Draw()
+    private void Draw() => Draw(null);
+
+    private void Draw(int? previousPage)
     {
         if (closing)
             return;
         Background = C("Canvas");
         Foreground = C("Text");
-        Header.Content = Top();
+        Header.Content = Top(previousPage);
         Footer.Content = openedManifest != null && selection == null ? ManifestFooter() : Bottom();
         if (selection != null)
             Body.Content = Picker(selection);
@@ -283,9 +287,11 @@ public partial class MainWindow : Window
             Body.Content = RecommendedPage();
         else
             Body.Content = page switch { 0 => QueueView(), 3 => OptimizationPage(), _ => Archive() };
+        if (previousPage != null && Body.Content is Control content)
+            Motion.Enter(content);
     }
 
-    private Control Top()
+    private Control Top(int? previousPage)
     {
         var logo = new Avalonia.Controls.Shapes.Path
         {
@@ -298,6 +304,11 @@ public partial class MainWindow : Window
         };
         var nav = H(narrow ? 10 : 27);
         nav.Height = 66;
+        var indicator = new Border
+        {
+            Height = 3, Background = C("Accent"), VerticalAlignment = VerticalAlignment.Bottom,
+            CornerRadius = new CornerRadius(1.5), IsHitTestVisible = false,
+        };
         for (int i = 0; i < titles.Length; i++)
         {
             var target = i;
@@ -315,15 +326,12 @@ public partial class MainWindow : Window
                 };
                 navItem = new Grid { Children = { b, subscriptionIndicator } };
             }
-            nav.Children.Add(
-                new Border
-                {
-                    Child = navItem,
-                    BorderThickness = new Thickness(0, 0, 0, 3),
-                    BorderBrush = page == i ? C("Accent") : Brushes.Transparent,
-                }
-            );
+            var tab = new Grid { Height = 66, Children = { navItem } };
+            if (page == i) tab.Children.Add(indicator);
+            nav.Children.Add(tab);
         }
+        if (previousPage is int from)
+            Motion.SlideIndicator(indicator, nav.Children[from], nav.Children[page]);
         void Maximize() =>
             WindowState =
                 WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -469,7 +477,8 @@ public partial class MainWindow : Window
         Control content,
         string? ok = null,
         string cancel = "关闭",
-        double width = 540
+        double width = 540,
+        Control? origin = null
     )
     {
         dismiss?.Invoke();
@@ -495,7 +504,7 @@ public partial class MainWindow : Window
             buttons.Children.Add(B(ok, () => End(true), "", "primary"));
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         var layout = V(18, Col("*,Auto", T(title, 19, "Text", true), close), content, buttons);
-        Modal.Content = new Border
+        var panel = new Border
         {
             Background = C("Surface"),
             CornerRadius = new CornerRadius(14),
@@ -505,6 +514,9 @@ public partial class MainWindow : Window
             Padding = new Thickness(26, 21),
             Child = Scroll(layout),
         };
+        if (!reduceMotion && origin?.TranslatePoint(new Point(0, origin.Bounds.Height / 2), this) is { } point)
+            Motion.Enter(panel, Math.Clamp((point.Y - Bounds.Height / 2) * .2, -48, 48), zoom: true);
+        Modal.Content = panel;
         Shade.IsVisible = true;
         Shell.IsEnabled = false;
         close.Focus();

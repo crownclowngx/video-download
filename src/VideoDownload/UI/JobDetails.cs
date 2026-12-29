@@ -88,7 +88,7 @@ public partial class MainWindow
             + (blocked > 0 ? $"   需处理 {blocked}" : "");
     }
 
-    private void Details(Job job)
+    private void Details(Job job, Control? origin = null)
     {
         var leaves = new Dictionary<Entry, DetailItem>();
         var root = DetailTree(job, leaves);
@@ -199,7 +199,7 @@ public partial class MainWindow
             ((TextBlock)remove.Content!).Text = caption;
             Avalonia.Automation.AutomationProperties.SetName(remove, caption);
         });
-        _ = Dialog("文件明细", content, null, "关闭", 720);
+        _ = Dialog("文件明细", content, null, "关闭", 720, origin);
         if (initial != null)
             Show(leaves[initial]);
     }
@@ -287,9 +287,10 @@ public partial class MainWindow
             var known = p.Total is > 0;
             bar.IsIndeterminate = running && !known && phase != TransferPhase.WaitingForConnection;
             bar.IsVisible = known || bar.IsIndeterminate;
-            bar.Value = known ? Math.Clamp((double)p.Received / p.Total!.Value, 0, 1) : 0;
+            var fraction = known ? Math.Clamp((double)p.Received / p.Total!.Value, 0, 1) : 0;
+            bar.Value = fraction;
             // 分段来源可提供计数说明。只展示原文，不解析文案或用分片数推算字节速度。
-            percent.Text = known ? $"{bar.Value:P1}" : p.Recovery == Recovery.Segment ? p.Stage : "";
+            percent.Text = known ? $"{fraction:P1}" : p.Recovery == Recovery.Segment ? p.Stage : "";
             size.Text = known ? $"{Bytes(p.Received)} / {Bytes(p.Total!.Value)}"
                 : p.Received > 0 ? $"已接收 {Bytes(p.Received)}" : "";
             speed.Text = running && phase == TransferPhase.Downloading && p.Speed > 0
@@ -300,6 +301,7 @@ public partial class MainWindow
         Refresh(null, EventArgs.Empty);
         if (running)
         {
+            if (!reduceMotion) Motion.Smooth(bar);
             view.AttachedToVisualTree += (_, _) => timer.Tick += Refresh;
             view.DetachedFromVisualTree += (_, _) => timer.Tick -= Refresh;
         }

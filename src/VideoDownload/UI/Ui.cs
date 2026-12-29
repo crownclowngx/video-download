@@ -364,7 +364,7 @@ internal static class Ui
     /// <summary>
     /// 封面按需异步加载并限制解码宽度及缓存条数。失败时保留占位图标，不影响目录和下载。
     /// </summary>
-    public static Border Cover(string? url, double width)
+    public static Border Cover(string? url, double width, Control? placeholder = null)
     {
         var border = new Border
         {
@@ -373,7 +373,7 @@ internal static class Ui
             CornerRadius = new CornerRadius(7),
             ClipToBounds = true,
             Background = C("Surface"),
-            Child = Icon("video", "SecondaryText", 26),
+            Child = placeholder ?? Icon("video", "SecondaryText", 26),
             VerticalAlignment = VerticalAlignment.Center,
         };
         if (url != null)

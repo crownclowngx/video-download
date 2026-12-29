@@ -54,6 +54,11 @@ public partial class MainWindow
         siteLimits.Children.Insert(0, T("站点下载限制", 16, "Text", true));
 
         var connections = V(12,
+            Check("减少界面动效（本次运行）", reduceMotion, value =>
+            {
+                reduceMotion = value;
+                Draw();
+            }),
             Limit("全局最大下载连接数", "所有任务和分块共享，调低后已有连接会自然结束",
                 settings.MaxDownloadConnections, AppPreferences.ConnectionCeiling, n => settings.MaxDownloadConnections = n, " 个连接"),
             Limit("同一主机最大下载连接数", "同一主机共享，实际连接数还受全局上限约束",
