@@ -19,7 +19,6 @@ internal static class VimeoVod
 
         async Task<Manifest> Prepare()
         {
-            progress.Report(new("正在解析播放地址"));
             var plan = await resolve();
             token.ThrowIfCancellationRequested();
             var bytes = plan.EstimatedBytes ?? 0;
@@ -28,8 +27,9 @@ internal static class VimeoVod
         }
 
         var media = await tools.Ensure(progress, token);
-        var (manifest, files) = await transfer.Fetch(id, Prepare, work, allowRestart, progress, token);
-        progress.Report(new("封装点播", Recovery: Recovery.Step));
+        progress.Report(new("正在解析播放地址"));
+        var (manifest, files, received) = await transfer.Fetch(id, Prepare, work, allowRestart, progress, token);
+        progress.Report(new("封装点播", received, received, Recovery.Step));
         await media.Mux(files, false, output.Path, output.Options.Media!, manifest.Seconds, token,
             new(new("mp4", "mp4"), "h264", "aac", manifest.Width, manifest.Height),
             new(Video: new(0), Audio: new(files.Length - 1)));

@@ -225,7 +225,8 @@ try
         Check(catalog.Source == link && plan.Ready.Count == 1, name + " 规范入口与预检 " + string.Join(",",plan.Problems));
         var work = Directory.CreateDirectory(data.Location("test-" + name)).FullName;
         var output = plan.Ready.Single().Output with { Path = Path.Combine(work, "final.mp4") };
-        Task Run(CancellationToken token) => site.Download(output,work,false,new Progress<Transfer>(),token);
+        var updates = new Reports();
+        Task Run(CancellationToken token) => site.Download(output,work,false,updates,token);
         fixture.Fault = "html";
         await Reject<InvalidDataException>(() => Run(ct));
         fixture.Fault = "";
@@ -238,10 +239,37 @@ try
         fixture.Version++;
         await Reject<RestartRequired>(() => Run(ct));
         fixture.Version--;
-        fixture.Fault = "expire";
+        updates.Values.Clear();
+        fixture.Fault = "expire-second";
         await Run(ct);
         Check(File.Exists(output.Path) && fixture.Fault == "" && Directory.EnumerateFiles(work,"*.m3u8")
             .All(p => !File.ReadAllText(p).Contains("https:")), name + " 暂停、版本、过期刷新、本地化和 FFprobe");
+        var files = Directory.GetFiles(work, "stream*.json").Select(p => new FileInfo(p[..^5])).ToArray();
+        var bytes = files.Sum(f => f.Length);
+        var segments = updates.Values.Where(p => p.Recovery == Recovery.Segment).ToList();
+        var refresh = segments.FindIndex(p => p.Stage == "正在刷新点播地址");
+        Check(refresh > 0 && segments[refresh].Received > 0 && segments[refresh + 1].Received == segments[refresh].Received
+            && segments.Take(refresh + 1).All(p => p.Speed == 0) && segments.All(p => p.Received <= bytes)
+            && segments[^1].Received == bytes && updates.Values.Last() is { Recovery: Recovery.Step, Speed: 0 },
+            name + " 复核不测速，刷新保留有效字节，封装清零速度");
+        Check(segments[^1].Stage.StartsWith($"分片 {files.Length}/{files.Length}") &&
+            (name == "single.m3u8" ? segments.All(p => p.Total == bytes)
+                : segments.All(p => p.Total == null) && segments[^1].Stage.EndsWith($"{1d:P1}")),
+            name + " 明确范围才报总字节，分片计数包括音视频与初始化段");
+        if (name == "master.m3u8")
+        {
+            var sample = Directory.CreateDirectory(data.Location("sample")).FullName;
+            using var slow = new Server { Data = fixture.Data, Fault = "partial" };
+            using var parallel = new VimeoTransfer(new Bandwidth(), slow, () => 3, retries: 1);
+            var playerSite = new VimeoSite(new Player(), parallel, media, workspace.Storage);
+            var reports = new Reports();
+            await playerSite.Download(output with { Path = Path.Combine(sample, "sample.mp4") }, sample, false, reports, ct);
+            var reads = reports.Values.Where(p => p.Recovery == Recovery.Segment).ToList();
+            var partial = reads.FindIndex(p => p.Speed > 0 && p.Received == 256 && p.Stage.StartsWith("分片 0/"));
+            Check(partial >= 0 && reads.Skip(partial + 1).Any(p => p.Received == 0)
+                && reads[^1].Received == bytes && reads[^1].Stage == segments[^1].Stage,
+                "首片未完成即有速度，部分读取失败回退，并发重试不重复记账");
+        }
         var key = name == "master.m3u8" ? "picture.m3u8" : name;
         var original = Encoding.UTF8.GetString(fixture.Data[key]);
         var broken = name.EndsWith(".mpd") ? new[] {
@@ -349,6 +377,22 @@ sealed class Trap : ISite
         => throw new Exception();
 }
 
+sealed class Reports : IProgress<Transfer>
+{
+    public List<Transfer> Values { get; } = [];
+    public void Report(Transfer value) { lock (Values) Values.Add(value); }
+}
+
+sealed class PartialRead(byte[] data) : MemoryStream(data)
+{
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+    {
+        if (Position == 0) return await base.ReadAsync(buffer[..256], token);
+        await Task.Delay(800, token);
+        throw new HttpRequestException("模拟分片中断");
+    }
+}
+
 sealed class Server : HttpMessageHandler, IMediaExtractor
 {
     public Dictionary<string,byte[]> Data = [];
@@ -394,6 +438,13 @@ sealed class Server : HttpMessageHandler, IMediaExtractor
             if (Fault == "html") bytes = new byte[bytes.Length];
             if (Interrupt != null && ++reads % 2 == 0) { Interrupt.Cancel(); ct.ThrowIfCancellationRequested(); }
             if (Fault == "expire") { Fault = ""; return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)); }
+            if (Fault == "expire-second") Fault = "expire";
+            if (Fault == "partial")
+            {
+                Fault = "";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+                    Content = new StreamContent(new PartialRead(bytes)) });
+            }
             if (Fault == "missing") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         }
         var result = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };

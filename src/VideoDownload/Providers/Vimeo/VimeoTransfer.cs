@@ -29,12 +29,12 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
     private static RestartRequired Changed() => new("点播分片版本或时间线已变化，请确认重下。");
 
     private async Task<(Uri Final, string? Tag)> Read(Part part, Stream output, long limit,
-        string? prior, CancellationToken ct, TransferPurpose purpose = TransferPurpose.Download)
+        string? prior, CancellationToken ct, TransferPurpose purpose = TransferPurpose.Download, Action<int>? received = null)
     {
         for (int hops = 0; ; hops++)
         {
             // One() 返回后已释放响应和主机配额。每次跳转都重新核对地址，重新创建无身份请求。
-            var result = await One(part, output, limit, prior, ct, purpose);
+            var result = await One(part, output, limit, prior, ct, purpose, received);
             if (result.Redirect == null) return (part.Address, result.Tag);
             if (hops >= 3 || !Uri.TryCreate(part.Address, result.Redirect, out var next) || !accepts(next))
                 throw new InvalidDataException("点播跳转越界或次数过多。");
@@ -43,7 +43,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
     }
 
     private async Task<(Uri? Redirect, string? Tag)> One(Part part, Stream output, long limit,
-        string? prior, CancellationToken ct, TransferPurpose purpose)
+        string? prior, CancellationToken ct, TransferPurpose purpose, Action<int>? received)
     {
         if (!accepts(part.Address)) throw new InvalidDataException("点播链接越出允许范围。");
         using var slot = await budget.Acquire(part.Address.IdnHost, ct, purpose);
@@ -87,6 +87,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
             count += n;
             if (count > limit) throw new InvalidDataException("点播响应超过大小限制。");
             await output.WriteAsync(buffer.AsMemory(0, n), ct);
+            received?.Invoke(n);
         }
         if (count == 0 || headers.ContentLength is { } size && size != count)
             throw new InvalidDataException("点播分片或清单不完整。");
@@ -145,9 +146,10 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
 
     private sealed record Saved(string Version, string? Tag, string Digest);
 
-    internal async Task<(Manifest Plan, string[] Files)> Fetch(string id, Func<Task<Manifest>> resolve,
+    internal async Task<(Manifest Plan, string[] Files, long Bytes)> Fetch(string id, Func<Task<Manifest>> resolve,
         string work, bool restart, IProgress<Transfer> progress, CancellationToken ct)
     {
+        var meter = new VimeoProgress(progress);
         for (int attempt = 0; ; attempt++)
         {
             try
@@ -162,8 +164,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
                     })
                 }));
                 var paths = new List<string>();
-                long bytes = 0;
-                int complete = 0;
+                await using var sampling = meter.Begin(plan, version);
                 foreach (var input in plan.Inputs)
                 {
                     var prefix = $"stream{paths.Count}-";
@@ -195,6 +196,7 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
                         var name = prefix + suffix;
                         var path = Path.Combine(work, name);
                         var meta = path + ".json";
+                        long downloaded = 0;
                         if (!restart && File.Exists(meta))
                         {
                             Saved saved;
@@ -214,10 +216,19 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
                             for (int retry = 0; ; retry++)
                             {
                                 await using var file = File.Create(pending);
-                                try { (_, tag) = await Read(part, file, 64 << 20, null, ct); }
+                                try
+                                {
+                                    (_, tag) = await Read(part, file, 64 << 20, null, ct, received: n =>
+                                    {
+                                        downloaded += n;
+                                        meter.Read(n);
+                                    });
+                                }
                                 catch (Exception e) when (retry < retries && !ct.IsCancellationRequested &&
                                     e is HttpRequestException or HttpIOException or OperationCanceledException)
                                 {
+                                    meter.Discard(downloaded);
+                                    downloaded = 0;
                                     await Task.Delay(TimeSpan.FromSeconds(retry + 1), ct);
                                     continue;
                                 }
@@ -230,21 +241,17 @@ public sealed class VimeoTransfer(ITransferBudget budget, HttpMessageHandler han
                             File.Move(pending, path, true);
                             LocalData.Atomic(meta, JsonSerializer.SerializeToUtf8Bytes(new Saved(version, tag, digest)));
                         }
-                        lock (manifest)
-                        {
-                            bytes += new FileInfo(path).Length;
-                            progress.Report(new($"已核对 {++complete} 个点播片段", bytes, Recovery: Recovery.Segment));
-                        }
+                        meter.Complete(name, new FileInfo(path).Length, downloaded);
                         return name;
                     }
                 }
-                return (plan, paths.ToArray());
+                return (plan, paths.ToArray(), meter.Saved);
             }
             catch (Expired)
             {
                 if (attempt >= 1) throw new InvalidDataException("播放地址过期或权限不足，请重新核对。");
                 restart = false;
-                progress.Report(new("正在刷新点播地址"));
+                meter.Refresh();
             }
         }
     }

@@ -395,14 +395,18 @@ public partial class MainWindow
                     || e.Progress?.Recovery is Recovery.Bytes or Recovery.Segment or Recovery.Restart);
             caption.Text = name;
             var done = job.Files.Count(f => f.Done);
-            // 剩余多个文件的大小未知时使用完成数。只有剩下一个且长度已知时，才按总字节数显示百分比。
-            var known = p?.Total > 0 && done + 1 == job.Files.Count;
-            var finishedBytes = job.Files.Where(f => f.Done).Sum(f => f.Length);
-            var ratio = known
-                ? (finishedBytes + p!.Received) / (double)(finishedBytes + p.Total!.Value)
-                : (double)done / job.Files.Count;
-            progress.Value = Math.Clamp(ratio, 0, 1);
-            count.Text = known ? $"{ratio:P0}" : $"{done}/{job.Files.Count}";
+            // 文件等权。未知大小只在完成时计入，避免把阶段说明或预估大小当作精确进度。
+            double completed = done;
+            bool known = false;
+            foreach (var file in job.Files)
+            {
+                if (file.State is not (Status.Running or Status.Paused) ||
+                    file.Progress is not { Total: > 0 } transfer) continue;
+                known = true;
+                completed += Math.Clamp((double)transfer.Received / transfer.Total.Value, 0, 1);
+            }
+            progress.Value = completed / job.Files.Count;
+            count.Text = known ? $"{progress.Value:P1}" : $"{done}/{job.Files.Count}";
             note.Text = active.Length > 1
                 ? string.Join("\n", phases.Select(g => $"{g.Count()} 个{PhaseName(g.Key)}").Chunk(2)
                     .Select(pair => string.Join(" · ", pair)))

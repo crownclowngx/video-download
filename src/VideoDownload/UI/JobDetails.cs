@@ -237,7 +237,8 @@ public partial class MainWindow
                 Status.Failed => "下载失败",
                 _ => "正在准备",
             };
-            if (running || file.State == Status.Paused && file.Progress?.Received > 0)
+            if (running || file.State == Status.Paused && file.Progress is { } paused &&
+                (paused.Received > 0 || paused.Recovery == Recovery.Segment && paused.Stage.Length > 0))
                 info.Children.Add(FileProgress(file, status));
             if ((blocked || file.State == Status.Paused) && file.Error.Length > 0)
                 info.Children.Add(Wrap(file.Error, "Error", 13));
@@ -287,7 +288,8 @@ public partial class MainWindow
             bar.IsIndeterminate = running && !known && phase != TransferPhase.WaitingForConnection;
             bar.IsVisible = known || bar.IsIndeterminate;
             bar.Value = known ? Math.Clamp((double)p.Received / p.Total!.Value, 0, 1) : 0;
-            percent.Text = known ? $"{bar.Value:P1}" : "";
+            // 分段来源可提供计数说明。只展示原文，不解析文案或用分片数推算字节速度。
+            percent.Text = known ? $"{bar.Value:P1}" : p.Recovery == Recovery.Segment ? p.Stage : "";
             size.Text = known ? $"{Bytes(p.Received)} / {Bytes(p.Total!.Value)}"
                 : p.Received > 0 ? $"已接收 {Bytes(p.Received)}" : "";
             speed.Text = running && phase == TransferPhase.Downloading && p.Speed > 0

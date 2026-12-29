@@ -9,6 +9,7 @@ internal sealed record Part(Uri Address, decimal Duration, long Start = 0, long?
 internal sealed record Rendition(long Sequence, Part? Init, List<Part> Parts)
 {
     public decimal Seconds => Parts.Sum(p => p.Duration);
+    public IEnumerable<Part> AllParts => Init == null ? Parts : Parts.Prepend(Init);
 }
 
 internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, int Height)
@@ -16,6 +17,19 @@ internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, 
     public IEnumerable<Rendition> Inputs => Sound == null ? [Picture] : [Picture, Sound];
     public long Seconds => Math.Max(1, (long)Math.Round(Picture.Seconds));
     public long? EstimatedBytes { get; private init; }
+
+    // 只有每个输入（含初始化段）都给出了范围，才能在传输前确定字节总数。
+    public (int Count, long? Bytes) TransferSize()
+    {
+        int count = 0;
+        long? bytes = 0;
+        foreach (var part in Inputs.SelectMany(input => input.AllParts))
+        {
+            count++;
+            bytes = checked(bytes + part.Length);
+        }
+        return (count, bytes);
+    }
 
     public void Check(double expected)
     {
@@ -29,7 +43,7 @@ internal sealed record Manifest(Rendition Picture, Rendition? Sound, int Width, 
                 throw Invalid();
             // 同一对象内仅接受按顺序且不重叠的范围。整对象不得再次作为初始化段或媒体范围。
             var ends = new Dictionary<Uri,long>();
-            foreach (var part in input.Init == null ? input.Parts.AsEnumerable() : input.Parts.Prepend(input.Init))
+            foreach (var part in input.AllParts)
             {
                 if (ends.TryGetValue(part.Address, out var end) && (part.Length == null || part.Start < end))
                     throw Invalid();

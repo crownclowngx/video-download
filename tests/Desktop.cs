@@ -103,6 +103,8 @@ Expect("粘贴链接开始下载");
     queue.Pump();
     WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == "1 个下载中 · 1 个等待连接"));
     Expect("1 个下载中 · 1 个等待连接");
+    WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == $"{.05:P1}"));
+    Expect($"{.05:P1}");
     if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-queue");
     Click("任务详情");
     Expect("等待连接");
@@ -112,11 +114,38 @@ Expect("粘贴链接开始下载");
     if (Controls<TextBlock>().Count(t => t.Text == "下载中") < 2)
         throw new Exception("连接补位后明细未更新 " + string.Join(", ", entries.Select(e => e.Phase))
             + " " + string.Join(" ", Controls<TextBlock>().Select(t => t.Text)));
+    WaitForDisplay(() => entries.All(e => e.Progress?.Speed > 0));
+    var segmentText = $"分片 18/50 · {.36:P1}";
+    entries[1].Progress = new(segmentText, 18 << 20, null, Recovery.Segment, 2 << 20);
+    WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == segmentText));
+    Expect(segmentText);
+    Expect("已接收 18.0 MB");
+    Expect("2.0 MB/s");
+    if (Controls<TextBlock>().Count(t => t.Text?.Contains("预计剩余") == true) != 1 ||
+        !Controls<ProgressBar>().Any(b => b.IsIndeterminate))
+        throw new Exception("只有已知字节总数的文件才应显示确定进度和剩余时间");
+    if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-segments");
     Click("关闭");
+    WaitForDisplay(() => Controls<TextBlock>().Any(t => t.Text == "3.0 MB/s"));
+    Expect("3.0 MB/s");
+    Expect($"{.05:P1}");
+    window.Width = 900;
+    window.Height = 640;
+    Click("切换主题");
+    Click("任务详情");
+    Expect(segmentText);
+    if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "parallel-segments-compact");
+    Click("关闭");
+    Click("切换主题");
+    window.Width = 1280;
+    window.Height = 850;
     Click("全部暂停");
     Expect("全部继续");
     if (entries.Any(e => e.State != Status.Paused)) throw new Exception("未完成批量暂停");
     Click("任务详情");
+    Expect(segmentText);
+    if (Controls<TextBlock>().Any(t => t.Text?.Contains("MB/s") == true && t.Text != "MB/s"))
+        throw new Exception("已暂停文件仍显示速度");
     Click("重试");
     Click("关闭");
     if (entries.Count(e => e.State == Status.Running) != 1) throw new Exception("单项重试扩大范围");

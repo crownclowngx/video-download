@@ -139,8 +139,8 @@ public sealed class XiaohongshuSite(XiaohongshuLinks links, XiaohongshuAccount a
             if (next.Protocol == "xhs_primary_mp4") throw new RestartRequired("播放来源已变化，请确认重新下载。");
             return await transfer.Read(next, item.Duration!.Value, token);
         }
-        var (manifest, files) = await transfer.Fetch(SiteId + ":" + id, ResolveManifest, work, allowRestart, progress, token);
-        progress.Report(new("封装小红书视频", Recovery: Recovery.Step));
+        var (manifest, files, received) = await transfer.Fetch(SiteId + ":" + id, ResolveManifest, work, allowRestart, progress, token);
+        progress.Report(new("封装小红书视频", received, received, Recovery.Step));
         await media.Mux(files, false, output.Path, output.Options.Media!, manifest.Seconds, token,
             new(new("mp4", "mp4"), "h264", "aac", manifest.Width, manifest.Height),
             new(Video: new(0), Audio: new(files.Length - 1)));
