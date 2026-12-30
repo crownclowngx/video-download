@@ -357,6 +357,27 @@ try
         File.Delete(existing.Path);
         Check((await CheckGuides()).Ready.Count == 1, "删除成品后可以重新下载");
         workspace.Data.Jobs.Remove(bundle);
+
+        var historySelection = Session(Item("guide", pdf));
+        var historyOutput = (await Preflight.Check(historySelection, dir, registry, workspace, default)).Ready.Single().Output;
+        Directory.CreateDirectory(Path.GetDirectoryName(historyOutput.Path)!);
+        File.WriteAllText(historyOutput.Path, "test");
+        var archive = new Job
+        {
+            Directory = dir, Site = "library", Source = "guides", Title = "指南", Finished = DateTime.Now,
+            Files = [new Entry(historyOutput) { State = Status.Completed, Length = 4,
+                PublishedWriteUtc = File.GetLastWriteTimeUtc(historyOutput.Path) }]
+        };
+        workspace.Data.Jobs.Add(archive);
+        var matched = await Preflight.Check(historySelection, dir, registry, workspace, default);
+        Check(matched.Downloaded == 1 && commits.RemoveHistory([archive.Id]) == QueueResult.Applied &&
+            commits.CommitSelection(historySelection, matched, dir) == QueueResult.Stale,
+            "移除唯一命中历史后原跳过清单失效");
+        var rechecked = await Preflight.Check(historySelection, dir, registry, workspace, default);
+        Check(rechecked.Downloaded == 0 && rechecked.Renamed.Count == 1 &&
+            rechecked.Ready.Single().Output.Path != historyOutput.Path && File.ReadAllText(historyOutput.Path) == "test",
+            "移除历史后预检仍为已有同名成品另存");
+        File.Delete(historyOutput.Path);
     }
     // 第一页成功，第二页才发现独立授权方。换号后旧游标、旧页必须同时失效。
     var account = 1;

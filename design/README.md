@@ -8,6 +8,12 @@
 
 [深色 1280 × 850](screens/parallel-motion.png) · [浅色 900 × 640](screens/parallel-motion-compact.png) · [文件明细](gallery.html#parallel)。桌面回归用两路模拟传输检查 30 秒总速率曲线和分片进度，验收见 Q15–Q17。设置 → 高级设置可在本次运行内减少动效。
 
+## 历史记录批量操作
+
+[桌面效果图](gallery.html#history) · [离线交互原型](history-batch.html) · [操作方案](../docs/history-batch.md) · [验收步骤](acceptance.md#历史记录批量操作)
+
+先搜索或直接进入「批量选择」，按日期、单条或连续范围勾选。支持复制文件路径、移除记录。确认后保留本地文件。桌面回归在独立工作区生成示例，原型只模拟复制。
+
 ## 视频优化
 
 [首次安装](preview.html?install=1#v2) · [交互原型](preview.html#v2) · [桌面实拍](gallery.html#optimization) · [验收步骤](acceptance.md#本地视频优化)

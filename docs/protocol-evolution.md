@@ -159,7 +159,8 @@ var choice = profile.Effective(new(Media: new(MediaMode.Audio, Audio: "ALAC")));
 - `Workspace` 按当前结构直接读写任务、历史和两级偏好。媒体选项使用 `Options.Media`。
 - 工作区保存 `Output(ResourceRef File, string Path, Options Options)`、可选的 `Output.OptionScope` 和任务状态。`ResourceRef` 只有 Site 和 Key。计数、展示和选择能力从当前节点读取。任务序列化排除 Profile、加载器、登录凭据和临时下载地址。重新启动后处理方应能只凭文件引用、Options 和路径完成任务。
 - [Preflight](../src/VideoDownload/Core/Preflight.cs) 按处理方、稳定资源键、对该文件生效的规格和规范化路径比较，排除显示名、候选列表及其他文件的偏好。同一批和未完成队列采用相同规则。不同资源占用同一路径仍走冲突处理。
-- [再次下载](../src/VideoDownload/UI/Archive.cs)重新解析入口，按稳定引用回填已有规格。同一资源有多种历史规格时提示重新确认。未匹配的文件沿用本次偏好。原始链接的初始勾选仍由来源决定。
+- [再次下载](../src/VideoDownload/UI/History.cs)重新解析入口，按稳定引用回填已有规格。同一资源有多种历史规格时提示重新确认。未匹配的文件沿用本次偏好。原始链接的初始勾选仍由来源决定。
+- 单条和批量移除历史共用 `RemoveHistory`。窗口需要按结果决定退出选择、重新核对或保留重试。命令只接受已归档且文件均已完成或跳过的任务 ID，重复请求 ID 合并。目标缺失、工作区 ID 歧义、仍在运行或队列关闭返回 Stale。整批保存一次，失败先恢复原顺序再通知 SaveFailed，成功返回 Applied。独立文档样例见 [QueueWorkspace.cs](../tests/QueueWorkspace.cs)。不改变工作区格式或待清理记录。
 
 非空 Format、非空 Container 和非零 QualityLimit 只在同一处理方、类型和配置定义内可比较。三者共用 `Output.OptionScope`，取值为 `OptionGroup.PreferenceKey`。候选仅改文案不改变任务身份，含义改变须更换配置标识。作用域随有效选项一起判重、持久化。没有组内选项的任务省略该字段。
 

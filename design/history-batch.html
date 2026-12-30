@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<link rel="icon" href="assets/mark.svg">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拾流 · 历史记录批量操作（交互提案）</title>
+<style>
+* { box-sizing:border-box }
+:root {
+  color-scheme:dark;
+  --bg:#111315; --bar:#16181b; --surface:#1d2023; --hover:#22262a; --line:#2a2d31;
+  --border:#393e43; --text:#f1f3f5; --sub:#a2a9b2; --accent:#bafa65; --on:#142009;
+  --progress:#bafa65; --error:#ff9381;
+}
+:root.light {
+  color-scheme:light;
+  --bg:#fcfdfb; --bar:#f4f6f1; --surface:#fff; --hover:#eff3ec; --line:#e4e8e1;
+  --border:#ccd2c8; --text:#171e1b; --sub:#59635f; --accent:#24662f; --on:white;
+  --progress:#238342; --error:#b73422;
+}
+[hidden] { display:none!important }
+body { margin:0; min-width:800px; height:100dvh; display:grid; grid-template-rows:66px 1fr 42px;
+  background:var(--bg); color:var(--text); font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif }
+header,footer,nav,.flex,button,.group,.row,.brand,.actions,label { display:flex; align-items:center }
+header,footer { padding:0 clamp(22px,2.6vw,48px); background:var(--bar); color:var(--sub); gap:10px }
+header { border-bottom:1px solid var(--line) }
+footer { border-top:1px solid var(--line); font-size:12px }
+.brand { color:var(--text); font-size:21px; font-weight:700; letter-spacing:2px; gap:11px }
+.mark { color:var(--accent); width:36px; height:36px; stroke:none; fill:currentColor }
+nav { gap:clamp(22px,3vw,50px); margin-left:3.8vw; font-size:15px; height:66px }
+nav span { display:flex; align-items:center; gap:8px; border-bottom:3px solid transparent; height:100%; padding-top:3px }
+nav .here { color:var(--accent); border-color:currentColor }
+.end { margin-left:auto }
+.sep { height:18px; width:1px; background:var(--border); margin:0 12px }
+svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+main { margin:auto; padding:0 clamp(24px,4vw,68px); width:min(100%,1432px); height:100%; min-height:0;
+  display:flex; flex-direction:column; overflow:hidden }
+h1,h2,p { margin:0 }
+h1 { font-size:24px; flex:none }
+h2 { font-size:18px }
+.head { min-height:90px; gap:12px; border-bottom:1px solid var(--line) }
+#total,.meta,time,.sub,#scope { font-size:13px; color:var(--sub) }
+#scope { max-width:36vw; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.actions { gap:8px }
+button,input { font:inherit; color:inherit; border:1px solid var(--border); background:transparent; border-radius:8px; height:36px }
+button { padding:0 14px; justify-content:center; gap:7px; cursor:pointer; white-space:nowrap; transition:background .14s }
+button:disabled { opacity:.45; cursor:default }
+button:enabled:hover,.row:has(input):hover,.group label:hover { background:var(--hover) }
+button.plain { border-color:transparent }
+button.icon { width:36px; padding:0; color:var(--sub) }
+button.danger { color:var(--error); border-color:color-mix(in srgb,var(--error) 50%,transparent) }
+button.danger:enabled:hover { background:color-mix(in srgb,var(--error) 10%,transparent) }
+:focus-visible { outline:2px solid var(--progress); outline-offset:2px }
+#query { width:210px; padding:0 10px; background:var(--surface); border-radius:7px }
+#batch { flex-wrap:wrap; gap:12px; padding:9px 0; min-height:58px; border-bottom:1px solid var(--line) }
+label { cursor:pointer; gap:12px; min-height:36px; padding:0 6px }
+input[type=checkbox] { appearance:none; border:1.5px solid var(--sub); border-radius:4px; width:16px;
+  height:16px; margin:0; cursor:pointer; flex:none; display:grid; place-items:center }
+input:checked,input:indeterminate { background:var(--accent); border-color:var(--accent) }
+input:checked::before { content:""; width:8px; height:4px; border:solid var(--on); border-width:0 0 2px 2px; transform:translateY(-1px) rotate(-45deg) }
+input:indeterminate::before { content:""; width:9px; height:2px; background:var(--on) }
+#selected { color:var(--accent); font-weight:600; font-variant-numeric:tabular-nums }
+#list { overflow:auto; flex:1; scrollbar-width:thin; scrollbar-color:var(--border) transparent }
+.group,.row { border-bottom:1px solid var(--line); user-select:none }
+.group { height:48px; font-weight:600; color:var(--sub); gap:8px }
+.group .sub { font-weight:400 }
+.row { min-height:94px; gap:16px; padding:12px 0 }
+.row:has(input) { cursor:pointer; padding:12px 16px 12px 6px; gap:12px }
+.row:has(:checked),.row:has(:checked):hover { background:color-mix(in srgb,var(--progress) 6%,var(--bg)) }
+.row img { width:94px; border-radius:7px; aspect-ratio:180/102 }
+.info { flex:1; min-width:0 }
+.title { font-size:16px; font-weight:600; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.meta { margin-top:5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+time { font-variant-numeric:tabular-nums }
+#notice { padding:12px 0; color:var(--accent) }
+#notice.fail { color:var(--error) }
+.empty { text-align:center; padding:90px 0; font-size:18px }
+.empty button { margin:18px auto; font-size:14px }
+dialog { max-width:min(590px,90vw); width:100%; background:var(--surface); color:var(--text);
+  padding:25px; border:1px solid var(--border); border-radius:14px; box-shadow:0 18px 48px #0003 }
+dialog::backdrop { background:#070a0e88 }
+dialog p { margin-top:12px; line-height:1.65 }
+dialog .actions { margin-top:24px; justify-content:flex-end }
+#summary { color:var(--sub); border-bottom:1px solid var(--line); padding-bottom:14px }
+@media(max-width:1020px) {
+  h1 { font-size:21px } nav { gap:22px; margin-left:16px }
+  .head { min-height:76px } #query { width:166px } .row { gap:10px }
+  .actions { gap:6px } button { padding:0 10px } .sep { margin:0 6px }
+}
+@media(prefers-reduced-motion:reduce) { * { transition:none!important } }
+</style>
+<header>
+  <div class="brand"><svg class="mark" viewBox="0 0 36 36"><path d="M2 5h8l8 14-4 7zM15 5h8l3.6 6.3-4 7zM27 13l4 7-7 12h-8z"/><circle cx="31" cy="7" r="3"/></svg>拾流</div>
+  <nav><span data-i="queue">下载队列</span><span data-i="history" class="here">历史记录</span>
+    <span data-i="lib">资源库</span><span data-i="tools">工具</span></nav>
+  <button class="end plain icon" id="theme" aria-label="切换主题" title="切换主题"></button>
+  <span class="flex" data-i="settings"></span><span class="sep"></span>
+  <span class="flex" data-i="minus"></span><span class="flex" data-i="max"></span><span class="flex" data-i="close"></span>
+</header>
+<main>
+  <div class="head flex">
+    <h1>历史记录</h1><span id="total"></span>
+    <div class="end actions" id="browse">
+      <input type="search" id="query" placeholder="搜索标题、文件名或来源" aria-label="搜索历史记录" hidden>
+      <button class="plain icon" aria-label="搜索" id="find" title="搜索 (Ctrl+F)" data-i="search"></button>
+      <button id="enter" data-i="select">批量选择</button>
+    </div>
+    <div id="editing" class="end actions" hidden>
+      <span id="scope"></span><button class="plain" id="exit" data-i="close">退出批量</button>
+    </div>
+  </div>
+  <div id="batch" class="flex" hidden>
+    <label><input type="checkbox" id="all"><span id="allText"></span></label>
+    <span class="sep"></span><span id="selected" role="status"></span>
+    <div class="actions end">
+      <button id="copy" data-i="copy" title="复制记录中的已完成文件路径，不检查文件是否仍在原处">复制文件路径</button>
+      <button id="remove" data-i="minusCircle" class="danger">移除记录</button>
+    </div>
+  </div>
+  <div id="notice" role="status" hidden></div>
+  <div id="list" aria-label="历史记录列表"></div>
+</main>
+<footer><span data-i="folder" class="flex"></span>D:\学习<span class="sep"></span>
+  <span data-i="disk" class="flex"></span>可用 186.4 GB<span class="end flex" data-i="gauge"></span>不限速</footer>
+<dialog id="confirm" aria-labelledby="question" aria-describedby="summary impact warning">
+  <h2 id="question"></h2>
+  <p id="summary"></p>
+  <p id="impact"><strong>已下载的文件会保留。</strong>整条记录及其文件明细将被移除，无法撤销。</p>
+  <p class="sub" id="warning">今后下载相同内容时，拾流可能无法自动跳过已下载的文件，仍会检查同名冲突。</p>
+  <div class="actions"><button id="cancel" autofocus>取消</button><button id="apply" class="danger">移除记录</button></div>
+</dialog>
+<script>
+const $ = id => document.getElementById(id)
+const params = new URLSearchParams(location.search)
+const paths = {
+  "queue": "M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4",
+  "history": "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2",
+  "lib": "M4 4v16m5-16v16m4-15 4-1 4 15-4 1z",
+  "tools": "M4 7h16a2 2 0 0 1 2 2v10H2V9a2 2 0 0 1 2-2Zm4 0V4h8v3M2 12h20M10 12v2h4v-2",
+  "sun": "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0",
+  "moon": "M21 14A9.3 9.3 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z",
+  "settings": "M10 2h4l.6 2.8 2.4 1.4 2.8-.8 2 3.5-2.1 2v2.4l2.1 2-2 3.5-2.8-.8-2.4 1.4L14 22h-4l-.6-2.6L7 18l-2.8.8-2-3.5 2.1-2v-2.4l-2.1-2 2-3.5 2.8.8 2.4-1.4ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
+  "minus": "M5 12h14",
+  "max": "M5 5h14v14H5Z",
+  "close": "M5 5l14 14M5 19 19 5",
+  "folder": "M3 19V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2M3 19l3-8h16l-3 9H4z",
+  "disk": "M4 15l2-10h12l2 10m-16 0h16v5H4zm3 2.5h.5m3 0h.5",
+  "gauge": "M3 18a10 10 0 1 1 18 0M12 15l5-6M6 13h1m1-5 1 1m3-3v1",
+  "retry": "M3 11a9 9 0 1 1 2 7M3 5v6h6",
+  "more": "M4 12h.1m7.9 0h.1m7.9 0h.1",
+  "search": "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5 5",
+  "select": "M20 12v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h10M9 10l3 3 9-9",
+  "minusCircle": "M8 12h8m5 0a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
+  "copy": "M8 8h12v13H8zM4 16H3V3h12v1"
+}
+function icon(name) {
+  return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[name] + '"/></svg>'
+}
+document.querySelectorAll('[data-i]').forEach(n => n.insertAdjacentHTML('afterbegin',icon(n.dataset.i)))
+function theme(light) {
+  document.documentElement.classList.toggle('light', light)
+  $('theme').innerHTML = icon(light ? 'moon' : 'sun')
+}
+theme(params.has('light'))
+$('theme').onclick = () => theme(!document.documentElement.classList.contains('light'))
+// 离线样例只在内存中修改。每条记录有独立 ID，文件名可用于搜索。
+let records = [
+  [1,28,'14:36','城市摄影 · 光影构图','哔哩哔哩',7,'1.24 GB',1,'光圈与快门.mp4'],
+  [2,28,'10:12','计算机网络基础','中国大学 MOOC',9,'2.65 GB',0,'网络协议.pdf'],
+  [3,27,'21:25','深度学习经典论文选读','论文精选',6,'19.95 MB',2,'论文导读.pdf'],
+  [4,27,'16:08','旅行摄影 · 风光篇','哔哩哔哩',2,'840 MB',1,'海岸风光.mp4'],
+  [5,27,'09:40','现代建筑的空间与秩序','中国大学 MOOC',4,'982 MB',4,'空间尺度.mp4'],
+  [6,25,'17:50','流体力学 · 涡旋动力学','PIRSA',1,'376 MB',3,'流体力学.mp4'],
+  [7,25,'11:13','数值分析 · 插值与逼近','BIMSA',3,'520 MB',0,'插值.pdf'],
+  [8,24,'08:45','城市摄影 · 光影构图','哔哩哔哩',1,'140 MB',1,'夜景练习.mp4']
+].map(([id,day,time,title,source,count,size,cover,file]) => ({id,day,time,title,source,count,size,cover,file}))
+let batch = false, anchor = null, pending = [], failOnce = params.has('fail'), timer
+const chosen = new Set()
+const visible = () => records.filter(r => [r.title,r.source,r.file].some(s => s.toLowerCase().includes($('query').value.toLowerCase())))
+const date = day => '2026 年 12 月 ' + day + ' 日'
+function message(text, error = false) {
+  clearTimeout(timer)
+  $('notice').textContent = text
+  $('notice').classList.toggle('fail', error)
+  $('notice').hidden = !text
+  if (!error) timer = setTimeout(() => $('notice').hidden = true, 3400)
+}
+function check(input, rows) {
+  const n = rows.filter(r => chosen.has(r.id)).length
+  input.checked = n > 0 && n === rows.length
+  input.indeterminate = n > 0 && n < rows.length
+  return n
+}
+function update() {
+  const rows = visible()
+  check($('all'),rows)
+  $('selected').textContent = '已选 ' + chosen.size + ' 条'
+  $('remove').disabled = $('copy').disabled = !chosen.size
+  for (const group of $('list').querySelectorAll('[data-day]')) {
+    const items = rows.filter(r => r.day === +group.dataset.day)
+    group.querySelector('.sub').textContent = check(group.querySelector('input'),items) + ' / ' + items.length
+  }
+  for (const box of $('list').querySelectorAll('[data-id]')) box.checked = chosen.has(+box.dataset.id)
+}
+function select(rows,on) {
+  for (const r of rows) on ? chosen.add(r.id) : chosen.delete(r.id)
+  update()
+}
+function range(row,shift) {
+  const rows = visible()
+  const start = rows.findIndex(r => r.id === anchor), end = rows.indexOf(row)
+  if (shift && start >= 0) select(rows.slice(Math.min(start,end),Math.max(start,end)+1),true)
+  else { anchor = row.id; select([row],!chosen.has(row.id)) }
+}
+function render() {
+  const rows = visible(), query = $('query').value, list = $('list')
+  $('total').textContent = (query ? '匹配 ' : '共 ') + rows.length + ' 条'
+  $('browse').hidden = batch
+  $('enter').disabled = !rows.length
+  $('batch').hidden = $('editing').hidden = !batch
+  $('scope').textContent = query ? '搜索结果「' + query + '」' : ''
+  $('scope').title = $('scope').textContent
+  $('allText').textContent = query ? '全选搜索结果' : '全选'
+  list.replaceChildren()
+  if (!rows.length) {
+    list.innerHTML = '<div class="empty">' + (query ? '没有匹配的记录<button>清除搜索</button>' : '还没有完成的下载<button>前往下载队列</button>') + '</div>'
+    list.querySelector('button').onclick = () => {
+      if (!query) return message('原型仅演示历史记录，刷新可恢复样例。')
+      $('query').value = ''; render(); $('query').focus()
+    }
+    return
+  }
+  for (const day of new Set(rows.map(r => r.day))) {
+    const group = document.createElement('div')
+    group.className = 'group'
+    group.textContent = date(day)
+    if (batch) {
+      group.dataset.day = day
+      group.innerHTML = '<label><input type="checkbox">' + date(day) + '</label><span class="sub"></span>'
+      group.querySelector('input').onchange = e => {
+        anchor = null
+        select(rows.filter(r => r.day === day),e.target.checked)
+      }
+    }
+    list.append(group)
+    for (const r of rows.filter(r => r.day === day)) {
+      const line = document.createElement('div')
+      line.className = 'row'
+      line.innerHTML = (batch ? '<input type="checkbox" data-id="' + r.id + '">' : '') +
+        '<img alt="" src="assets/cover-' + r.cover + '.svg"><div class="info"><div class="title">' + r.title +
+        '</div><div class="meta">' + r.source + '　·　' + r.count + ' 个文件　·　' + r.size +
+        '</div></div><time>' + r.time + '</time>'
+      const term = query.toLowerCase()
+      if (term && r.file.toLowerCase().includes(term) &&
+          ![r.title,r.source].some(s => s.toLowerCase().includes(term))) {
+        const meta = line.querySelector('.meta')
+        meta.textContent += '　·　匹配文件 ' + r.file
+        meta.title = meta.textContent
+      }
+      if (batch) {
+        const box = line.querySelector('input')
+        box.setAttribute('aria-label',date(r.day) + ' ' + r.time + ' ' + r.title)
+        line.onclick = e => { box.focus({preventScroll:true}); range(r,e.shiftKey) }
+      } else {
+        line.insertAdjacentHTML('beforeend','<div class="actions"><button>' + icon('folder') +
+          '打开目录</button><button class="plain">' + icon('retry') +
+          '再次下载</button><button class="plain icon" aria-label="查看记录">' + icon('more') + '</button></div>')
+        line.querySelector('.actions').onclick = () => message('单条操作沿用桌面版流程，本原型请体验「批量选择」。')
+      }
+      list.append(line)
+    }
+  }
+  if (batch) update()
+}
+function mode(on) {
+  batch = on
+  anchor = null
+  chosen.clear()
+  message('')
+  render()
+  const next = on ? 'all' : !$('enter').disabled ? 'enter' : !$('query').hidden ? 'query' : 'find'
+  $(next).focus({preventScroll:true})
+}
+$('enter').onclick = () => mode(true)
+$('exit').onclick = () => mode(false)
+$('all').onchange = e => { anchor = null; select(visible(),e.target.checked) }
+$('query').oninput = () => { $('list').scrollTop = 0; render() }
+$('find').onclick = () => {
+  const q = $('query')
+  q.hidden = !q.hidden
+  q.value = ''
+  $('find').innerHTML = icon(q.hidden ? 'search' : 'close')
+  $('find').setAttribute('aria-label',q.hidden ? '搜索' : '关闭搜索')
+  if (!q.hidden) q.focus()
+  render()
+}
+$('copy').onclick = () => {
+  const count = visible().filter(r => chosen.has(r.id)).reduce((n,r) => n + r.count,0)
+  message('模拟复制 ' + count + ' 个文件路径，未改动系统剪贴板。')
+}
+$('remove').onclick = () => {
+  pending = visible().filter(r => chosen.has(r.id))
+  if (!pending.length) return
+  const n = pending.length, files = pending.reduce((sum,r) => sum + r.count,0)
+  $('question').textContent = '移除 ' + n + ' 条历史记录？'
+  $('summary').textContent = (n === records.length ? '全部历史记录' : $('query').value ? '当前搜索结果中的记录' : '所选历史记录') +
+    '　·　涉及 ' + files + ' 个已完成文件'
+  $('apply').textContent = '移除 ' + n + ' 条记录'
+  $('confirm').showModal()
+}
+$('cancel').onclick = () => $('confirm').close()
+$('apply').onclick = () => {
+  $('confirm').close()
+  if (failOnce) {
+    failOnce = false
+    message('保存失败，未移除任何记录。请检查保存位置后重试。',true)
+    return
+  }
+  const ids = new Set(pending.map(r => r.id))
+  records = records.filter(r => !ids.has(r.id))
+  mode(false)
+  message('已移除 ' + ids.size + ' 条历史记录，文件已保留。')
+}
+document.addEventListener('keydown',e => {
+  if ($('confirm').open) return
+  if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault()
+    if (batch) message('请先退出批量选择，再修改搜索条件。')
+    else $('find').click()
+  }
+  if (!batch || e.target === $('query') || e.repeat) return
+  if (e.key === 'Escape') mode(false)
+  else if (e.key === 'Delete') $('remove').click()
+  else if (e.ctrlKey && e.key.toLowerCase() === 'a') { e.preventDefault(); anchor = null; select(visible(),true) }
+})
+render()
+if (params.has('batch')) mode(true)
+</script>
+</html>

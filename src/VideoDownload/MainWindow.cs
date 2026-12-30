@@ -187,6 +187,8 @@ public partial class MainWindow : Window
                 dismiss();
             else if (busy != null)
                 busy.Cancel();
+            else if (historyBatch != null)
+                SetHistoryMode(false);
             else if (page == 3 && clipDraft != null)
                 CloseClipDraft();
             else if (selection != null)
@@ -201,7 +203,9 @@ public partial class MainWindow : Window
                 return;
             e.Handled = true;
         }
-        if (dismiss != null || busy != null || !e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if (dismiss != null || busy != null) return;
+        if (HistoryShortcut(e)) return;
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control))
             return;
         if (editor is { } active && !preview && e.Key is Key.S or Key.Z or Key.Y)
         {
@@ -246,6 +250,9 @@ public partial class MainWindow : Window
         if (busy != null || !LeaveManifest())
             return;
         var previous = page;
+        historyBatch = null;
+        historyNotice = null;
+        refreshHistory = null;
         page = target;
         showRecommended = false;
         selection = null;
@@ -478,7 +485,8 @@ public partial class MainWindow : Window
         string? ok = null,
         string cancel = "关闭",
         double width = 540,
-        Control? origin = null
+        Control? origin = null,
+        bool destructive = false
     )
     {
         dismiss?.Invoke();
@@ -499,9 +507,11 @@ public partial class MainWindow : Window
         }
         dismiss = () => End(false);
         var close = B("", dismiss, "close", "muted", "关闭");
-        var buttons = H(10, B(cancel, dismiss, "", "outline"));
+        var cancelButton = B(cancel, dismiss, "", "outline");
+        var buttons = H(10, cancelButton);
         if (ok != null)
-            buttons.Children.Add(B(ok, () => End(true), "", "primary"));
+            buttons.Children.Add(destructive ? DangerButton(ok, () => End(true))
+                : B(ok, () => End(true), "", "primary"));
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         var layout = V(18, Col("*,Auto", T(title, 19, "Text", true), close), content, buttons);
         var panel = new Border
@@ -519,7 +529,8 @@ public partial class MainWindow : Window
         Modal.Content = panel;
         Shade.IsVisible = true;
         Shell.IsEnabled = false;
-        close.Focus();
+        if (destructive) cancelButton.Focus();
+        else close.Focus();
         return completion.Task;
     }
 

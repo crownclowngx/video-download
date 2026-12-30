@@ -36,6 +36,8 @@ Video2X 是用户按需安装的本地组件。发布脚本仅附使用说明，
 
 ### 提交、调度与快照
 
+[历史记录](../design/README.md#历史记录批量操作)按已归档任务选择。[历史页](../src/VideoDownload/UI/History.cs) 保存当前搜索范围内明确勾选的任务 ID，复制只取已完成的成品路径。单条和批量移除都经 `DownloadQueue.RemoveHistory` 核对已确认 ID 并整批保存。历史移除不调用取消下载或暂存清理。外部文件保留，后续预检按剩余记录判重。重启、保存失败和独立文档来源用 QueueWorkspace 验证，交互及深浅色用 Desktop 验证。
+
 首次发布前只维护当前数据格式。工作区不迁移开发期数据。任务和收藏必须带入口 Site，媒体规格直接保存 QualityLimit，无法解析的工作区由存储层备份。当前快照的任务恢复、偏好、收藏和发布认领继续按重启场景验证。见[边界复查和修复记录](core-boundary-reassessment.md)。
 
 - 窗口负责确认，调用 [QueueCommands](../src/VideoDownload/Core/QueueCommands.cs) 的 CommitSelection 提交同一选择会话及已确认清单。队列复核会话版本、计划、目标占用和已有记录。预检时跳过的文件也要逐项核对，命中变化则返回重新预检。先保存再锁定位置。失败时通知前撤销任务和偏好。单文件重试用 RetryFile，按任务与文件 ID 校验。重下只允许用户已确认的文件 ID。

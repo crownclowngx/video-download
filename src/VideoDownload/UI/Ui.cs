@@ -300,6 +300,13 @@ internal static class Ui
         return button;
     }
 
+    public static Button DangerButton(string caption, Action action, string icon = "")
+    {
+        var button = B(caption, action, icon, "error");
+        button.BorderBrush = new SolidColorBrush(((SolidColorBrush)C("Error")).Color, .5);
+        return button;
+    }
+
     public static ComboBox Choose(
         string[] values,
         string selected,

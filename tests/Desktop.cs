@@ -6,6 +6,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using VideoDownload;
@@ -86,6 +87,124 @@ void Expect(string text)
     Console.WriteLine("PASS " + text);
 }
 Expect("粘贴链接开始下载");
+// 用独立的同名课程与已跳过附件验证历史操作，不依赖具体站点或真实磁盘文件。
+{
+    Job Archived(int id, string title, int day, int hour, params string[] paths) => new()
+    {
+        Id = new Guid(id, 0, 0, new byte[8]), Site = "test", Source = "sample-" + id,
+        Title = title, Directory = samplePath, Finished = new DateTime(2026, 12, day, hour, 15, 0),
+        Files = paths.Select(p => new Entry(new(new("test", p), Path.Combine(samplePath, p), new()))
+        {
+            State = p == "跳过.pdf" ? Status.Skipped : Status.Completed,
+            Length = p == "跳过.pdf" ? 0 : (id + 1) * 10485760L
+        }).ToList()
+    };
+    var one = Archived(1, "城市摄影 · 光影构图", 28, 16, "构图.mp4", "光圈.pdf", "跳过.pdf");
+    var two = Archived(2, "计算机网络基础", 28, 10, "网络.mp4");
+    var three = Archived(3, "旅行摄影 · 风光篇", 27, 16, "海岸.mp4", "光圈.pdf");
+    var four = Archived(4, "现代建筑的空间与秩序", 27, 11, "建筑.mp4");
+    var five = Archived(5, "深度学习经典论文选读", 27, 9, "跳过.pdf");
+    workspace.Data.Jobs.AddRange([one, two, three, four, five]);
+    void Hit(Control check, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        var point = check.TranslatePoint(new Point(check.Bounds.Width / 2, check.Bounds.Height / 2), window)!.Value;
+        window.MouseMove(point);
+        window.MouseDown(point, MouseButton.Left, modifiers);
+        window.MouseUp(point, MouseButton.Left, modifiers);
+        Spin();
+    }
+    void Press(PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPressQwerty(key, modifiers);
+        window.KeyReleaseQwerty(key, modifiers);
+        Spin();
+    }
+    CheckBox Row(Job job) => Controls<CheckBox>().Single(c => AutomationProperties.GetName(c)?.EndsWith(job.Title) == true);
+    Click("历史记录");
+    Click("批量选择");
+    Expect("已选 0 条");
+    Hit(Row(five));
+    Expect("所选记录没有已完成文件");
+    Hit(Row(five));
+    Hit(Row(one));
+    Hit(Controls<TextBlock>().Single(t => t.Text == three.Title), RawInputModifiers.Shift);
+    Expect("已选 3 条");
+    var secondDay = Controls<CheckBox>().Single(c => c.Content as string == "2026 年 12 月 27 日");
+    if (secondDay.IsChecked != null) throw new Exception("日期应为半选");
+    window.MouseMove(new Point(5, 5));
+    if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "history-batch");
+    Hit(secondDay);
+    Expect("已选 5 条");
+    Hit(secondDay);
+    Expect("已选 2 条");
+    Press(PhysicalKey.Escape);
+    if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "history-browse");
+    Click("搜索");
+    var historySearch = Controls<TextBox>().Single();
+    historySearch.Text = "光圈";
+    Expect("匹配文件 光圈.pdf");
+    historySearch.Text = "摄影";
+    Click("批量选择");
+    Press(PhysicalKey.A, RawInputModifiers.Control);
+    Expect("已选 2 条");
+    Click("复制文件路径");
+    Expect("已复制 3 个文件路径");
+    var copied = window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult();
+    if (copied != string.Join(Environment.NewLine, new[] { "构图.mp4", "光圈.pdf", "海岸.mp4" }
+        .Select(p => Path.Combine(samplePath, p)))) throw new Exception("路径没有按顺序去重或包含跳过项");
+    window.Width = 900;
+    window.Height = 640;
+    Click("切换主题");
+    Expect("已选 2 条");
+    if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "history-search-compact");
+    Press(PhysicalKey.Delete);
+    Expect("涉及 4 个已完成文件");
+    if (!string.IsNullOrWhiteSpace(cleanupScreens)) Capture(cleanupScreens, "history-confirm-compact");
+    Press(PhysicalKey.Escape);
+    Expect("已选 2 条");
+    var faultPath = Directory.CreateDirectory(local.Location("workspace.json.new"));
+    Click("移除记录");
+    Click("移除 2 条记录");
+    Expect("未移除任何记录");
+    Expect("已选 2 条");
+    faultPath.Delete();
+    Click("移除记录");
+    var fresh = Archived(6, "城市摄影 · 光影构图", 29, 15, "新作.mp4");
+    workspace.Data.Jobs.Add(fresh);
+    queue.Save();
+    Click("移除 2 条记录");
+    Expect("已移除 2 条历史记录");
+    if (!queue.Jobs.SequenceEqual([two, four, five, fresh])) throw new Exception("移除了搜索外或确认后出现的记录");
+    Click("查看记录");
+    Click("移除记录");
+    Click("移除 1 条记录");
+    Expect("没有匹配的记录");
+    Click("清除搜索");
+    Click("批量选择");
+    Press(PhysicalKey.A, RawInputModifiers.Control);
+    Click("移除记录");
+    Expect("全部历史记录");
+    Click("移除 3 条记录");
+    Expect("还没有完成的下载");
+    workspace.Data.Jobs.AddRange([one, two]);
+    queue.Save();
+    Click("批量选择");
+    Press(PhysicalKey.A, RawInputModifiers.Control);
+    Click("资源库");
+    if (Controls<Button>().Any(b => AutomationProperties.GetName(b) is "批量选择" or "退出批量"))
+        throw new Exception("历史操作出现在资源库");
+    Click("历史记录");
+    Click("批量选择");
+    Expect("已选 0 条");
+    Click("退出批量");
+    workspace.Data.Jobs.Clear();
+    queue.Save();
+    Click("切换主题");
+    window.Width = 1280;
+    window.Height = 850;
+    Click("下载队列");
+    Console.WriteLine("PASS 历史按日期、跨组、搜索、剪贴板、失败重试、确认范围和单条移除");
+}
 // macOS 启动时不注入优化队列，保留工具入口和下载操作。
 Click("工具");
 Expect("Video2X 不可用");

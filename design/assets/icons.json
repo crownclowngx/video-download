@@ -8,6 +8,15 @@
     "stroke": "currentColor"
   },
   "paths": {
+    "select": {
+      "d": "M20 12v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h10M9 10l3 3 9-9"
+    },
+    "copy": {
+      "d": "M8 8h12v13H8zM4 16H3V3h12v1"
+    },
+    "minusCircle": {
+      "d": "M8 12h8m5 0a9 9 0 1 1-18 0 9 9 0 1 1 18 0"
+    },
     "queue": {
       "d": "M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"
     },

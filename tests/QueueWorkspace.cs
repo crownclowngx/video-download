@@ -65,6 +65,46 @@ try
     var retry = Bundle(FileAt("one", Status.Failed), FileAt("two", Status.Paused), FileAt("three", Status.Login));
     workspace.Data.Jobs.AddRange([manual, batch, retry]);
     var queue = new DownloadQueue(new Sites([], []), workspace, new TemporaryCleanup(workspace, new TemporaryDirectory()));
+    {
+        var history = new DownloadQueue(new Sites([], []), restored, new TemporaryCleanup(restored, new TemporaryDirectory()));
+        var doc1 = FileAt("history", Status.Completed);
+        File.WriteAllText(doc1.Output.Path, "讲义");
+        var old = Bundle(doc1, FileAt("omitted", Status.Skipped));
+        var other = Bundle(FileAt("another", Status.Completed));
+        var latest = Bundle(FileAt("latest", Status.Completed));
+        old.Finished = other.Finished = latest.Finished = DateTime.Now;
+        restored.Data.Jobs.Insert(0, old);
+        restored.Data.Jobs.Add(other);
+        var before = restored.Jobs.ToArray();
+        history.Save();
+        var observations = new List<Job[]>();
+        history.Changed += () => observations.Add(history.Jobs.ToArray());
+        Check(history.RemoveHistory([]) == QueueResult.Stale &&
+            history.RemoveHistory([old.Id, resumed.Id]) == QueueResult.Stale &&
+            history.RemoveHistory([old.Id, Guid.NewGuid()]) == QueueResult.Stale &&
+            observations.Count == 0 && history.Jobs.SequenceEqual(before), "批量移除拒绝空集、活动任务或缺失目标");
+        var failure = Directory.CreateDirectory(path + ".new");
+        Check(history.RemoveHistory([other.Id, old.Id]) == QueueResult.SaveFailed &&
+            observations.Single().SequenceEqual(before) && history.StorageError != null &&
+            new Workspace(new WorkspaceFile(local), new OutputStorage()).Jobs.Select(j => j.Id)
+                .SequenceEqual(before.Select(j => j.Id)), "移除历史保存失败在通知前原序回滚，重启记录完整");
+        failure.Delete();
+        restored.Data.Jobs.Add(latest);
+        Check(history.RemoveHistory([old.Id, other.Id, old.Id]) == QueueResult.Applied &&
+            history.StorageError == null && observations.Count == 2 &&
+            history.Jobs.SequenceEqual([resumed, latest]), "历史批量重试只移除确认的任务，保留同名新归档");
+        var after = new Workspace(new WorkspaceFile(local), new OutputStorage());
+        Check(after.Jobs.Select(j => j.Id).SequenceEqual([resumed.Id, latest.Id]) &&
+            after.Data.PendingCleanup.Single() == cleanup && after.Library.Items.Count == 1 &&
+            File.ReadAllText(doc1.Output.Path) == "讲义", "重启保留成品、收藏和既有清理记录");
+        var countStore = new MemoryStore();
+        var isolatedHistory = new Workspace(countStore, new TestStorage());
+        isolatedHistory.Data.Jobs.AddRange([old, other]);
+        var singleWrite = new DownloadQueue(new Sites([], []), isolatedHistory,
+            new TemporaryCleanup(isolatedHistory, new TemporaryDirectory()));
+        Check(singleWrite.RemoveHistory([old.Id, other.Id]) == QueueResult.Applied && countStore.Writes == 1,
+            "批量移除多条历史只保存一次");
+    }
     var mixed = Bundle(FileAt("manual-part", Status.Paused), FileAt("batch-part", Status.Waiting));
     workspace.Data.Jobs.Add(mixed);
     queue.SetBatchPaused(true);

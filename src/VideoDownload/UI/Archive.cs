@@ -17,20 +17,18 @@ public partial class MainWindow
     {
         var tools = H(
             9,
-            searchOpen ? SearchBox() : new Border(),
+            searchOpen && historyBatch == null ? SearchBox() : new Border(),
             B("", Search, searchOpen ? "close" : "search", "muted", "搜索")
         );
-        if (page == 2)
-        {
-            tools.Children.Add(B("添加资源", () => _ = AddResource(), "link", "muted"));
-            tools.Children.Add(B("打开清单", () => _ = OpenManifest(), "folder", "outline"));
-            tools.Children.Add(B("新建清单", () => EditManifest(manifests.Create()), "plus", "primary"));
-        }
+        if (page == 1) return HistoryPage(tools);
+        tools.Children.Add(B("添加资源", () => _ = AddResource(), "link", "muted"));
+        tools.Children.Add(B("打开清单", () => _ = OpenManifest(), "folder", "outline"));
+        tools.Children.Add(B("新建清单", () => EditManifest(manifests.Create()), "plus", "primary"));
         var heading = T(titles[page], 24, "Text", true);
         var header = Col("*,Auto", heading, tools);
         var list = NewList();
         UpdateList();
-        if (page == 2 && recommendations != null)
+        if (recommendations != null)
         {
             var links = H(8, B("推荐课程库", () => _ = ShowRecommendations(), "lib", "soft"));
             if (subscriptions != null)
@@ -96,71 +94,17 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>
-    /// 历史按本地完成日期倒序分组，资源库按保存顺序显示。再次下载和资源库都回到同一选择流程。
-    /// </summary>
     private void FillArchive()
     {
         var list = items!.Children;
         if (page == 1)
         {
-            var completed = queue
-                .Jobs.Where(j => j.Finished != null && Matches(j))
-                .OrderByDescending(j => j.Finished);
-            foreach (var group in completed.GroupBy(j => j.Finished!.Value.Date))
-            {
-                list.Add(
-                    Pad(
-                        T(group.Key.ToString("yyyy 年 M 月 d 日"), 14, "SecondaryText", true),
-                        0,
-                        15
-                    )
-                );
-                foreach (var j in group)
-                {
-                    var info = V(
-                        6,
-                        T(j.Title, 16, "Text", true),
-                        T(
-                            $"{j.Files.Count(f => f.State == Status.Completed)} 个文件  ·  {Bytes(j.Files.Sum(f => f.Length))}  ·  {j.Finished:HH:mm}",
-                            13,
-                            "SecondaryText"
-                        )
-                    );
-                    info.VerticalAlignment = VerticalAlignment.Center;
-                    list.Add(
-                        Line(
-                            Pad(
-                                Col(
-                                    "Auto,*,Auto",
-                                    Cover(j.Cover, 104),
-                                    Pad(info, 18),
-                                    H(
-                                        8,
-                                        B("打开目录", () => Open(j.Directory), "folder", "outline"),
-                                        B(
-                                            "再次下载",
-                                            () =>
-                                                _ = Parse(
-                                                    j.Source,
-                                                    j.Files.Select(f => f.Output), sourceSite: j.Site
-                                                ),
-                                            "retry",
-                                            "muted"
-                                        ),
-                                        B("", () => Details(j), "more", "muted", "查看记录")
-                                    )
-                                ),
-                                0,
-                                16
-                            )
-                        )
-                    );
-                }
-            }
+            refreshHistory?.Invoke();
+            if (historyBatch != null) return;
         }
         else
         {
+            list.Clear();
             FillManifests();
             foreach (
                 var b in workspaceRef.Library.Items.Where(b =>
@@ -224,7 +168,8 @@ public partial class MainWindow
                     true
                 ),
                 page == 1
-                    ? B("前往下载队列", () => Navigate(0), "queue", "accent")
+                    ? searchText != "" ? B("清除搜索", Search, "close", "accent")
+                        : B("前往下载队列", () => Navigate(0), "queue", "accent")
                     : B("添加资源", () => _ = AddResource(), "plus", "accent")
             );
             foreach (var c in empty.Children)

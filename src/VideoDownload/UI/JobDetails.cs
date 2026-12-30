@@ -174,7 +174,13 @@ public partial class MainWindow
             "取消任务",
             async () =>
             {
-                if (await Tell("确认移除？", "将清除该任务的临时进度，保留已保存的成品文件。", "移除"))
+                if (job.Finished != null)
+                {
+                    if (!await ConfirmHistoryRemoval([job]) && !closing && queue.Jobs.Contains(job))
+                        Details(job);
+                }
+                else if (await Tell("确认移除？", "将清除该任务的临时进度，保留已保存的成品文件。", "移除")
+                         && job.Finished == null)
                     await queue.Remove(job);
             },
             "",

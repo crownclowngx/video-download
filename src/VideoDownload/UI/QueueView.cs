@@ -155,7 +155,7 @@ public partial class MainWindow
         var box = new TextBox
         {
             Width = narrow ? 152 : 210,
-            PlaceholderText = "搜索名称或来源",
+            PlaceholderText = page == 1 ? "搜索标题、文件名或来源" : "搜索名称或来源",
             Text = searchText,
             VerticalAlignment = VerticalAlignment.Center,
             MaxHeight = 36,
@@ -250,12 +250,12 @@ public partial class MainWindow
         if (page == 3 || items == null || selection != null || openedManifest != null || showRecommended || closing)
             return;
         progressViews.Clear();
-        items.Children.Clear();
         if (page != 0)
         {
             FillArchive();
             return;
         }
+        items.Children.Clear();
         var tasks = queue.Jobs.Where(j => j.Finished == null).ToList();
         for (int i = 0; i < counters.Count; i++)
             counters[i].Text = tasks.Count(j => i == 0 || Index(j) == i).ToString();

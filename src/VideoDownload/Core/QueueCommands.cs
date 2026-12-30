@@ -4,6 +4,34 @@ public enum QueueResult { Applied, Stale, SaveFailed }
 
 public sealed partial class DownloadQueue
 {
+    // 历史只移除已归档任务。确认后重新核对整批，绝不扩大到新完成的任务或触发暂存清理。
+    public QueueResult RemoveHistory(IReadOnlyCollection<Guid> jobIds)
+    {
+        if (closing || jobIds.Count == 0) return QueueResult.Stale;
+        var ids = jobIds.ToHashSet();
+        var remaining = new HashSet<Guid>(ids);
+        foreach (var job in Jobs)
+        {
+            if (!ids.Contains(job.Id)) continue;
+            if (!remaining.Remove(job.Id) || job.Finished == null ||
+                job.Files.Any(file => !file.Done || running.ContainsKey(file.Id)))
+                return QueueResult.Stale;
+        }
+        if (remaining.Count != 0) return QueueResult.Stale;
+
+        var jobs = workspace.Data.Jobs;
+        var before = jobs.ToArray();
+        jobs.RemoveAll(job => ids.Contains(job.Id));
+        var saved = workspace.TrySave();
+        if (!saved)
+        {
+            jobs.Clear();
+            jobs.AddRange(before);
+        }
+        Changed?.Invoke();
+        return saved ? QueueResult.Applied : QueueResult.SaveFailed;
+    }
+
     // 确认弹窗期间可能换号、改变选择、完成其他任务或出现同名文件。
     public QueueResult CommitSelection(Selection selection, Preflight report, string directory)
     {
